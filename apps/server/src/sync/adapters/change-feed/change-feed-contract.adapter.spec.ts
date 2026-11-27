@@ -87,12 +87,34 @@ function notify(payload: string): Promise<unknown> {
   return sql`select pg_notify(${SYNC_CHANNEL}, ${payload})`.execute(db);
 }
 
+async function listenerPid(): Promise<string> {
+  const { rows } = await sql<{ pid: number }>`
+    select pid from pg_stat_activity
+    where application_name = ${CHANGE_FEED_APPLICATION_NAME}
+  `.execute(db);
+  if (rows.length !== 1 || rows[0] === undefined) {
+    throw new Error(`expected one listener, found ${String(rows.length)}`);
+  }
+  return String(rows[0].pid);
+}
+
+async function signal(pid: string, name: "STOP" | "CONT"): Promise<void> {
+  const { exitCode, output } = await container.exec(["kill", `-${name}`, pid]);
+  if (exitCode !== 0) {
+    throw new Error(`kill -${name} ${pid} failed: ${output}`);
+  }
+}
+
 function postgresFeed(logger = new FakeLoggerAdapter()): {
   feed: PostgresChangeFeedAdapter;
   logger: FakeLoggerAdapter;
 } {
   const feed = new PostgresChangeFeedAdapter(
-    { connectionString: container.getConnectionUri(), reconnectDelayMs: 20 },
+    {
+      connectionString: container.getConnectionUri(),
+      reconnectDelayMs: 20,
+      heartbeatIntervalMs: 50,
+    },
     logger,
   );
   opened.push(feed);
@@ -218,6 +240,35 @@ describe("PostgresChangeFeedAdapter against Postgres", () => {
     );
     await notify(JSON.stringify({ organizationId: ORGANIZATION, seq: 10 }));
     await heard.until((changes) => changes.some((change) => change.seq === 10));
+  });
+
+  it("drops a connection whose backend froze, listens again and catches up", async () => {
+    const { feed, logger } = postgresFeed();
+    const heard = new Heard(feed);
+    await feed.start();
+    const frozen = await listenerPid();
+
+    await signal(frozen, "STOP");
+    try {
+      await sql`insert into sync_counter (org_id, sync_seq) values (${ORGANIZATION}, 11)`.execute(
+        db,
+      );
+      await notify(JSON.stringify({ organizationId: ORGANIZATION, seq: 11 }));
+
+      await heard.until((changes) =>
+        changes.some((change) => change.seq === 11),
+      );
+      expect(logger.messages("warn")).toContain(
+        "the change feed lost its database connection",
+      );
+      await notify(JSON.stringify({ organizationId: ORGANIZATION, seq: 12 }));
+      await heard.until((changes) =>
+        changes.some((change) => change.seq === 12),
+      );
+    } finally {
+      await signal(frozen, "CONT");
+    }
+    expect(await listenersOnceSettledAt(1)).toBe(1);
   });
 
   it("tries again when the catch-up fails, until it succeeds", async () => {

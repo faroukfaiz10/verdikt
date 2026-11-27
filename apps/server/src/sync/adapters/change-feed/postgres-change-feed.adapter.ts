@@ -16,9 +16,12 @@ import type {
 export interface PostgresChangeFeedOptions {
   connectionString: string;
   reconnectDelayMs?: number;
+  heartbeatIntervalMs?: number;
 }
 
 const RECONNECT_DELAY_MS = 1000;
+
+const HEARTBEAT_INTERVAL_MS = 30_000;
 
 export const CHANGE_FEED_APPLICATION_NAME = "verdikt-change-feed";
 
@@ -37,6 +40,8 @@ export class PostgresChangeFeedAdapter
   #listening = false;
 
   #reconnect: NodeJS.Timeout | null = null;
+
+  #heartbeat: NodeJS.Timeout | null = null;
 
   #stopped = true;
 
@@ -85,6 +90,7 @@ export class PostgresChangeFeedAdapter
       connectionString: this.options.connectionString,
       application_name: CHANGE_FEED_APPLICATION_NAME,
       keepAlive: true,
+      keepAliveInitialDelayMillis: HEARTBEAT_INTERVAL_MS,
     });
     this.#client = client;
     this.#listening = false;
@@ -112,6 +118,7 @@ export class PostgresChangeFeedAdapter
     }
     if (this.isCurrent(client)) {
       this.#listening = true;
+      this.beat(client);
     } else {
       await client.end().catch(() => null);
     }
@@ -124,6 +131,32 @@ export class PostgresChangeFeedAdapter
   private drop(): void {
     this.#client = null;
     this.#listening = false;
+    if (this.#heartbeat !== null) {
+      clearInterval(this.#heartbeat);
+      this.#heartbeat = null;
+    }
+  }
+
+  private beat(client: Client): void {
+    let waiting = false;
+    this.#heartbeat = setInterval(() => {
+      if (waiting) {
+        this.lose(
+          client,
+          new Error("the database did not answer a heartbeat in time"),
+        );
+        return;
+      }
+      waiting = true;
+      client.query("select 1").then(
+        () => {
+          waiting = false;
+        },
+        () => {
+          waiting = false;
+        },
+      );
+    }, this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS);
   }
 
   private lose(client: Client, error: unknown): void {

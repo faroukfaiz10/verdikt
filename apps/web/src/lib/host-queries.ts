@@ -121,6 +121,10 @@ export function hostInfoQuery() {
   return orpc.system.info.queryOptions();
 }
 
+export function newerReleaseQuery() {
+  return orpc.release.newer.queryOptions({ staleTime: Infinity, retry: false });
+}
+
 export function preferencesQuery() {
   return orpc.preference.get.queryOptions({ staleTime: Infinity });
 }

@@ -9,7 +9,7 @@ out
 build
 # Except the macOS entitlements used to package the desktop app: source, not output
 !apps/desktop/build/
-release
+/apps/desktop/release/
 coverage
 .turbo/
 **/.vite/

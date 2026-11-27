@@ -43,6 +43,7 @@ export type PageCode =
   | "CLAUDE_CODE.NOT_INSTALLED"
   | "CLAUDE_CODE.NOT_FOUND"
   | "CLAUDE_CODE.NOT_ON_THIS_MAC"
+  | "RELEASE.NEWER"
   | "INSTALL_COMMAND.COPIED"
   | "CUSTOM_COMMAND.REMOVED"
   | "LINK.OPENED"
@@ -278,6 +279,7 @@ export const PAGE_MESSAGES = {
     action: "Install it",
   },
   "CLAUDE_CODE.NOT_ON_THIS_MAC": { text: "Not found on this Mac" },
+  "RELEASE.NEWER": { text: "Verdikt {version} is out", action: "View release" },
   "INSTALL_COMMAND.COPIED": { text: "Install command copied" },
   "CUSTOM_COMMAND.REMOVED": { text: "Custom command removed", action: "Undo" },
   "LINK.OPENED": { text: "Opened in your browser", detail: "{address}" },

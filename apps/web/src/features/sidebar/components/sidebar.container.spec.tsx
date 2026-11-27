@@ -37,6 +37,7 @@ const host = vi.hoisted(() => ({
   list: vi.fn<() => Promise<unknown>>(),
   move: vi.fn<(input: unknown) => Promise<null>>(),
   find: vi.fn<() => Promise<unknown>>(),
+  newer: vi.fn<() => Promise<unknown>>(),
   syncMode: vi.fn<() => Promise<unknown>>(),
   server: vi.fn<() => Promise<unknown>>(),
   rename: vi.fn<(input: unknown) => Promise<null>>(),
@@ -77,6 +78,7 @@ vi.mock("~/lib/host", async () => {
     team: { sharedFolders: () => Promise.resolve({ folders: [] }) },
     server: { get: () => host.server() },
     claudeCode: { find: () => host.find() },
+    release: { newer: () => host.newer() },
     openIn: {
       list: () => new Promise(() => undefined),
       openTask: () => new Promise(() => undefined),
@@ -257,6 +259,8 @@ beforeEach(() => {
   host.move.mockReset();
   host.find.mockReset();
   host.find.mockReturnValue(new Promise(() => undefined));
+  host.newer.mockReset();
+  host.newer.mockResolvedValue(null);
   host.syncMode.mockReset();
   host.syncMode.mockResolvedValue({ mode: "solo" });
   host.server.mockReset();
@@ -672,6 +676,28 @@ it("greys nothing out when Claude Code is installed", async () => {
     "aria-disabled",
   );
   expect(screen.queryByText("Claude Code not found")).not.toBeInTheDocument();
+});
+
+it("tells of a newer release once the host has found one", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  host.newer.mockResolvedValue({
+    version: "0.3.0",
+    url: "https://github.com/verdikt-sh/verdikt/releases/tag/v0.3.0",
+  });
+  renderSidebar();
+
+  expect(await screen.findByText("Verdikt 0.3.0 is out")).toBeInTheDocument();
+});
+
+it("tells of no release while none is newer", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  renderSidebar();
+
+  await vi.waitFor(() => {
+    expect(host.newer).toHaveBeenCalled();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByText(/^Verdikt .* is out$/)).not.toBeInTheDocument();
 });
 
 it("offers Board as a link with an organisation", async () => {

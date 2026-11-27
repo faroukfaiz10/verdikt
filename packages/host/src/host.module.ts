@@ -19,6 +19,7 @@ import { CorePortModule } from "@repo/core/modules/port/port.module";
 import { CorePreferenceModule } from "@repo/core/modules/preference/preference.module";
 import { CoreProcessModule } from "@repo/core/modules/process/process.module";
 import { CorePtyModule } from "@repo/core/modules/pty/pty.module";
+import { CoreReleaseModule } from "@repo/core/modules/release/release.module";
 import { CoreRepoModule } from "@repo/core/modules/repo/repo.module";
 import { CoreScriptModule } from "@repo/core/modules/script/script.module";
 import type { SecretCipher } from "@repo/core/modules/secret-store/adapters/secret-store/secret-store.port";
@@ -99,6 +100,7 @@ export class HostModule {
           ...(onMigrating === undefined ? {} : { onMigrating }),
         }),
         CoreSystemModule,
+        CoreReleaseModule,
         CoreProcessModule.forRoot({ watchdogArgs: watchdogArgs() }),
         CorePtyModule,
         CoreTerminalModule.forRoot(),

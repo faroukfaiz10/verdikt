@@ -61,6 +61,10 @@ import {
   toSetPreferenceCommand,
 } from "@repo/host/rpc/mappers/preference.mapper";
 import {
+  toFindNewerReleaseQuery,
+  toNewerRelease,
+} from "@repo/host/rpc/mappers/release.mapper";
+import {
   toAddedRepo,
   toAddRepoCommand,
   toListReposQuery,
@@ -159,6 +163,11 @@ export const hostRouter = os.router({
   system: {
     info: os.system.info.handler(async ({ context }) =>
       toHostInfo(await context.queryBus.execute(toGetHostInfoQuery())),
+    ),
+  },
+  release: {
+    newer: os.release.newer.handler(async ({ context }) =>
+      toNewerRelease(await context.queryBus.execute(toFindNewerReleaseQuery())),
     ),
   },
   terminal: {

@@ -1,0 +1,16 @@
+import { toNewerRelease } from "@repo/host/rpc/mappers/release.mapper";
+import { newerReleaseSchema } from "@repo/sdk";
+import { expect, it } from "vitest";
+
+it("hands the page a newer release the contract accepts", () => {
+  const newer = toNewerRelease({
+    version: "0.3.0",
+    url: "https://github.com/verdikt-sh/verdikt/releases/tag/v0.3.0",
+  });
+
+  expect(newerReleaseSchema.parse(newer)).toEqual(newer);
+});
+
+it("hands the page nothing when no newer release is out", () => {
+  expect(toNewerRelease(null)).toBeNull();
+});

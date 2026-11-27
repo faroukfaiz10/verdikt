@@ -2,6 +2,7 @@ import { useMatchRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 
 import { useAgentLaunchBlock } from "~/api/claude-code.queries";
+import { useNewerRelease } from "~/api/release.queries";
 import { useRenameSession } from "~/api/session-title.mutations";
 import { useSyncMode } from "~/api/sync.queries";
 import { useRenameTask } from "~/api/task.mutations";
@@ -10,6 +11,7 @@ import { useSharedFolders } from "~/api/team.queries";
 import { useMissingWorktrees } from "~/api/worktree-presence.queries";
 import { useMoveTask } from "~/features/sidebar/api/task.mutations";
 import { ClaudeCodeMissingNotice } from "~/features/sidebar/components/claude-code-missing-notice";
+import { NewerReleaseNotice } from "~/features/sidebar/components/newer-release-notice";
 import { SidebarNav } from "~/features/sidebar/components/sidebar-nav";
 import { TaskTree } from "~/features/sidebar/components/task-tree";
 import {
@@ -79,6 +81,7 @@ export function SidebarContainer({ footer }: SidebarContainerProps) {
   const actions = useSidebarActions();
   const [menuAsked, setMenuAsked] = useState(false);
   const agentLaunchBlock = useAgentLaunchBlock();
+  const newerRelease = useNewerRelease();
   const navigate = useNavigate();
   const matchRoute = useMatchRoute();
   const onTaskView = matchRoute({ to: "/tasks/$taskId" }) !== false;
@@ -224,6 +227,7 @@ export function SidebarContainer({ footer }: SidebarContainerProps) {
         </Suspense>
       )}
       <div className="mt-auto flex shrink-0 flex-col">
+        {newerRelease !== null && <NewerReleaseNotice release={newerRelease} />}
         {agentLaunchBlock !== null && <ClaudeCodeMissingNotice />}
         {footer}
       </div>

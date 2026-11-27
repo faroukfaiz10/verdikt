@@ -38,6 +38,7 @@ A module calls the service another exports when it needs an answer to continue, 
 - [Database](./packages/core/src/modules/database/GLOSSARY.md): technical; opens the database of the host, SQLite, or of the server, Postgres, migrated when the side chooses.
 - [Health](./packages/core/src/modules/health/GLOSSARY.md): technical; tells whether the server can serve.
 - [System](./packages/core/src/modules/system/GLOSSARY.md): technical; describes the host the page talks to.
+- [Release](./packages/core/src/modules/release/GLOSSARY.md): technical; tells whether a newer release of Verdikt is published.
 - [Sync](./packages/core/src/modules/sync/GLOSSARY.md): business; the organisation this Mac shares its tasks, documents and comments with, the write identity its writes go under, and how that sharing goes.
 - [Secret store](./packages/core/src/modules/secret-store/GLOSSARY.md): technical; keeps a secret encrypted on this Mac.
 - [Config](./packages/core/src/modules/config/GLOSSARY.md): technical; the settings a side was started with.

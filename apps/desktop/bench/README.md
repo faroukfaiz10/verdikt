@@ -12,11 +12,11 @@ Measures of the packaged app, to follow it version by version. The JSON files ar
 
 ## Files
 
-| Folder       | In git | Holds                                                                                           |
-| ------------ | ------ | ----------------------------------------------------------------------------------------------- |
-| `baselines/` | yes    | `<model>.json`, one reference per Mac model (`Mac15,6`), never named after the computer.        |
-| `releases/`  | yes    | `<version>.json`, the measure of a version, added by `package:dist` and committed after it.     |
-| `results/`   | no     | Every run, and the leak reports. `package:dist` looks here for a measure of the current commit. |
+| Folder       | In git | Holds                                                                                                                                    |
+| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `baselines/` | yes    | `<model>.json`, one reference per Mac model (`Mac15,6`), never named after the computer. The first `bench --save` on a model creates it. |
+| `releases/`  | yes    | `<version>.json`, the measure of a version, added by `package:dist` and committed after it. None yet.                                    |
+| `results/`   | no     | Every run, and the leak reports. `package:dist` looks here for a measure of the current commit.                                          |
 
 `package:dist` and `package:dist:beta` refuse to build from a modified repo, or without a conclusive measure of the current commit. Going over a reference never blocks.
 

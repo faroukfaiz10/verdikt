@@ -1,0 +1,17 @@
+{
+  "name": "@verdikt-sh/cli",
+  "version": "0.0.1",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "description": "Verdikt — prompt AI agents, review the spec, then ship. Work in progress.",
+  "license": "MIT",
+  "homepage": "https://verdikt.sh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/verdikt-sh/verdikt.git"
+  }
+}

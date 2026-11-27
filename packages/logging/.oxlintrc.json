@@ -1,0 +1,74 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/node.json"],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/logging/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/logging/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["*", "!@repo/logging/**", "!pino"],
+            "message": "@repo/logging imports only pino and its own files, because the server, the host and the desktop main process all run it, so anything else would ship to all three."
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    // These import patterns guard what the package ships; a build or test config runs on the developer's machine and ships nothing.
+    {
+      "files": ["tsdown.config.ts", "vitest.config.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": ["**/*.spec.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "*",
+                  "!@repo/logging/**",
+                  "!node:*",
+                  "!pino",
+                  "!vitest"
+                ],
+                "message": "A spec of @repo/logging imports only vitest, Node built-ins, pino and the package's own files."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

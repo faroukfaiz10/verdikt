@@ -25,6 +25,8 @@ export interface PokeKey {
 
 const UNAUTHORIZED = 401;
 
+const UPGRADE_REQUIRED = 426;
+
 function loadModules(): Promise<PokeModules> {
   return Promise.all([
     import("ws"),
@@ -43,7 +45,10 @@ class PokeConnection implements PokeWatch {
   private opened = false;
   private ended = false;
 
-  public constructor(private readonly listener: PokeListener) {}
+  public constructor(
+    private readonly listener: PokeListener,
+    private readonly logger: Pick<LoggerPort, "warn">,
+  ) {}
 
   public get open(): boolean {
     return !this.ended;
@@ -53,6 +58,11 @@ class PokeConnection implements PokeWatch {
     this.socket = socket;
     socket.on("unexpected-response", (_request, response) => {
       response.resume();
+      if (response.statusCode === UPGRADE_REQUIRED) {
+        this.logger.warn(
+          "the server answered the poke socket 426: a proxy in front of the server may not pass WebSocket upgrades",
+        );
+      }
       this.end(response.statusCode === UNAUTHORIZED ? "signed-out" : "refused");
       socket.terminate();
     });
@@ -135,7 +145,7 @@ export class WsPokeClient {
   public constructor(private readonly options: WsPokeClientOptions) {}
 
   public watch(key: PokeKey, listener: PokeListener): PokeWatch {
-    const connection = new PokeConnection(listener);
+    const connection = new PokeConnection(listener, this.options.logger);
     this.load().then(
       (modules) => {
         this.connect({ key, connection, modules });

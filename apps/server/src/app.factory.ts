@@ -11,6 +11,7 @@ import { AppModule, STDERR, STDOUT } from "~/app.module";
 import { SignInMiddleware } from "~/auth/sign-in.middleware";
 import { HttpLoggerMiddleware } from "~/http-logging/http-logger.middleware";
 import { RpcMiddleware } from "~/rpc/rpc.middleware";
+import { PokeUpgradeMiddleware } from "~/sync/poke/poke-upgrade.middleware";
 import { SyncService } from "~/sync/sync.service";
 
 export interface CreateAppOptions {
@@ -37,7 +38,9 @@ export async function createApp(
   const httpLogger = app.get(HttpLoggerMiddleware);
   const signIn = app.get(SignInMiddleware);
   const rpc = app.get(RpcMiddleware);
+  const pokeUpgrade = app.get(PokeUpgradeMiddleware);
   app.use(httpLogger.use.bind(httpLogger));
+  app.use(pokeUpgrade.use.bind(pokeUpgrade));
   app.use(signIn.use.bind(signIn));
   app.use(rpc.use.bind(rpc));
   app.get(SyncService).attachPoke({

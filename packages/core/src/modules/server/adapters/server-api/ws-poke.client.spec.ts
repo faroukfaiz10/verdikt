@@ -184,6 +184,29 @@ describe("WsPokeClient", () => {
     expect(heard.closings).toEqual(["refused"]);
   });
 
+  it("says refused when the server answers 426, and warns that a proxy may not pass the upgrade", async () => {
+    upgrade = refuse(426);
+    const heard = new Heard();
+    watch(heard);
+    await until(() => heard.closings.length === 1);
+    expect(heard.closings).toEqual(["refused"]);
+    expect(logger.warnings).toEqual([
+      {
+        message:
+          "the server answered the poke socket 426: a proxy in front of the server may not pass WebSocket upgrades",
+        fields: undefined,
+      },
+    ]);
+  });
+
+  it("warns of nothing when the upgrade is refused otherwise", async () => {
+    upgrade = refuse(503);
+    const heard = new Heard();
+    watch(heard);
+    await until(() => heard.closings.length === 1);
+    expect(logger.warnings).toEqual([]);
+  });
+
   it("says lost when an open socket drops", async () => {
     const heard = new Heard();
     watch(heard);

@@ -80,6 +80,31 @@ docker compose exec server node dist/cli.js first-admin-link
 
 The command writes the new link alone on its standard output. It refuses, with exit code 1, while the database still has migrations to apply, and once the organization has an owner: from then on, admins invite the other members from the app.
 
+## Behind a reverse proxy
+
+The app learns that its organization moved through one WebSocket per signed-in Mac, at `/api/v1/sync/poke/v1`. A proxy in front of the server must pass it through:
+
+- **Forward the upgrade.** The proxy sends the request's `Upgrade` and `Connection` headers on to the server. A proxy that drops them turns the socket into a plain request: the server answers it `426 Upgrade Required` and logs a warning that names the proxy, the app logs one too, and the other members' changes reach this Mac only when it next syncs on its own, such as when it comes to the front.
+- **Keep an idle socket open for more than 75 seconds.** The server pings each socket every 30 seconds, and the app drops one that heard nothing for 75. A proxy that closes a quiet connection sooner makes every Mac open its socket again and again.
+- **Forward the `Authorization` header** unchanged, as for every other route.
+
+With nginx, for instance:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 120s;
+}
+```
+
+where `$connection_upgrade` comes from a `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http` block. Caddy's `reverse_proxy` and Traefik pass WebSocket upgrades without extra settings. Set `TRUSTED_PROXIES` too, so the server reads the members' addresses from `X-Forwarded-For`.
+
 ## Links in your proxy's logs
 
 An invitation or a reset link carries its token in its path: `https://verdikt.example.com/invite/<token>`. The server masks these tokens in its own logs, but a reverse proxy in front of it logs the path as it came. Keep those logs private, or configure the proxy to leave the paths of `/invite/` and `/reset/` out of them. A link works once, so a token in a log is of no use once the link was accepted.

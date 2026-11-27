@@ -164,6 +164,15 @@ describe("the poke socket that tells an app the organization moved", () => {
     ).resolves.toMatchObject({ status: 400 });
   });
 
+  it("answers 426 to a request on the poke path that a proxy stripped of its upgrade", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/sync/poke/v1`, {
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+
+    expect(response.status).toBe(426);
+    expect(response.headers.get("upgrade")).toBe("websocket");
+  });
+
   it("ignores what an app sends, and closes a socket that sends more than it accepts", async () => {
     const chatty = await open({ token: ownerToken });
     const oversized = await open({ token: ownerToken });

@@ -28,7 +28,16 @@ Verdikt is young and moves fast. It runs on macOS today; Linux support is planne
 
 ## Download
 
-Verdikt has no release yet. Once it does, the macOS builds will be on the [Releases](https://github.com/verdikt-sh/verdikt/releases) page. Until then, build it from source (see [Development](#development)).
+1. Download `Verdikt-<version>-arm64.dmg` for an Apple Silicon Mac, or `Verdikt-<version>-x64.dmg` for an Intel Mac, from the [Releases](https://github.com/verdikt-sh/verdikt/releases) page, open it and drag Verdikt into Applications.
+2. Verdikt is not notarized by Apple yet, so macOS refuses to open it the first time. Open **System Settings → Privacy & Security** and click **Open Anyway**, or run:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Verdikt.app
+   ```
+
+`SHA256SUMS.txt` lists the SHA-256 sum of each download. Verdikt does not update itself yet: install a newer release the same way.
+
+To build it from source, see [Development](#development).
 
 ## Quick start
 

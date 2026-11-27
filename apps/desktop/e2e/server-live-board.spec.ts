@@ -138,7 +138,9 @@ test("on a real server, the Board lists me first then the colleague by last chan
         await expect(page).toHaveURL(
           new RegExp(`/board/tasks/${shared.taskId}$`, "u"),
         );
-        await expect(memberTask(page).getByText(TITLE)).toBeVisible();
+        await expect(
+          memberTask(page).getByRole("heading", { level: 1, name: TITLE }),
+        ).toBeVisible();
         await expect(sessionTerminal(page)).toHaveCount(0);
 
         await memberTask(page)

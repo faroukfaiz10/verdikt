@@ -11,13 +11,13 @@ import {
 import {
   type CommentAuthorship,
   CommentEntity,
-  type CommentVisibility,
 } from "@repo/core/modules/comment/domain/comment-thread/comment/comment.entity";
+import type { Visibility } from "@repo/db/synced-table/synced-table";
 
 const COMMENTED_DOCUMENT = /\.md$/iu;
 
 export interface CommentThreadProps extends CommentAuthorship {
-  visibility: CommentVisibility;
+  visibility: Visibility;
   taskId: string;
   path: string;
   anchor: CommentAnchorVO;
@@ -102,7 +102,7 @@ export class CommentThreadAggregate extends Entity<CommentThreadProps> {
     return this.props.owner;
   }
 
-  public get visibility(): CommentVisibility {
+  public get visibility(): Visibility {
     return this.props.visibility;
   }
 

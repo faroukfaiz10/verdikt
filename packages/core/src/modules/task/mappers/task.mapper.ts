@@ -3,6 +3,7 @@ import type { SessionView } from "@repo/core/modules/session/session.service";
 import { TaskAggregate } from "@repo/core/modules/task/domain/task/task.aggregate";
 import type { TaskResponseDto } from "@repo/core/modules/task/mappers/task.response.dto";
 import type { WorktreeView } from "@repo/core/modules/worktree/worktree.service";
+import { VISIBILITY } from "@repo/db/synced-table/synced-table";
 import type { TaskTable } from "@repo/db/synced/tables/task.table";
 import type { Insertable, Selectable } from "kysely";
 import { z } from "zod";
@@ -12,7 +13,7 @@ const instant = z.iso.datetime().transform((value) => new Date(value));
 const REMOTE_TASK = z.object({
   id: z.string().min(1),
   owner: z.string().min(1),
-  visibility: z.enum(["private", "organization"]),
+  visibility: z.enum(VISIBILITY),
   createdAt: instant,
   updatedAt: instant,
   deletedAt: instant.nullable(),

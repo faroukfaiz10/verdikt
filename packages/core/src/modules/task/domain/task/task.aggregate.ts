@@ -1,5 +1,6 @@
 import { Entity } from "@repo/core/libs/ddd/entity.base";
 import type { TaskState } from "@repo/core/modules/task/domain/task/task.types";
+import type { Visibility } from "@repo/db/synced-table/synced-table";
 
 const TITLE_LENGTH = 120;
 
@@ -16,15 +17,13 @@ export interface TaskRetitling {
   to: string;
 }
 
-export type TaskVisibility = "private" | "organization";
-
 export interface TaskOwnership {
   orgId: string;
   owner: string;
 }
 
 export interface TaskProps extends TaskOwnership {
-  visibility: TaskVisibility;
+  visibility: Visibility;
   title: string;
   repoName: string;
   branch: string | null;
@@ -80,7 +79,7 @@ export class TaskAggregate extends Entity<TaskProps> {
     return this.props.owner;
   }
 
-  public get visibility(): TaskVisibility {
+  public get visibility(): Visibility {
     return this.props.visibility;
   }
 

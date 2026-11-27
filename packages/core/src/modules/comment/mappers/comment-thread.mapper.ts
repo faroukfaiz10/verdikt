@@ -12,6 +12,7 @@ import type { CommentThreadResponseDto } from "@repo/core/modules/comment/mapper
 import type { CommentNaming } from "@repo/core/modules/comment/services/comment-author/comment-author.service";
 import type { MemberCommentThreadTable } from "@repo/db/sqlite/tables/member-comment-thread.table";
 import type { MemberCommentTable } from "@repo/db/sqlite/tables/member-comment.table";
+import { VISIBILITY } from "@repo/db/synced-table/synced-table";
 import type { CommentThreadTable } from "@repo/db/synced/tables/comment-thread.table";
 import type { CommentTable } from "@repo/db/synced/tables/comment.table";
 import type { Selectable } from "kysely";
@@ -33,7 +34,7 @@ const instant = z.iso.datetime().transform((value) => new Date(value));
 const REMOTE_ROW = {
   id: z.string().min(1),
   owner: z.string().min(1),
-  visibility: z.enum(["private", "organization"]),
+  visibility: z.enum(VISIBILITY),
   createdAt: instant,
   updatedAt: instant,
   deletedAt: instant.nullable(),

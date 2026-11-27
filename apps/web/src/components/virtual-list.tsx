@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 
-type VirtualListProps<Row> = React.ComponentProps<"div"> & {
+type VirtualListProps<Row> = React.ComponentPropsWithoutRef<"div"> & {
   rows: readonly Row[];
   rowKey: (row: Row) => string;
   rowHeight: (row: Row) => number;
@@ -39,7 +39,7 @@ export type MeasuredVirtualListHandle = {
   scrollElement: () => HTMLElement | null;
 };
 
-type MeasuredVirtualListProps<Row> = React.ComponentProps<"div"> & {
+type MeasuredVirtualListProps<Row> = React.ComponentPropsWithoutRef<"div"> & {
   rows: readonly Row[];
   rowKey: (row: Row) => string;
   estimateHeight: (row: Row) => number;
@@ -192,7 +192,7 @@ export function VirtualList<Row>({
   }, [keepVisible, rows, rowKey, virtualizer]);
 
   return (
-    <div ref={scrollRef} {...container}>
+    <div {...container} ref={scrollRef}>
       <div
         className="relative h-(--list-height)"
         style={{ "--list-height": `${virtualizer.getTotalSize()}px` }}
@@ -334,7 +334,7 @@ export function MeasuredVirtualList<Row>({
   }, []);
 
   return (
-    <div ref={scrollRef} {...container}>
+    <div {...container} ref={scrollRef}>
       <div
         className="relative h-(--list-height)"
         style={{ "--list-height": `${virtualizer.getTotalSize()}px` }}

@@ -326,6 +326,26 @@ describe("MeasuredVirtualList", () => {
     expect(windows.at(-1)).toMatchObject({ scrollOffset: 100, byUser: true });
   });
 
+  it("keeps its own scroll element: a caller reaches it through the handle, not a ref", () => {
+    const handle = createRef<MeasuredVirtualListHandle>();
+    render(
+      <MeasuredVirtualList
+        // @ts-expect-error -- the list owns the ref of the element it scrolls
+        ref={createRef<HTMLDivElement>()}
+        aria-label="Rows"
+        role="list"
+        rows={listRows}
+        rowKey={(row) => row.key}
+        estimateHeight={() => 100}
+        renderRow={(row) => <div role="listitem">{row.key}</div>}
+        handle={handle}
+      />,
+    );
+    expect(handle.current?.scrollElement()).toBe(
+      screen.getByRole("list", { name: "Rows" }),
+    );
+  });
+
   it("scrolls back to the top, and ignores a key it does not hold", () => {
     const handle = createRef<MeasuredVirtualListHandle>();
     render(<List rows={listRows} estimate={100} handle={handle} />);

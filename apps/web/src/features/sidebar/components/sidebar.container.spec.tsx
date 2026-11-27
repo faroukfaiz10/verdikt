@@ -17,6 +17,7 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import type { SessionRename } from "~/api/session-title.mutations";
 import { useSyncMode } from "~/api/sync.queries";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
@@ -45,18 +46,6 @@ const host = vi.hoisted(() => ({
   markUnread: vi.fn<(input: unknown) => Promise<null>>(),
   worktreePresence: vi.fn<(input: unknown) => Promise<unknown>>(),
 }));
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 vi.mock("~/lib/host", async () => {
   const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");

@@ -1,16 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { CommentColumnButton } from "~/features/reader/components/header/comment-column-button";
-
-class NoResizeObserver {
-  public observe(): void {}
-
-  public unobserve(): void {}
-
-  public disconnect(): void {}
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

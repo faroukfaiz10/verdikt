@@ -10,6 +10,7 @@ import {
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { BannerSlotProvider } from "~/components/app-shell/banner-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
 import { toast } from "~/components/ui/sonner";
@@ -42,18 +43,6 @@ const FOUND = {
   installation: { path: "/opt/homebrew/bin/claude", version: "2.4.1" },
 };
 const DONE = { name: "firstLaunch", value: "done" };
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

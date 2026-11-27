@@ -19,6 +19,7 @@ import {
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
 import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
@@ -133,18 +134,6 @@ const MODELS: ClaudeModels = {
 };
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

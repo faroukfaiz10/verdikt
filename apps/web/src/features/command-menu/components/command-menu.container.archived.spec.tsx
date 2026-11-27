@@ -20,6 +20,7 @@ import {
   vi,
 } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { CommandMenuContainer } from "~/features/command-menu/command-menu.container";
 import { validateArchivedSearch } from "~/lib/archived-search";
 import {
@@ -92,18 +93,6 @@ const scrollIntoView = Object.getOwnPropertyDescriptor(
   Element.prototype,
   "scrollIntoView",
 );
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeAll(async () => {
   await import("~/features/command-menu/components/command-menu");

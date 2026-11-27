@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { Folder } from "lucide-react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { Command, CommandList } from "~/components/ui/command";
 import { CommandRow } from "~/features/command-menu/components/command-row";
 import type { MenuItem } from "~/features/command-menu/lib/sources";
@@ -21,18 +22,6 @@ const scrollIntoView = Object.getOwnPropertyDescriptor(
   Element.prototype,
   "scrollIntoView",
 );
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

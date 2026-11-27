@@ -1,20 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { ViewSwitch } from "~/features/reader/components/view-switch";
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);
@@ -24,7 +14,8 @@ beforeEach(() => {
 });
 
 describe("ViewSwitch", () => {
-  it("marks the view on display and asks for the other one", () => {
+  it("marks the view on display and asks for the other one", async () => {
+    const user = userEvent.setup();
     const onViewChange = vi.fn<(view: "rendered" | "source") => void>();
     render(
       <ViewSwitch
@@ -41,8 +32,8 @@ describe("ViewSwitch", () => {
     expect(screen.getByRole("button", { name: "Source" })).not.toHaveAttribute(
       "aria-current",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Source" }));
-    fireEvent.click(screen.getByRole("button", { name: "Rendered" }));
+    await user.click(screen.getByRole("button", { name: "Source" }));
+    await user.click(screen.getByRole("button", { name: "Rendered" }));
     expect(onViewChange.mock.calls).toEqual([["source"], ["rendered"]]);
   });
 

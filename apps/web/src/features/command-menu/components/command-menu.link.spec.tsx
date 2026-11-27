@@ -19,6 +19,7 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { CommandMenu } from "~/features/command-menu/components/command-menu";
 import {
   claudeCodeQuery,
@@ -97,18 +98,6 @@ const scrollIntoView = Object.getOwnPropertyDescriptor(
   Element.prototype,
   "scrollIntoView",
 );
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   for (const call of Object.values(host)) {

@@ -19,6 +19,7 @@ import {
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import {
   HeaderSlot,
   HeaderSlotProvider,
@@ -156,18 +157,6 @@ function task({
     worktree: { status: "ready", path: "/tmp/w", failure: null },
     state,
   };
-}
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
 }
 
 beforeEach(() => {

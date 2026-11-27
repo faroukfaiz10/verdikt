@@ -8,23 +8,12 @@ import {
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { ConversationNotFound } from "~/features/task-work/components/conversation-not-found";
 
 const TASK_ID = "0190a4c0-0000-7000-8000-000000000001";
 const MISSING = "Needs Claude Code, which is not installed on this Mac.";
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

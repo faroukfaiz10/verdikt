@@ -10,6 +10,7 @@ import {
 import { useRef, useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { Input } from "~/components/ui/input";
 import { RowMenu } from "~/features/sidebar/components/row-menu";
 import type { RowMenuPoint } from "~/features/sidebar/stores/sidebar";
@@ -17,18 +18,6 @@ import type { RunRowAction } from "~/hooks/use-row-actions";
 import { rowActions, type RowTarget } from "~/lib/row-actions";
 
 vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

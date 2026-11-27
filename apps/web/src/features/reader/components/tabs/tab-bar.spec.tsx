@@ -7,6 +7,7 @@ import {
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { TabBar } from "~/features/reader/components/tabs/tab-bar";
 
@@ -15,14 +16,6 @@ vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
 const OPEN = `tabs=${encodeURIComponent(JSON.stringify(["docs/plan.md", "src/router.ts"]))}&doc=docs%2Fplan.md&at=rollout`;
 
 const capture = vi.fn<(pointerId: number) => void>();
-
-class NoResizeObserver {
-  public observe(): void {}
-
-  public unobserve(): void {}
-
-  public disconnect(): void {}
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

@@ -2,6 +2,7 @@ import type { ArchivedList as Archived } from "@repo/sdk";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { ArchivedList } from "~/features/archived/components/archived-list";
 import type { RowRestore } from "~/features/archived/components/archived-row";
@@ -29,18 +30,6 @@ const ARCHIVED: Archived = {
     },
   ],
 };
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function show(restore: RowRestore) {
   render(

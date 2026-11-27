@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import {
   HeaderPortal,
   HeaderSlotProvider,
@@ -9,18 +10,6 @@ import { TooltipProvider } from "~/components/ui/tooltip";
 import { MainHeader } from "~/features/shell/components/main-header";
 
 vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

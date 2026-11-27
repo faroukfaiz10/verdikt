@@ -13,6 +13,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import {
   HeaderSlot,
   HeaderSlotProvider,
@@ -163,18 +164,6 @@ afterEach(() => {
 });
 
 const mounts = { count: 0 };
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function CountedTerminal() {
   useEffect(() => {

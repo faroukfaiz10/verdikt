@@ -13,6 +13,7 @@ import {
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import {
   PanelSlot,
   PanelSlotProvider,
@@ -108,14 +109,6 @@ function document(name: string, modifiedAt: string): Document {
     addedAt: null,
     initialPrompt: name === "task.md",
   };
-}
-
-class NoResizeObserver {
-  public observe(): void {}
-
-  public unobserve(): void {}
-
-  public disconnect(): void {}
 }
 
 function openPanel(): QueryClient {

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import {
   VirtualColumnList,
   VirtualColumns,
@@ -16,18 +17,6 @@ function scrollTo(this: Element, options?: ScrollToOptions | number): void {
   if (typeof options !== "object") return;
   this.scrollLeft = options.left ?? this.scrollLeft;
   this.scrollTop = options.top ?? this.scrollTop;
-}
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
 }
 
 function columnsOf(count: number, cards: number): Column[] {

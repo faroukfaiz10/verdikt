@@ -2,17 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 
 beforeEach(() => {
   vi.resetModules();

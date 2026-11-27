@@ -9,23 +9,12 @@ import {
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import type { ClaudeCodeLookup } from "~/api/claude-code.queries";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { FirstLaunchCard } from "~/features/first-launch/components/first-launch-card";
 
 vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoResizeObserver);

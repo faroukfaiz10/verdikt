@@ -2,6 +2,7 @@ import type { ClaudeModel, Preferences } from "@repo/sdk";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { PreferenceMenus } from "~/features/new-task/components/preference-menus";
 
@@ -46,18 +47,6 @@ const HAIKU: ClaudeModel = {
 const MODELS: ClaudeModel[] = [OPUS, HAIKU];
 
 const onEffort = vi.fn();
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function showMenus(
   models: readonly ClaudeModel[] | undefined,

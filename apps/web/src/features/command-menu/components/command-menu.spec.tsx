@@ -20,6 +20,7 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { CommandMenu } from "~/features/command-menu/components/command-menu";
 import { useSessionStatusActions } from "~/hooks/use-session-statuses";
 import {
@@ -97,18 +98,6 @@ const OPEN_IN: OpenInList = {
   ],
   detected: true,
 };
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function session([id, title]: [string, string]): Session {
   return {

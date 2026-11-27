@@ -15,6 +15,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { FilesView } from "~/features/reader/components/files/files-view";
 
@@ -88,14 +89,6 @@ const DOCUMENTS = [
   document("notes.md", 5),
   document("plan.md", 31),
 ];
-
-class NoResizeObserver {
-  public observe(): void {}
-
-  public unobserve(): void {}
-
-  public disconnect(): void {}
-}
 
 function show(
   props: {

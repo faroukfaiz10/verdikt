@@ -8,6 +8,7 @@ import {
 import { Copy, Link2 } from "lucide-react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { CopyButton } from "~/features/reader/components/header/copy-button";
 import type { CopyChoice } from "~/hooks/use-document-copy";
@@ -36,18 +37,6 @@ const PATH: CopyChoice = {
   copy: copyPath,
   disabledReason: null,
 };
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function renderButton(...choices: CopyChoice[]) {
   render(

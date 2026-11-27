@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { DiagramBlock } from "~/features/reader/components/mermaid/diagram-block";
 import type { ColouredPart } from "~/features/reader/lib/engine/engine-protocol";
 import type { Block } from "~/features/reader/lib/markdown/block";
@@ -45,11 +46,6 @@ const SOURCE = "flowchart LR\n  A --> B\n  B --> C";
 class SilentWorker extends EventTarget {
   public postMessage(): void {}
   public terminate(): void {}
-}
-
-class NoResizeObserver {
-  public observe(): void {}
-  public disconnect(): void {}
 }
 
 function drawingOf(id: string): DiagramResult {

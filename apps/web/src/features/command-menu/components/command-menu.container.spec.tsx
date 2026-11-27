@@ -27,6 +27,7 @@ import {
   vi,
 } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { Button } from "~/components/ui/button";
 import { CommandMenuContainer } from "~/features/command-menu/command-menu.container";
 import {
@@ -75,18 +76,6 @@ type Home = {
 };
 
 const CLOSING = '[data-slot="command-menu"][data-state="closed"]';
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 beforeAll(async () => {
   await import("~/features/command-menu/components/command-menu");

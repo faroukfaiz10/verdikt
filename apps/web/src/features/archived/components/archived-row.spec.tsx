@@ -2,6 +2,7 @@ import type { ArchivedSession, ArchivedTask } from "@repo/sdk";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import {
   ArchivedRow,
@@ -31,18 +32,6 @@ const SESSION: ArchivedSession = {
 const RESTORE: RowRestore = { blockReason: null, onRestore: () => undefined };
 
 const NO_CLAUDE = "Needs Claude Code, which is not installed on this Mac.";
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function show(row: React.ReactElement) {
   return render(<TooltipProvider>{row}</TooltipProvider>);

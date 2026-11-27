@@ -31,7 +31,12 @@
     },
     "apps/web": {
       "entry": ["e2e/**/*.spec.ts", "index.html", "src/components/ui/*.tsx!"],
-      "project": ["**/*.{ts,tsx,css}!", "!e2e/**!", "!vitest.setup.ts!"]
+      "project": [
+        "**/*.{ts,tsx,css}!",
+        "!e2e/**!",
+        "!vitest.setup.ts!",
+        "!src/__tests__/**!"
+      ]
     }
   }
 }

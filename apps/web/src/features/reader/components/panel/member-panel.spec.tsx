@@ -11,6 +11,7 @@ import {
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import {
   PanelSlot,
   PanelSlotProvider,
@@ -121,14 +122,6 @@ class FakeWorker extends EventTarget {
   }
 
   public terminate(): void {}
-}
-
-class NoResizeObserver {
-  public observe(): void {}
-
-  public unobserve(): void {}
-
-  public disconnect(): void {}
 }
 
 function memberDocument(

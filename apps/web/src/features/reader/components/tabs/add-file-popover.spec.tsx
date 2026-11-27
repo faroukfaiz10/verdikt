@@ -9,6 +9,7 @@ import {
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { AddFilePopover } from "~/features/reader/components/tabs/add-file-popover";
 
@@ -57,14 +58,6 @@ function document(name: string): Document {
     addedAt: null,
     initialPrompt: name === "task.md",
   };
-}
-
-class NoResizeObserver {
-  public observe(): void {}
-
-  public unobserve(): void {}
-
-  public disconnect(): void {}
 }
 
 function show() {

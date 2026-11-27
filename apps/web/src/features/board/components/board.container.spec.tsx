@@ -11,6 +11,7 @@ import {
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import type * as HeaderSlots from "~/components/app-shell/header-slot";
 import type * as Container from "~/features/board/board.container";
 
@@ -74,18 +75,6 @@ const ME: BoardMember = { id: "me", name: "Alex Martin", you: true };
 const LEA: BoardMember = { id: "lea", name: "Léa Moreau", you: false };
 
 const offsets = new WeakMap<Element, { left: number; top: number }>();
-
-class NoResizeObserver {
-  observe(): void {
-    return;
-  }
-  unobserve(): void {
-    return;
-  }
-  disconnect(): void {
-    return;
-  }
-}
 
 function scrollTo(this: Element, options?: ScrollToOptions | number): void {
   if (typeof options !== "object") return;

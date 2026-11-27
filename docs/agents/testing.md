@@ -17,6 +17,7 @@ The CI is the truth. The git hooks run a fast subset of it, and every command th
 | `pnpm test`                 | the unit tests of every package, with Node alone; turbo goes on past a red package and lists every failure                                                                |
 | `pnpm test:one <file>...`   | the spec files named, each with its own package's runner, console output shown; from a package folder, `pnpm -w test:one <file>`; flags such as `-t <title>` pass through |
 | `pnpm test:watch <file>...` | the same, rerun on each change, for the specs of one package; `pnpm --filter <package> test:watch` watches all its unit tests                                             |
+| `pnpm coverage`             | the unit tests with V8 coverage: a summary per package and an HTML report in its `coverage/`; measured, never a gate                                                      |
 | `pnpm test:integration`     | the tests that start a container through Docker: Postgres, and `oasdiff` for the OpenAPI compatibility guard; one package at a time                                       |
 | `pnpm test:compose`         | builds the server's image and starts the root `docker-compose.yml` under a project name of its own                                                                        |
 | `pnpm test:e2e`             | the core of the end-to-end suite, on the built apps: about twenty desktop journeys and the web specs; turbo builds what changed first                                     |
@@ -43,3 +44,7 @@ The end-to-end budgets follow the same rule: a desktop spec named `*-budget.spec
 `apps/desktop/playwright.config.ts` names the core journeys in its `core` project; a spec joins it when it covers a journey a release cannot ship without. A failed test is retried twice in the CI and reported as flaky, never on your machine. Each run writes to a folder of its own under `test-results/`, and a failed desktop test carries a screenshot of the window, `main.log`, `host.log` and, when it started one, the server's output. `scripts/dev/playwright-test.mts` refuses to run on a build older than its sources, so a run never tests yesterday's code; through turbo, the build comes first and the check is skipped.
 
 A behaviour test that fails because the machine is loaded is repaired, by waiting on a state instead of a delay, or removed: it is never kept as it is (ADR-0115).
+
+## Unit specs of the web app
+
+The web app's specs run in jsdom. `apps/web/src/__tests__/jsdom-stubs.ts` holds the stubs of the browser APIs jsdom lacks, such as `NoResizeObserver`; a spec imports them rather than declaring its own. A spec that drives the page as a user would uses `@testing-library/user-event`, which types and clicks through the same events a browser fires.

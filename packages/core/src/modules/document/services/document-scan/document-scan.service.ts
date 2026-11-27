@@ -63,6 +63,7 @@ export class DocumentScanService
   implements TaskFolderSignalHandler, OnModuleInit
 {
   private readonly logger: LoggerPort;
+  private readonly scanning = new Map<string, Promise<void>>();
 
   public constructor(
     private readonly source: DocumentSourceService,
@@ -140,7 +141,24 @@ export class DocumentScanService
     }
   }
 
-  private async scanTask(task: ShareableTask, queued: boolean): Promise<void> {
+  private scanTask(task: ShareableTask, queued: boolean): Promise<void> {
+    const { taskId } = task;
+    const previous = this.scanning.get(taskId) ?? Promise.resolve();
+    const scanned = previous.then(() => this.scanTaskAlone(task, queued));
+    const settled = scanned.catch(() => undefined);
+    this.scanning.set(taskId, settled);
+    void settled.then(() => {
+      if (this.scanning.get(taskId) === settled) {
+        this.scanning.delete(taskId);
+      }
+    });
+    return scanned;
+  }
+
+  private async scanTaskAlone(
+    task: ShareableTask,
+    queued: boolean,
+  ): Promise<void> {
     const files = await this.source.files(task);
     if (files === null) {
       return;

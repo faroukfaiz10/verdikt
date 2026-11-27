@@ -10,7 +10,6 @@ import {
   type DocumentRepositoryPort,
 } from "@repo/core/modules/document/database/document/document.repository.port";
 import { DocumentService } from "@repo/core/modules/document/document.service";
-import { TaskFolderSignalService } from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
 import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import {
@@ -24,7 +23,6 @@ import {
 } from "@repo/core/test-utils/document-testing";
 import { soloServerModules } from "@repo/core/test-utils/server-testing";
 import type { SyncMutationName } from "@repo/server-contract/sync.contract";
-import { vi } from "vitest";
 
 export interface SyncOutboxBed {
   outbox: SyncOutbox;
@@ -48,7 +46,6 @@ interface WriteContext {
   index: number;
   writer: SyncWriter;
   signal: AbortSignal;
-  rescans: Promise<void>[];
 }
 
 type Writer = (context: WriteContext) => Promise<string>;
@@ -93,7 +90,6 @@ async function bootWith(choose: Choose, write: Writer): Promise<SyncOutboxBed> {
     imports: [...soloServerModules(), CoreCommentModule],
   });
   const watching = new AbortController();
-  const rescans = startedRescans(bed);
   let writer = SOLO_WRITER;
   const outbox = choose(outboxesOf(bed));
   return {
@@ -109,7 +105,6 @@ async function bootWith(choose: Choose, write: Writer): Promise<SyncOutboxBed> {
         index,
         writer,
         signal: watching.signal,
-        rescans,
       }),
     close: async () => {
       watching.abort();
@@ -171,23 +166,10 @@ async function scannedDocument(
   return rows.find(({ path }) => path.endsWith(`/${name}`))?.id ?? null;
 }
 
-function startedRescans(bed: DocumentBed): Promise<void>[] {
-  const signals = bed.module.get(TaskFolderSignalService);
-  const rescan = signals.rescan.bind(signals);
-  const started: Promise<void>[] = [];
-  vi.spyOn(signals, "rescan").mockImplementation((taskId) => {
-    const rescanned = rescan(taskId);
-    started.push(rescanned);
-    return rescanned;
-  });
-  return started;
-}
-
 function documentWriter(extra: string | null, watched: boolean): Writer {
-  return async ({ bed, index, writer, signal, rescans }) => {
+  return async ({ bed, index, writer, signal }) => {
     const taskId = documentTaskId(index);
     await bed.createTask({ index, title: `Document ${String(index)}` });
-    await Promise.all(rescans.splice(0));
     if (extra !== null) {
       bed.disk.writeFile({
         path: `${bed.taskFolderOf(`document-${String(index)}`)}/${extra}`,

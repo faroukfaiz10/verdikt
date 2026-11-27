@@ -114,6 +114,35 @@ describe("DocumentScanService", () => {
     expect(entries[0]?.args).toMatchObject({ visibility: "organization" });
   });
 
+  it("writes one row per file when two scans of a task run at once", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+
+    await Promise.all([
+      bed.documents.scan(TASK_ID),
+      bed.documents.scan(TASK_ID),
+    ]);
+
+    expect(
+      (await rows())
+        .map(({ path }) => path.split("/").at(-1) ?? "")
+        .toSorted((a, b) => a.localeCompare(b)),
+    ).toEqual(["plan.md", "task.md"]);
+  });
+
+  it("writes one row per file when the inventory meets a scan of the same task", async () => {
+    await connect();
+
+    await Promise.all([
+      bed.documents.scan(TASK_ID),
+      bed.documents.inventory({ orgId: ORG_ID, since: null }),
+    ]);
+
+    expect((await rows()).map(({ path }) => path.split("/").at(-1))).toEqual([
+      "task.md",
+    ]);
+  });
+
   it("does not read again a file whose stamp did not move", async () => {
     await connect();
     write("plan.md", "# Plan");

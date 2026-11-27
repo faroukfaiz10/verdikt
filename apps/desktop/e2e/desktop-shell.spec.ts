@@ -36,7 +36,9 @@ type HostReady = { pid: number; bootMs: number };
 
 const repoRoot = join(appDir, "..", "..");
 const screenshotsDir = join(repoRoot, "tmp");
-const BOOT_BUDGET_MS = Number(process.env.VERDIKT_HOST_BOOT_BUDGET_MS ?? 400);
+const BOOT_BUDGET_MS = Number(
+  process.env.VERDIKT_APP_HOST_BOOT_BUDGET_MS ?? 400,
+);
 const test = base.extend<{ launched: Launched }>({
   // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright reads a fixture's dependencies from its first parameter, which must be an object pattern
   launched: async ({}, use, testInfo) => {

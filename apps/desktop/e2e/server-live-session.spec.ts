@@ -14,7 +14,9 @@ import {
 import { openApp, openOrganization, sidebar } from "./server-screen.js";
 
 const OWNER = { email: "marie@northwind.dev", password: "owner-password-1" };
-const BOOT_BUDGET_MS = Number(process.env.VERDIKT_HOST_BOOT_BUDGET_MS ?? 400);
+const BOOT_BUDGET_MS = Number(
+  process.env.VERDIKT_APP_HOST_BOOT_BUDGET_MS ?? 400,
+);
 
 useRealPostgres();
 

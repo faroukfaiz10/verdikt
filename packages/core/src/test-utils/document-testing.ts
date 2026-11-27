@@ -1,5 +1,7 @@
 import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
 import { DocumentService } from "@repo/core/modules/document/document.service";
+import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
+import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import { CreateTaskCommand } from "@repo/core/modules/task/commands/create-task/create-task.command";
 import { TurnTaskCommand } from "@repo/core/modules/task/commands/turn-task/turn-task.command";
 import { ListTasksQuery } from "@repo/core/modules/task/queries/list-tasks/list-tasks.query";
@@ -16,6 +18,7 @@ const DOCUMENT_TEST_WORKTREES = "/fake/home/Verdikt/worktrees/platform";
 
 export interface DocumentBed extends TaskCreationBed {
   documents: DocumentService;
+  shareable: ShareableDocumentService;
   createTask: (input: { index: number; title: string }) => Promise<void>;
   turnTask: (input: { index: number; state: TaskState }) => Promise<void>;
   taskFolderOf: (slug: string) => string;
@@ -45,7 +48,7 @@ export async function bootDocuments({
   const bed = await bootTaskCreation({
     env,
     overrides,
-    imports: [CoreDocumentModule, ...imports],
+    imports: [CoreDocumentModule, CoreShareableDocumentModule, ...imports],
   });
   const repo = await bed.addRepo({
     root: DOCUMENT_TEST_ROOT,
@@ -54,6 +57,7 @@ export async function bootDocuments({
   return {
     ...bed,
     documents: bed.module.get(DocumentService),
+    shareable: bed.module.get(ShareableDocumentService),
     createTask: async ({ index, title }) => {
       await bed.commands.execute(
         new CreateTaskCommand({

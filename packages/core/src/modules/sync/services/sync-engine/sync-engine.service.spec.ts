@@ -796,7 +796,7 @@ describe("SyncEngineService", () => {
       await connect();
       const plan = `${bed.taskFolderOf("fix-the-login")}/plan.md`;
       bed.disk.writeFile({ path: plan, content: "# Plan" });
-      await bed.documents.scan(documentTaskId(1));
+      await bed.shareable.scan(documentTaskId(1));
       bed.disk.writeFile({
         path: plan,
         content: "# Plan, rewritten",
@@ -836,7 +836,7 @@ describe("SyncEngineService", () => {
 
       await connect();
       putDocument.mockImplementation(put);
-      await bed.documents.scan(documentTaskId(1));
+      await bed.shareable.scan(documentTaskId(1));
       await engine.wake();
       const unchanged = rowsOf(attempts, "document.save");
       bed.disk.writeFile({
@@ -844,7 +844,7 @@ describe("SyncEngineService", () => {
         content: "# Plan, again",
         at: new Date(bed.clock.now().getTime() + 1000),
       });
-      await bed.documents.scan(documentTaskId(1));
+      await bed.shareable.scan(documentTaskId(1));
       await engine.wake();
 
       expect(progress).toContainEqual({ sent: 2, total: 2 });
@@ -859,13 +859,13 @@ describe("SyncEngineService", () => {
           ? answeredEach(() => "refused")(batch, toServer)
           : toServer(batch);
       await connect();
-      await bed.documents.scan(documentTaskId(1));
+      await bed.shareable.scan(documentTaskId(1));
       await engine.wake();
       const refused = rowsOf(attempts, "document.save");
       pusher = null;
       applied = [];
 
-      await bed.documents.scan(documentTaskId(1));
+      await bed.shareable.scan(documentTaskId(1));
       await engine.wake();
 
       expect(refused).toHaveLength(2);

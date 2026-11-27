@@ -5,13 +5,13 @@ import type {
   SyncUploadPageInput,
   SyncUploadScope,
 } from "@repo/core/libs/sync/sync-outbox";
+import { DocumentService } from "@repo/core/modules/document/document.service";
 import type {
   DocumentSaveArgs,
   DocumentUploadKind,
-} from "@repo/core/modules/document/domain/document/document.types";
-import { DocumentOutboxService } from "@repo/core/modules/document/services/document-outbox/document-outbox.service";
-import { DocumentScanService } from "@repo/core/modules/document/services/document-scan/document-scan.service";
-import { DocumentWatchService } from "@repo/core/modules/document/services/document-watch/document-watch.service";
+} from "@repo/core/modules/shareable-document/domain/document/document.types";
+import { DocumentOutboxService } from "@repo/core/modules/shareable-document/services/document-outbox/document-outbox.service";
+import { DocumentScanService } from "@repo/core/modules/shareable-document/services/document-scan/document-scan.service";
 
 export const DOCUMENT_PAGE_SIZE = 20;
 
@@ -37,7 +37,7 @@ export class DocumentSyncOutboxesService {
   public constructor(
     private readonly outbox: DocumentOutboxService,
     private readonly scans: DocumentScanService,
-    private readonly watch: DocumentWatchService,
+    private readonly documents: DocumentService,
   ) {
     const queue: Queue = {
       open: (orgId) => outbox.open(orgId),
@@ -92,7 +92,7 @@ export class DocumentSyncOutboxesService {
   }
 
   private watchedFor(kind: DocumentUploadKind): readonly string[] {
-    return kind === "displayed" ? this.watch.watchedTaskIds() : [];
+    return kind === "displayed" ? this.documents.watchedTaskIds() : [];
   }
 
   private async acknowledge(

@@ -1,22 +1,8 @@
 import { Injectable } from "@nestjs/common";
-import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
-import type {
-  DocumentReadInput,
-  DocumentReading,
-  DocumentSaveArgs,
-  DocumentUploadScope,
-} from "@repo/core/modules/document/domain/document/document.types";
-import { ShareableDocumentDomainService } from "@repo/core/modules/document/domain/services/shareable-document/shareable-document.domain-service";
+import type { DocumentReading } from "@repo/core/modules/document/domain/document/document.types";
 import type { WorktreeFileListResponseDto } from "@repo/core/modules/document/queries/list-worktree-files/list-worktree-files.response.dto";
 import type { FileContentResponseDto } from "@repo/core/modules/document/queries/read-document/read-document.response.dto";
-import { DocumentFactsService } from "@repo/core/modules/document/services/document-facts/document-facts.service";
 import { DocumentListService } from "@repo/core/modules/document/services/document-list/document-list.service";
-import { DocumentScanService } from "@repo/core/modules/document/services/document-scan/document-scan.service";
-import {
-  type DocumentSourceFile,
-  DocumentSourceService,
-} from "@repo/core/modules/document/services/document-source/document-source.service";
-import { DocumentSyncOutboxesService } from "@repo/core/modules/document/services/document-sync-outboxes/document-sync-outboxes.service";
 import {
   type DocumentListChangeResponseDto,
   DocumentWatchService,
@@ -28,7 +14,10 @@ import {
   FileContentService,
 } from "@repo/core/modules/document/services/file-content/file-content.service";
 import { OutsideDocumentService } from "@repo/core/modules/document/services/outside-document/outside-document.service";
-import { TaskFolderSignalService } from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
+import {
+  type TaskFolderSignalHandler,
+  TaskFolderSignalService,
+} from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
 import {
   type WatchWorktreeFilesInput,
   type WatchWorktreeFilesOptions,
@@ -36,14 +25,6 @@ import {
 } from "@repo/core/modules/document/services/worktree-file-list/worktree-file-list.service";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
-import type { ShareableTask } from "@repo/core/modules/task/task.service";
-
-export type {
-  DocumentReadInput,
-  DocumentReading,
-  DocumentSaveArgs,
-  DocumentUploadScope,
-} from "@repo/core/modules/document/domain/document/document.types";
 
 export type {
   DocumentListChangeResponseDto,
@@ -56,14 +37,11 @@ export type {
   WatchWorktreeFilesOptions,
 } from "@repo/core/modules/document/services/worktree-file-list/worktree-file-list.service";
 
-export type { DocumentSourceFile, FileBytes };
+export type { DocumentReading } from "@repo/core/modules/document/domain/document/document.types";
+
+export type { FileBytes, TaskFolderSignalHandler };
 
 export type FileContent = FileContentResponseDto;
-
-export interface ListedDocument {
-  path: string;
-  contentHash: string;
-}
 
 export interface ArchivableDocuments {
   count: number | null;
@@ -72,6 +50,7 @@ export interface ArchivableDocuments {
 
 @Injectable()
 export class DocumentService {
+  public readonly extensions: readonly string[];
   private readonly logger: LoggerPort;
 
   public constructor(
@@ -80,14 +59,10 @@ export class DocumentService {
     private readonly signals: TaskFolderSignalService,
     private readonly list: DocumentListService,
     private readonly outside: OutsideDocumentService,
-    private readonly syncs: DocumentSyncOutboxesService,
-    private readonly source: DocumentSourceService,
-    private readonly scans: DocumentScanService,
-    private readonly shareable: ShareableDocumentDomainService,
-    private readonly facts: DocumentFactsService,
     private readonly contents: FileContentService,
     logging: LoggingService,
   ) {
+    this.extensions = list.extensions;
     this.logger = logging.child({ context: "document" });
   }
 
@@ -105,10 +80,6 @@ export class DocumentService {
     return this.files.watchFiles(input, options);
   }
 
-  public updatedAts(taskIds: readonly string[]): Promise<Map<string, Date[]>> {
-    return this.facts.updatedAts(taskIds);
-  }
-
   public fileOf(file: FileBytes): Promise<FileContent> {
     return this.contents.fileOf(file);
   }
@@ -123,8 +94,17 @@ export class DocumentService {
     return this.signals.rescan(taskId);
   }
 
-  public countShareable(task: ShareableTask): Promise<number> {
-    return this.list.countShareable(task);
+  public onTaskFolderSignal(handler: TaskFolderSignalHandler): void {
+    this.signals.handle(handler);
+  }
+
+  public watchedTaskIds(): string[] {
+    return this.watch.watchedTaskIds();
+  }
+
+  public async addedPaths(taskId: string): Promise<string[]> {
+    const outside = await this.outside.of(taskId);
+    return outside.added.map((document) => document.path);
   }
 
   public async archivable(taskId: string): Promise<ArchivableDocuments> {
@@ -143,62 +123,5 @@ export class DocumentService {
       count,
       outsidePaths: outside.added.map((document) => document.path),
     };
-  }
-
-  public shareableFiles(
-    task: ShareableTask,
-  ): Promise<DocumentSourceFile[] | null> {
-    return this.source.files(task);
-  }
-
-  public keptShareableFiles(taskId: string): Promise<string[] | null> {
-    return this.source.keptFiles(taskId);
-  }
-
-  public restorable<Listed extends ListedDocument>(
-    taskId: string,
-    listed: readonly Listed[],
-  ): Promise<Listed[] | null> {
-    return this.source.restorable(taskId, listed);
-  }
-
-  public async accepts(
-    { path, contentHash }: ListedDocument,
-    bytes: Uint8Array,
-  ): Promise<boolean> {
-    const content = await this.shareable.contentOf(path, bytes);
-    return content?.contentHash === contentHash;
-  }
-
-  public syncOutboxes(): readonly SyncOutbox<DocumentSaveArgs>[] {
-    return this.syncs.all();
-  }
-
-  public scan(taskId: string): Promise<void> {
-    return this.scans.scan(taskId);
-  }
-
-  public inventory(scope: DocumentUploadScope): Promise<number> {
-    return this.scans.inventory(scope);
-  }
-
-  public refuse(document: DocumentReadInput): Promise<void> {
-    return this.scans.refuse(document);
-  }
-
-  public async read(input: DocumentReadInput): Promise<Uint8Array | null> {
-    const maxBytes = this.shareable.maxBytesOf(input.path);
-    if (maxBytes === null) {
-      return null;
-    }
-    const read = await this.source.read({ ...input, maxBytes });
-    return read?.complete === true ? read.bytes : null;
-  }
-
-  public readKept(input: DocumentReadInput): Promise<Uint8Array | null> {
-    const maxBytes = this.shareable.maxBytesOf(input.path);
-    return maxBytes === null
-      ? Promise.resolve(null)
-      : this.source.readKept({ ...input, maxBytes });
   }
 }

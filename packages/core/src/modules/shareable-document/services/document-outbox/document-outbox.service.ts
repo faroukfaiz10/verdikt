@@ -1,8 +1,9 @@
 import { Inject, Injectable } from "@nestjs/common";
+import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
 import {
-  DOCUMENT_DB,
-  type DocumentDb,
-} from "@repo/core/modules/document/database/document.tables";
+  SHAREABLE_DOCUMENT_DB,
+  type ShareableDocumentDb,
+} from "@repo/core/modules/shareable-document/database/shareable-document.tables";
 import type {
   DocumentOutboxEntry,
   DocumentPageInput,
@@ -10,8 +11,7 @@ import type {
   DocumentSent,
   DocumentUploadKind,
   DocumentUploadScope,
-} from "@repo/core/modules/document/domain/document/document.types";
-import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+} from "@repo/core/modules/shareable-document/domain/document/document.types";
 import type { DocumentTable } from "@repo/db/synced/tables/document.table";
 import {
   SYNC_DOCUMENT_EXTENSIONS,
@@ -60,7 +60,9 @@ function extensionPattern(kind: SyncDocumentKind): string {
 
 @Injectable()
 export class DocumentOutboxService {
-  public constructor(@Inject(DOCUMENT_DB) private readonly db: DocumentDb) {}
+  public constructor(
+    @Inject(SHAREABLE_DOCUMENT_DB) private readonly db: ShareableDocumentDb,
+  ) {}
 
   public async open(orgId: string): Promise<void> {
     await this.db

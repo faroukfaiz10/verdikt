@@ -1,6 +1,6 @@
 import { Module } from "@nestjs/common";
 import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
-import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
+import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
 import { SyncAnnouncementService } from "@repo/core/modules/sync/services/sync-announcement/sync-announcement.service";
 import { CoreTaskModule } from "@repo/core/modules/task/task.module";
 import { WorktreeService } from "@repo/core/modules/worktree/worktree.service";
@@ -18,7 +18,7 @@ import { soloServerModules } from "@repo/core/test-utils/server-testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 @Module({
-  imports: [CoreTaskModule, CoreDocumentModule, CoreCommentModule],
+  imports: [CoreTaskModule, CoreShareableDocumentModule, CoreCommentModule],
   providers: [SyncAnnouncementService],
 })
 class SyncAnnouncementFixtureModule {}

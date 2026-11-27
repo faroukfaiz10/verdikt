@@ -4,35 +4,35 @@ import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 import { EventBus } from "@nestjs/cqrs";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import {
-  DOCUMENT_REPOSITORY,
-  type DocumentRepositoryPort,
-} from "@repo/core/modules/document/database/document/document.repository.port";
-import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
-import { DocumentAggregate } from "@repo/core/modules/document/domain/document/document.aggregate";
-import type {
-  DocumentReadInput,
-  DocumentUploadScope,
-} from "@repo/core/modules/document/domain/document/document.types";
-import { ShareableDocumentDomainService } from "@repo/core/modules/document/domain/services/shareable-document/shareable-document.domain-service";
-import {
-  type DocumentFileStamp,
-  DocumentFilesService,
-} from "@repo/core/modules/document/services/document-files/document-files.service";
-import { DocumentOutboxService } from "@repo/core/modules/document/services/document-outbox/document-outbox.service";
-import {
-  DocumentSourceService,
-  type DocumentSourceFile,
-} from "@repo/core/modules/document/services/document-source/document-source.service";
-import {
+  DocumentService,
   type TaskFolderSignalHandler,
-  TaskFolderSignalService,
-} from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
+} from "@repo/core/modules/document/document.service";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import {
   PreferenceService,
   type WriteIdentity,
 } from "@repo/core/modules/preference/preference.service";
+import {
+  DOCUMENT_REPOSITORY,
+  type DocumentRepositoryPort,
+} from "@repo/core/modules/shareable-document/database/document/document.repository.port";
+import { DocumentSavedEvent } from "@repo/core/modules/shareable-document/domain/document/document-saved.event";
+import { DocumentAggregate } from "@repo/core/modules/shareable-document/domain/document/document.aggregate";
+import type {
+  DocumentReadInput,
+  DocumentUploadScope,
+} from "@repo/core/modules/shareable-document/domain/document/document.types";
+import { ShareableDocumentDomainService } from "@repo/core/modules/shareable-document/domain/services/shareable-document/shareable-document.domain-service";
+import {
+  type DocumentFileStamp,
+  DocumentFilesService,
+} from "@repo/core/modules/shareable-document/services/document-files/document-files.service";
+import { DocumentOutboxService } from "@repo/core/modules/shareable-document/services/document-outbox/document-outbox.service";
+import {
+  DocumentSourceService,
+  type DocumentSourceFile,
+} from "@repo/core/modules/shareable-document/services/document-source/document-source.service";
 import {
   type ShareableTask,
   TaskService,
@@ -75,7 +75,7 @@ export class DocumentScanService
     private readonly preferences: PreferenceService,
     private readonly clock: ClockService,
     private readonly events: EventBus,
-    private readonly signals: TaskFolderSignalService,
+    private readonly signals: DocumentService,
     private readonly shareable: ShareableDocumentDomainService,
     logging: LoggingService,
   ) {
@@ -83,7 +83,7 @@ export class DocumentScanService
   }
 
   public onModuleInit(): void {
-    this.signals.handle(this);
+    this.signals.onTaskFolderSignal(this);
   }
 
   public async rescan(taskId: string): Promise<void> {

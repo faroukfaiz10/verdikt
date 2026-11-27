@@ -10,7 +10,6 @@ import { uuidV7 } from "@repo/core/libs/ids/uuid-v7";
 import type { SyncOutbox, SyncRow } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CommentThreadSavedEvent } from "@repo/core/modules/comment/domain/comment-thread/comment-thread-saved.event";
-import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import {
@@ -24,6 +23,7 @@ import type {
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
 import { ServerCheckedEvent } from "@repo/core/modules/server/domain/server/server-checked.event";
 import { ServerStateChangedEvent } from "@repo/core/modules/server/domain/server/server-state-changed.event";
+import { DocumentSavedEvent } from "@repo/core/modules/shareable-document/domain/document/document-saved.event";
 import {
   SYNC_ORGANISATION_REPOSITORY,
   type SyncOrganisationRepositoryPort,

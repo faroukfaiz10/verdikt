@@ -7,9 +7,10 @@ import { CommentService } from "@repo/core/modules/comment/comment.service";
 import { CoreConfigService } from "@repo/core/modules/config/config.service";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
 import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
-import { DocumentService } from "@repo/core/modules/document/document.service";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import { ServerService } from "@repo/core/modules/server/server.service";
+import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
+import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import { CoreTaskModule } from "@repo/core/modules/task/task.module";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import { BOARD_CATALOG_PORT } from "@repo/core/modules/team/adapters/board-catalog/board-catalog.port";
@@ -76,6 +77,7 @@ const LEGACY_MEMBER_DOCUMENTS_DIRECTORY = "member-documents";
   imports: [
     CoreTaskModule,
     CoreDocumentModule,
+    CoreShareableDocumentModule,
     CoreCommentModule,
     CoreWorktreeModule,
   ],
@@ -103,7 +105,7 @@ const LEGACY_MEMBER_DOCUMENTS_DIRECTORY = "member-documents";
         memberTasks: MemberTaskRepositoryPort,
         server: ServerService,
         tasks: TaskService,
-        documents: DocumentService,
+        documents: ShareableDocumentService,
         comments: CommentService,
       ): BoardPort =>
         catalog === null
@@ -123,7 +125,7 @@ const LEGACY_MEMBER_DOCUMENTS_DIRECTORY = "member-documents";
         MEMBER_TASK_REPOSITORY,
         ServerService,
         TaskService,
-        DocumentService,
+        ShareableDocumentService,
         CommentService,
       ],
     },

@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 
 import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import {
   DOCUMENT_REPOSITORY,
   type DocumentRepositoryPort,
-} from "@repo/core/modules/document/database/document/document.repository.port";
-import type { DocumentSaveArgs } from "@repo/core/modules/document/document.service";
-import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+} from "@repo/core/modules/shareable-document/database/document/document.repository.port";
+import type { DocumentSaveArgs } from "@repo/core/modules/shareable-document/shareable-document.service";
 import {
   bootDocuments,
   type DocumentBed,
@@ -53,7 +53,7 @@ describe("DocumentScanService", () => {
   }
 
   function outbox(index: number): SyncOutbox<DocumentSaveArgs> {
-    const found = bed.documents.syncOutboxes()[index];
+    const found = bed.shareable.syncOutboxes()[index];
     if (found === undefined) {
       throw new Error(`no document outbox at ${String(index)}`);
     }
@@ -91,7 +91,7 @@ describe("DocumentScanService", () => {
   it("writes nothing while the app works solo", async () => {
     write("plan.md", "# Plan");
 
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(await rows()).toEqual([]);
   });
@@ -102,7 +102,7 @@ describe("DocumentScanService", () => {
     write("report.html", "<p>Report</p>");
     write("notes.txt", "notes");
 
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(await live()).toEqual({
       "task.md": hashOf("# Fix the login"),
@@ -119,8 +119,8 @@ describe("DocumentScanService", () => {
     write("plan.md", "# Plan");
 
     await Promise.all([
-      bed.documents.scan(TASK_ID),
-      bed.documents.scan(TASK_ID),
+      bed.shareable.scan(TASK_ID),
+      bed.shareable.scan(TASK_ID),
     ]);
 
     expect(
@@ -134,8 +134,8 @@ describe("DocumentScanService", () => {
     await connect();
 
     await Promise.all([
-      bed.documents.scan(TASK_ID),
-      bed.documents.inventory({ orgId: ORG_ID, since: null }),
+      bed.shareable.scan(TASK_ID),
+      bed.shareable.inventory({ orgId: ORG_ID, since: null }),
     ]);
 
     expect((await rows()).map(({ path }) => path.split("/").at(-1))).toEqual([
@@ -146,10 +146,10 @@ describe("DocumentScanService", () => {
   it("does not read again a file whose stamp did not move", async () => {
     await connect();
     write("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
     vi.spyOn(bed.disk, "readFile");
 
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(contentReads()).toBe(0);
   });
@@ -162,9 +162,9 @@ describe("DocumentScanService", () => {
       at: EARLIER,
     });
 
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
     vi.spyOn(bed.disk, "readFile");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(Object.keys(await live())).toEqual(["task.md"]);
     expect(contentReads()).toBe(0);
@@ -173,13 +173,13 @@ describe("DocumentScanService", () => {
   it("keeps the row of a rewritten file and queues a new revision", async () => {
     await connect();
     write("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
     const [before] = (await rows()).filter(({ path }) =>
       path.endsWith("plan.md"),
     );
 
     rewrite("plan.md", "# Plan, again");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     const [after] = (await rows()).filter(({ path }) =>
       path.endsWith("plan.md"),
@@ -193,16 +193,16 @@ describe("DocumentScanService", () => {
   it("deletes softly a file that left, and takes its row back when it returns", async () => {
     await connect();
     write("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
     const [first] = (await rows()).filter(({ path }) =>
       path.endsWith("plan.md"),
     );
 
     bed.disk.files.delete(`${folder}/plan.md`);
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
     const gone = (await rows()).find(({ id }) => id === first?.id);
     rewrite("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(gone?.deleted).toBe(true);
     expect(await live()).toHaveProperty("plan.md", hashOf("# Plan"));
@@ -214,10 +214,10 @@ describe("DocumentScanService", () => {
   it("takes a vanished task folder for nothing, not for deleted files", async () => {
     await connect();
     write("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     bed.disk.dropFolder(bed.worktreeOf(SLUG));
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(Object.keys(await live()).toSorted()).toEqual([
       "plan.md",
@@ -228,10 +228,10 @@ describe("DocumentScanService", () => {
   it("takes a vanished task folder inside its worktree for nothing", async () => {
     await connect();
     write("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     bed.disk.dropFolder(folder);
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(Object.keys(await live()).toSorted()).toEqual([
       "plan.md",
@@ -242,12 +242,12 @@ describe("DocumentScanService", () => {
   it("deletes softly every row of a task folder that is still there but empty", async () => {
     await connect();
     write("plan.md", "# Plan");
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     bed.disk.files.delete(`${folder}/plan.md`);
     bed.disk.files.delete(`${folder}/task.md`);
     bed.disk.makeFolder(folder);
-    await bed.documents.scan(TASK_ID);
+    await bed.shareable.scan(TASK_ID);
 
     expect(await live()).toEqual({});
     expect((await rows()).map(({ deleted }) => deleted)).toEqual([true, true]);
@@ -257,7 +257,7 @@ describe("DocumentScanService", () => {
     await connect();
     write("plan.md", "# Plan");
 
-    const total = await bed.documents.inventory({
+    const total = await bed.shareable.inventory({
       orgId: ORG_ID,
       since: null,
     });

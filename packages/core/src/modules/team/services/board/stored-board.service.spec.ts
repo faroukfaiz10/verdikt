@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ClockService } from "@repo/core/modules/clock/clock.service";
-import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
 import { MemberDirectoryChangedEvent } from "@repo/core/modules/server/domain/member-directory/member-directory-changed.event";
+import { DocumentSavedEvent } from "@repo/core/modules/shareable-document/domain/document/document-saved.event";
 import { GetBoardQuery } from "@repo/core/modules/team/queries/get-board/get-board.query";
 import type { GetBoardResponseDto } from "@repo/core/modules/team/queries/get-board/get-board.response.dto";
 import { GetMemberTaskQuery } from "@repo/core/modules/team/queries/get-member-task/get-member-task.query";

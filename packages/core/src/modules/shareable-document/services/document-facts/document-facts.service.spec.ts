@@ -1,7 +1,7 @@
 import {
-  DOCUMENT_DB,
-  type DocumentDb,
-} from "@repo/core/modules/document/database/document.tables";
+  SHAREABLE_DOCUMENT_DB,
+  type ShareableDocumentDb,
+} from "@repo/core/modules/shareable-document/database/shareable-document.tables";
 import {
   bootDocuments,
   type DocumentBed,
@@ -37,7 +37,7 @@ describe("DocumentService.updatedAts", () => {
     deletedAt?: Date | null;
   }): Promise<void> {
     await bed.module
-      .get<symbol, DocumentDb>(DOCUMENT_DB)
+      .get<symbol, ShareableDocumentDb>(SHAREABLE_DOCUMENT_DB)
       .insertInto("document")
       .values({
         id: documentTaskId(100 + index),
@@ -64,7 +64,7 @@ describe("DocumentService.updatedAts", () => {
     await row({ index: 3, taskId: second, updatedAt: FIRST });
     await row({ index: 4, taskId: second, updatedAt: LATER, deletedAt: LATER });
 
-    const dates = await bed.documents.updatedAts([first, second, empty]);
+    const dates = await bed.shareable.updatedAts([first, second, empty]);
 
     expect(
       [...dates].map(([taskId, updatedAts]) => [
@@ -78,6 +78,6 @@ describe("DocumentService.updatedAts", () => {
       [second, [FIRST.getTime()]],
       [empty, []],
     ]);
-    await expect(bed.documents.updatedAts([])).resolves.toEqual(new Map());
+    await expect(bed.shareable.updatedAts([])).resolves.toEqual(new Map());
   });
 });

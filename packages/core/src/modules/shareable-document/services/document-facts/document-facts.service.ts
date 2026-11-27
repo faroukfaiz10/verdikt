@@ -1,12 +1,14 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
-  DOCUMENT_DB,
-  type DocumentDb,
-} from "@repo/core/modules/document/database/document.tables";
+  SHAREABLE_DOCUMENT_DB,
+  type ShareableDocumentDb,
+} from "@repo/core/modules/shareable-document/database/shareable-document.tables";
 
 @Injectable()
 export class DocumentFactsService {
-  public constructor(@Inject(DOCUMENT_DB) private readonly db: DocumentDb) {}
+  public constructor(
+    @Inject(SHAREABLE_DOCUMENT_DB) private readonly db: ShareableDocumentDb,
+  ) {}
 
   public async updatedAts(
     taskIds: readonly string[],

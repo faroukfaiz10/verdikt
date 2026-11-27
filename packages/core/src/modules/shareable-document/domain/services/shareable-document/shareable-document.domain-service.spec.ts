@@ -1,4 +1,4 @@
-import { ShareableDocumentDomainService } from "@repo/core/modules/document/domain/services/shareable-document/shareable-document.domain-service";
+import { ShareableDocumentDomainService } from "@repo/core/modules/shareable-document/domain/services/shareable-document/shareable-document.domain-service";
 import { documentContentHash } from "@repo/server-contract/document-content";
 import { SYNC_DOCUMENT_MAX_BYTES } from "@repo/server-contract/document-path";
 import { describe, expect, it } from "vitest";

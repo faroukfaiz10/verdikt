@@ -7,10 +7,10 @@ import { EventBus } from "@nestjs/cqrs";
 import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
 import { CommentThreadSavedEvent } from "@repo/core/modules/comment/domain/comment-thread/comment-thread-saved.event";
-import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
 import type { SyncMutation } from "@repo/core/modules/server/adapters/server-api/server-api.port";
 import { ServerStateChangedEvent } from "@repo/core/modules/server/domain/server/server-state-changed.event";
 import { ServerUnreachableException } from "@repo/core/modules/server/domain/server/server.exceptions";
+import { DocumentSavedEvent } from "@repo/core/modules/shareable-document/domain/document/document-saved.event";
 import { TaskSavedEvent } from "@repo/core/modules/task/domain/task/task-saved.event";
 import {
   MEMBER_DOCUMENT_COPIES,

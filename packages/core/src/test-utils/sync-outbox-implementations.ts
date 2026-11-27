@@ -5,12 +5,12 @@ import {
 } from "@repo/core/libs/sync/sync-outbox";
 import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import {
   DOCUMENT_REPOSITORY,
   type DocumentRepositoryPort,
-} from "@repo/core/modules/document/database/document/document.repository.port";
-import { DocumentService } from "@repo/core/modules/document/document.service";
-import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+} from "@repo/core/modules/shareable-document/database/document/document.repository.port";
+import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import {
   resolveTheirThread,
@@ -63,7 +63,7 @@ function outboxesOf(bed: DocumentBed): readonly SyncOutbox[] {
   return [
     ...bed.module.get(TaskService).syncOutboxes(),
     ...bed.module.get(CommentService).syncOutboxes(),
-    ...bed.module.get(DocumentService).syncOutboxes(),
+    ...bed.module.get(ShareableDocumentService).syncOutboxes(),
   ];
 }
 
@@ -177,8 +177,8 @@ function documentWriter(extra: string | null, watched: boolean): Writer {
       });
     }
     const scanned = { taskId, name: extra ?? "task.md" };
-    await bed.documents.scan(taskId);
-    await bed.documents.inventory({ orgId: writer.orgId, since: null });
+    await bed.shareable.scan(taskId);
+    await bed.shareable.inventory({ orgId: writer.orgId, since: null });
     const id = await scannedDocument(bed, scanned);
     if (id === null) {
       throw new Error(`no document was scanned for ${taskId}`);

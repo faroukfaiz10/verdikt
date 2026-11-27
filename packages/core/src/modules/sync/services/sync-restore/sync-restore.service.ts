@@ -1,6 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { inBatches } from "@repo/core/libs/async/in-batches";
-import { DocumentService } from "@repo/core/modules/document/document.service";
 import type {
   LogFields,
   LoggerPort,
@@ -8,6 +7,7 @@ import type {
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
 import type { ServerDocument } from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import {
   type PutBackDocuments,
@@ -17,7 +17,10 @@ import {
 
 const READS_AT_ONCE = 4;
 
-export type RestoreDocuments = Pick<DocumentService, "restorable" | "accepts">;
+export type RestoreDocuments = Pick<
+  ShareableDocumentService,
+  "restorable" | "accepts"
+>;
 
 export type RestoreWorktrees = Pick<
   WorktreeService,
@@ -39,7 +42,8 @@ export class SyncRestoreService {
 
   public constructor(
     private readonly sync: SyncSessionService,
-    @Inject(DocumentService) private readonly documents: RestoreDocuments,
+    @Inject(ShareableDocumentService)
+    private readonly documents: RestoreDocuments,
     @Inject(WorktreeService) private readonly worktrees: RestoreWorktrees,
     @Inject(LoggingService) logging: RestoreLogging,
   ) {

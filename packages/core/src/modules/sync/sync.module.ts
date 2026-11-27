@@ -7,11 +7,11 @@ import {
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
-import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import { CorePreferenceModule } from "@repo/core/modules/preference/preference.module";
 import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import { ServerService } from "@repo/core/modules/server/server.service";
+import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
 import { DisconnectCommandHandler } from "@repo/core/modules/sync/commands/disconnect/disconnect.command-handler";
 import { WakeSyncCommandHandler } from "@repo/core/modules/sync/commands/wake-sync/wake-sync.command-handler";
 import { SyncOrganisationRepository } from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository";
@@ -74,7 +74,7 @@ export class CoreSyncModule {
       imports: [
         CoreTaskModule,
         CoreTeamModule,
-        CoreDocumentModule,
+        CoreShareableDocumentModule,
         CoreCommentModule,
         CorePreferenceModule,
         CoreWorktreeModule,

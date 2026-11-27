@@ -1,7 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
-import { DocumentService } from "@repo/core/modules/document/document.service";
 import {
   ARCHIVE_WRITER_PORT,
   type ArchiveWriterPort,
@@ -21,6 +20,7 @@ import { ExportNameDomainService } from "@repo/core/modules/export/domain/servic
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import { OpenInService } from "@repo/core/modules/open-in/open-in.service";
+import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import {
   type TaskSummary,
   TaskService,
@@ -44,7 +44,7 @@ export class ExportService {
 
   public constructor(
     private readonly tasks: TaskService,
-    private readonly documents: DocumentService,
+    private readonly documents: ShareableDocumentService,
     private readonly comments: CommentService,
     private readonly openIn: OpenInService,
     private readonly manifests: ExportManifestDomainService,

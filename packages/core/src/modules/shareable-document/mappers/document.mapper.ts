@@ -1,5 +1,5 @@
 import type { PersistenceMapper } from "@repo/core/libs/ddd/mapper.interface";
-import { DocumentAggregate } from "@repo/core/modules/document/domain/document/document.aggregate";
+import { DocumentAggregate } from "@repo/core/modules/shareable-document/domain/document/document.aggregate";
 import { VISIBILITY } from "@repo/db/synced-table/synced-table";
 import type { DocumentTable } from "@repo/db/synced/tables/document.table";
 import type { Insertable, Selectable } from "kysely";

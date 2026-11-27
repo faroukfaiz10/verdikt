@@ -1,7 +1,6 @@
 import { Module } from "@nestjs/common";
 import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
 import { CoreConfigService } from "@repo/core/modules/config/config.service";
-import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
 import {
   ARCHIVE_WRITER_PORT,
   type ArchiveWriterPort,
@@ -15,12 +14,13 @@ import { ExportManifestDomainService } from "@repo/core/modules/export/domain/se
 import { ExportNameDomainService } from "@repo/core/modules/export/domain/services/export-name/export-name.domain-service";
 import { ExportService } from "@repo/core/modules/export/export.service";
 import { CoreOpenInModule } from "@repo/core/modules/open-in/open-in.module";
+import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
 import { CoreTaskModule } from "@repo/core/modules/task/task.module";
 
 @Module({
   imports: [
     CoreTaskModule,
-    CoreDocumentModule,
+    CoreShareableDocumentModule,
     CoreCommentModule,
     CoreOpenInModule,
   ],

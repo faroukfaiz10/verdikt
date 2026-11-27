@@ -3,8 +3,8 @@ import {
   CommentService,
   type OpenThreadCounts,
 } from "@repo/core/modules/comment/comment.service";
-import { DocumentService } from "@repo/core/modules/document/document.service";
 import { ServerService } from "@repo/core/modules/server/server.service";
+import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import {
   MEMBER_TASK_REPOSITORY,
@@ -41,7 +41,7 @@ export class StoredBoardService implements BoardPort {
     private readonly memberTasks: MemberTaskRepositoryPort,
     private readonly server: ServerService,
     private readonly tasks: TaskService,
-    private readonly documents: DocumentService,
+    private readonly documents: ShareableDocumentService,
     private readonly comments: CommentService,
     private readonly cardRule: CardDomainService,
   ) {}

@@ -26,6 +26,7 @@ import type { SecretCipher } from "@repo/core/modules/secret-store/adapters/secr
 import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
 import { CoreServerModule } from "@repo/core/modules/server/server.module";
 import { CoreSessionModule } from "@repo/core/modules/session/session.module";
+import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
 import { CoreSkillModule } from "@repo/core/modules/skill/skill.module";
 import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
 import { CoreSystemModule } from "@repo/core/modules/system/system.module";
@@ -123,6 +124,7 @@ export class HostModule {
         CoreTrustModule,
         CoreScriptModule,
         CoreDocumentModule,
+        CoreShareableDocumentModule,
         CoreSkillModule,
         CoreCommentModule,
         CoreArchiveModule,

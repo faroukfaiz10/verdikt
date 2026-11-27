@@ -1,11 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import type { SyncOutbox, SyncRow } from "@repo/core/libs/sync/sync-outbox";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
+import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
 import {
   type DocumentSaveArgs,
-  DocumentService,
-} from "@repo/core/modules/document/document.service";
-import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+  ShareableDocumentService,
+} from "@repo/core/modules/shareable-document/shareable-document.service";
 import {
   SYNC_UPLOAD_PHASES,
   type SyncUploadPhase,
@@ -52,7 +52,7 @@ export class SyncOutboxesService {
   public constructor(
     tasks: TaskService,
     comments: CommentService,
-    private readonly documents: DocumentService,
+    private readonly documents: ShareableDocumentService,
     private readonly carrier: SyncDocumentCarryService,
   ) {
     this.outboxes = [

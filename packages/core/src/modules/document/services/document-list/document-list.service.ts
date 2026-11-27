@@ -14,9 +14,7 @@ import type {
 import type { OutsideDocumentAggregate } from "@repo/core/modules/document/domain/outside-document/outside-document.aggregate";
 import { DocumentListDomainService } from "@repo/core/modules/document/domain/services/document-list/document-list.domain-service";
 import type { ListDocumentsResponseDto } from "@repo/core/modules/document/queries/list-documents/list-documents.response.dto";
-import { DocumentSourceService } from "@repo/core/modules/document/services/document-source/document-source.service";
 import { OutsideDocumentService } from "@repo/core/modules/document/services/outside-document/outside-document.service";
-import type { ShareableTask } from "@repo/core/modules/task/task.service";
 import {
   type WorktreeFile,
   WorktreeService,
@@ -41,7 +39,6 @@ export class DocumentListService {
     private readonly worktrees: WorktreeService,
     private readonly documentList: DocumentListDomainService,
     private readonly outside: OutsideDocumentService,
-    private readonly source: DocumentSourceService,
   ) {
     this.extensions = documentList.extensions;
   }
@@ -90,20 +87,6 @@ export class DocumentListService {
         modifiedAt: offer.modifiedAt.toISOString(),
       })),
     };
-  }
-
-  public async countShareable(task: ShareableTask): Promise<number> {
-    const named = { taskId: task.taskId, extensions: this.extensions };
-    const kept = task.archived
-      ? await this.worktrees.keptTaskFolderNames(named)
-      : null;
-    if (kept !== null) {
-      return kept.length;
-    }
-    const files = task.archived ? null : await this.source.files(task);
-    return (
-      files?.length ?? (await this.worktrees.taskFolderNames(named)).length
-    );
   }
 
   public readingOf({

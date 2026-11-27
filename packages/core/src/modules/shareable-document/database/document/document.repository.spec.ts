@@ -1,16 +1,16 @@
 import { Module } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
-import {
-  DOCUMENT_DB,
-  type DocumentDb,
-} from "@repo/core/modules/document/database/document.tables";
-import { DocumentRepository } from "@repo/core/modules/document/database/document/document.repository";
+import { DocumentRepository } from "@repo/core/modules/shareable-document/database/document/document.repository";
 import {
   DOCUMENT_REPOSITORY,
   type DocumentRepositoryPort,
-} from "@repo/core/modules/document/database/document/document.repository.port";
-import { DocumentAggregate } from "@repo/core/modules/document/domain/document/document.aggregate";
+} from "@repo/core/modules/shareable-document/database/document/document.repository.port";
+import {
+  SHAREABLE_DOCUMENT_DB,
+  type ShareableDocumentDb,
+} from "@repo/core/modules/shareable-document/database/shareable-document.tables";
+import { DocumentAggregate } from "@repo/core/modules/shareable-document/domain/document/document.aggregate";
 import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
 import {
   type DatabaseUnderTest,
@@ -30,7 +30,7 @@ import {
 
 @Module({
   providers: [
-    CoreDatabaseModule.provideTables(DOCUMENT_DB),
+    CoreDatabaseModule.provideTables(SHAREABLE_DOCUMENT_DB),
     { provide: DOCUMENT_REPOSITORY, useClass: DocumentRepository },
   ],
 })
@@ -64,7 +64,7 @@ describe.runIf(testDatabaseKind() === "sqlite")(
     let database: DatabaseUnderTest;
     let module: TestingModule;
     let documents: DocumentRepositoryPort;
-    let db: DocumentDb;
+    let db: ShareableDocumentDb;
 
     beforeAll(async () => {
       database = await startDatabaseUnderTest("sqlite");
@@ -84,7 +84,7 @@ describe.runIf(testDatabaseKind() === "sqlite")(
       documents = module.get<symbol, DocumentRepositoryPort>(
         DOCUMENT_REPOSITORY,
       );
-      db = module.get<symbol, DocumentDb>(DOCUMENT_DB);
+      db = module.get<symbol, ShareableDocumentDb>(SHAREABLE_DOCUMENT_DB);
       await db
         .insertInto("document_outbox_target")
         .values({ org_id: ORG_ID })

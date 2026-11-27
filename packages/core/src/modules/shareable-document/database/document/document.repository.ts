@@ -1,19 +1,21 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { AggregateID } from "@repo/core/libs/ddd/entity.base";
+import type { DocumentRepositoryPort } from "@repo/core/modules/shareable-document/database/document/document.repository.port";
 import {
-  DOCUMENT_DB,
-  type DocumentDb,
-} from "@repo/core/modules/document/database/document.tables";
-import type { DocumentRepositoryPort } from "@repo/core/modules/document/database/document/document.repository.port";
-import { DocumentAggregate } from "@repo/core/modules/document/domain/document/document.aggregate";
-import { DocumentMapper } from "@repo/core/modules/document/mappers/document.mapper";
+  SHAREABLE_DOCUMENT_DB,
+  type ShareableDocumentDb,
+} from "@repo/core/modules/shareable-document/database/shareable-document.tables";
+import { DocumentAggregate } from "@repo/core/modules/shareable-document/domain/document/document.aggregate";
+import { DocumentMapper } from "@repo/core/modules/shareable-document/mappers/document.mapper";
 import { sql } from "kysely";
 
 @Injectable()
 export class DocumentRepository implements DocumentRepositoryPort {
   readonly #mapper = new DocumentMapper();
 
-  public constructor(@Inject(DOCUMENT_DB) private readonly db: DocumentDb) {}
+  public constructor(
+    @Inject(SHAREABLE_DOCUMENT_DB) private readonly db: ShareableDocumentDb,
+  ) {}
 
   public async findAll(): Promise<DocumentAggregate[]> {
     const rows = await this.db

@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 
 import { cleanCreatedTasks, createTask } from "./created-task.js";
+import { boxOf } from "./file-drop.js";
 import { PACKAGED_TAG, withApp } from "./launch-app.js";
 import { fakeClaude, heading, scanBothThemes } from "./new-task-screen.js";
 import {
@@ -276,12 +277,12 @@ test("the + fits a short list under its button, stops at its cap with the list s
 
       const short = await openAddFile(page);
       const below = (await button.boundingBox())?.y ?? 0;
-      const fitted = await short.boundingBox();
-      expect(fitted?.height).toBeLessThan(300);
-      expect(fitted?.y).toBeGreaterThan(below);
+      const fitted = await boxOf(short);
+      expect(fitted.height).toBeLessThan(300);
+      expect(fitted.y).toBeGreaterThan(below);
       await searchFiles(short).fill("no such file anywhere");
       await expect(short.getByText(/^No file name matches/u)).toBeVisible();
-      expect((await short.boundingBox())?.y).toBe(fitted?.y);
+      expect((await boxOf(short)).y).toBe(fitted.y);
       await page.keyboard.press("Escape");
       await expect(short).toBeHidden();
 
@@ -292,7 +293,7 @@ test("the + fits a short list under its button, stops at its cap with the list s
       await expect
         .poll(async () => (await long.boundingBox())?.height)
         .toBe(440);
-      expect((await long.boundingBox())?.y).toBe(fitted?.y);
+      expect((await boxOf(long)).y).toBe(fitted.y);
       const scrolls = await long
         .getByRole("list", { name: "Artifacts" })
         .evaluate((list) => {

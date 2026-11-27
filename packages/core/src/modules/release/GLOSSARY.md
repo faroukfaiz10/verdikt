@@ -11,5 +11,5 @@ A version of Verdikt published on the project's GitHub Releases with its downloa
 _Avoid_: build, version
 
 **Newer release**:
-The latest release when its version is above the running app's, which the sidebar tells of with a link to its page.
+The latest release when its version is above the running app's.
 _Avoid_: update, upgrade

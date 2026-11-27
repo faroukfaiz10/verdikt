@@ -1,0 +1,384 @@
+import {
+  type BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+} from "@nestjs/common";
+import {
+  ARCHIVE_RUN_REPOSITORY,
+  type ArchiveRunRepositoryPort,
+} from "@repo/core/modules/archive/database/archive-run/archive-run.repository.port";
+import {
+  RESTORE_RUN_REPOSITORY,
+  type RestoreRunRepositoryPort,
+} from "@repo/core/modules/archive/database/restore-run/restore-run.repository.port";
+import type { RestoreRunAggregate } from "@repo/core/modules/archive/domain/restore-run/restore-run.aggregate";
+import type { RestoreFailure } from "@repo/core/modules/archive/domain/restore-run/restore-run.types";
+import { RestoreRunMapper } from "@repo/core/modules/archive/mappers/restore-run.mapper";
+import type { AwaitRestoreResponseDto } from "@repo/core/modules/archive/queries/await-restore/await-restore.response.dto";
+import type { RestoreRunResponseDto } from "@repo/core/modules/archive/queries/get-restore-run/get-restore-run.response.dto";
+import { RestoreWatchService } from "@repo/core/modules/archive/services/restore-run/restore-watch.service";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { PortService } from "@repo/core/modules/port/port.service";
+import { RepoGoneException } from "@repo/core/modules/repo/domain/repo/repo.exceptions";
+import { RepoService } from "@repo/core/modules/repo/repo.service";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { SyncService } from "@repo/core/modules/sync/sync.service";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import {
+  type RecreateWorktreeInput,
+  type WorktreeRecreation,
+  WorktreeService,
+} from "@repo/core/modules/worktree/worktree.service";
+
+export type RestoreOutcome = AwaitRestoreResponseDto;
+
+export type RecreateBranch = RecreateWorktreeInput["branch"];
+
+export interface RestoreRunOptions {
+  branch: RecreateBranch;
+  after: Promise<unknown> | null;
+}
+
+interface LiveRestore {
+  stop: AbortController;
+  done: Promise<RestoreOutcome>;
+}
+
+function failureOf(
+  recreation: WorktreeRecreation,
+  branch: string,
+): RestoreFailure | null {
+  if (recreation.kind === "recreated") {
+    return null;
+  }
+  if (recreation.kind === "already-registered") {
+    return recreation.branch === branch
+      ? null
+      : { cause: "path-occupied", detail: null };
+  }
+  if (recreation.kind === "branch-elsewhere") {
+    return { cause: "branch-elsewhere", detail: recreation.path };
+  }
+  if (recreation.kind === "branch-ambiguous") {
+    return { cause: "branch-unavailable", detail: null };
+  }
+  if (recreation.kind === "no-worktree") {
+    return { cause: "unknown", detail: null };
+  }
+  return { cause: recreation.kind, detail: null };
+}
+
+async function settledOrAborted(
+  after: Promise<unknown> | null,
+  signal: AbortSignal,
+): Promise<void> {
+  if (after === null || signal.aborted) {
+    return;
+  }
+  const aborted = Promise.withResolvers<undefined>();
+  const onAbort = (): void => {
+    aborted.resolve(undefined);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    await Promise.race([after.catch(() => undefined), aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+@Injectable()
+export class RestoreRunService implements BeforeApplicationShutdown {
+  readonly #mapper = new RestoreRunMapper();
+  private readonly logger: LoggerPort;
+  private readonly shutdown = new AbortController();
+  private readonly live = new Map<string, LiveRestore>();
+  private readonly reserved = new Map<string, number>();
+
+  public constructor(
+    @Inject(RESTORE_RUN_REPOSITORY)
+    private readonly runs: RestoreRunRepositoryPort,
+    @Inject(ARCHIVE_RUN_REPOSITORY)
+    private readonly archiveRuns: ArchiveRunRepositoryPort,
+    private readonly watch: RestoreWatchService,
+    private readonly worktrees: WorktreeService,
+    private readonly repos: RepoService,
+    private readonly tasks: TaskService,
+    private readonly scripts: ScriptService,
+    private readonly sessions: SessionService,
+    private readonly ports: PortService,
+    private readonly sync: SyncService,
+    private readonly clock: ClockService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "archive" });
+  }
+
+  public beforeApplicationShutdown(): void {
+    this.shutdown.abort();
+  }
+
+  public run(
+    run: RestoreRunAggregate,
+    options: RestoreRunOptions,
+  ): Promise<RestoreOutcome> {
+    const stop = new AbortController();
+    const done = this.finish(run, { ...options, stopped: stop.signal }).finally(
+      () => {
+        if (this.live.get(run.taskId)?.done === done) {
+          this.live.delete(run.taskId);
+        }
+      },
+    );
+    this.live.set(run.taskId, { stop, done });
+    return done;
+  }
+
+  public isRunning(taskId: string): boolean {
+    return this.live.has(taskId) || this.reserved.has(taskId);
+  }
+
+  public reserve(taskId: string): () => void {
+    this.reserved.set(taskId, (this.reserved.get(taskId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      const left = (this.reserved.get(taskId) ?? 1) - 1;
+      if (left === 0) {
+        this.reserved.delete(taskId);
+      } else {
+        this.reserved.set(taskId, left);
+      }
+    };
+  }
+
+  public async failIfOrphaned(
+    run: RestoreRunAggregate | null,
+  ): Promise<RestoreRunAggregate | null> {
+    if (run === null || !run.isLive() || this.isRunning(run.taskId)) {
+      return run;
+    }
+    this.logger.warn("a live restore run no runner holds is interrupted", {
+      taskId: run.taskId,
+      step: run.step,
+    });
+    await this.failed(run, { cause: "interrupted", detail: null });
+    return run;
+  }
+
+  public async interrupt(taskId: string): Promise<void> {
+    const release = this.reserve(taskId);
+    try {
+      const live = this.live.get(taskId);
+      if (live !== undefined) {
+        live.stop.abort();
+        await live.done;
+      }
+      const run = await this.runs.getById(taskId);
+      if (run !== null) {
+        await this.close(run);
+      }
+    } finally {
+      release();
+    }
+  }
+
+  public async present(
+    run: RestoreRunAggregate,
+  ): Promise<RestoreRunResponseDto> {
+    const [worktrees, folder, port] = await Promise.all([
+      this.worktrees.forTasks([run.taskId]),
+      this.worktrees.taskFolderOf(run.taskId),
+      this.ports.find(run.taskId),
+    ]);
+    const worktree = worktrees.get(run.taskId);
+    const path = worktree?.path ?? "";
+    const response = this.#mapper.toResponse(run, {
+      worktree: {
+        path,
+        shown: path === "" ? "" : this.scripts.shown(path),
+        branch: worktree?.branch ?? "",
+      },
+      folder: folder ?? "",
+      port: port?.base ?? null,
+    });
+    const { failure } = response;
+    return failure?.cause === "branch-elsewhere" && failure.detail !== null
+      ? {
+          ...response,
+          failure: { ...failure, detail: this.scripts.shown(failure.detail) },
+        }
+      : response;
+  }
+
+  private async finish(
+    run: RestoreRunAggregate,
+    { stopped, ...options }: RestoreRunOptions & { stopped: AbortSignal },
+  ): Promise<RestoreOutcome> {
+    const signal = AbortSignal.any([stopped, this.shutdown.signal]);
+    try {
+      return await this.steps(run, { ...options, signal });
+    } catch (error) {
+      if (signal.aborted) {
+        return { outcome: "none" };
+      }
+      this.logger.error("an archived task could not be restored", {
+        taskId: run.taskId,
+        step: run.step,
+        err: error,
+      });
+      return this.failed(run, { cause: "unknown", detail: null });
+    }
+  }
+
+  private async steps(
+    run: RestoreRunAggregate,
+    { branch, after, signal }: RestoreRunOptions & { signal: AbortSignal },
+  ): Promise<RestoreOutcome> {
+    await this.publish(run);
+    await settledOrAborted(after, signal);
+    signal.throwIfAborted();
+    await this.forgetArchiveRun(run.taskId);
+    const failure = await this.recreate(run.taskId, branch);
+    if (failure !== null) {
+      return this.failed(run, failure);
+    }
+    signal.throwIfAborted();
+    await this.reach(run, "documents");
+    run.putBack(await this.putBackDocuments(run.taskId), this.clock.now());
+    signal.throwIfAborted();
+    await this.reach(run, "launch");
+    const end = await this.scripts.launchEnded(run.taskId, {
+      signal,
+      start: () => this.turnOn(run.taskId),
+    });
+    if (end === "off") {
+      await this.close(run);
+      return { outcome: "none" };
+    }
+    await this.reach(run, "resume");
+    await this.resume(run);
+    const { worktree } = await this.present(run);
+    await this.close(run);
+    return { outcome: "done", path: worktree.path, shown: worktree.shown };
+  }
+
+  private async recreate(
+    taskId: string,
+    branch: RecreateBranch,
+  ): Promise<RestoreFailure | null> {
+    const repoRoot = await this.repoRootOf(taskId);
+    if (repoRoot === null) {
+      return { cause: "repo-missing", detail: null };
+    }
+    const kept = (await this.worktrees.forTasks([taskId])).get(taskId);
+    const recreation = await this.worktrees.recreate({
+      taskId,
+      repoRoot,
+      branch,
+    });
+    return failureOf(recreation, kept?.branch ?? "");
+  }
+
+  private async putBackDocuments(taskId: string): Promise<number | null> {
+    const fetched = await this.sync.putBackDocuments(taskId);
+    const kept = await this.worktrees.putBackDocuments(taskId);
+    const prompt = await this.sessions.firstPromptOf(taskId);
+    const written =
+      prompt !== null &&
+      (await this.worktrees.restoreTaskFile({ taskId, prompt }));
+    if (kept === null && fetched === null) {
+      return written ? 1 : null;
+    }
+    const paths = new Set([
+      ...(kept?.putBack ?? []),
+      ...(kept?.alreadyThere ?? []),
+      ...(fetched ?? []),
+    ]);
+    return paths.size + (written ? 1 : 0);
+  }
+
+  private async turnOn(taskId: string): Promise<void> {
+    if (!(await this.tasks.turnOn(taskId))) {
+      await this.scripts.run(taskId, "launch");
+    }
+  }
+
+  private async resume(run: RestoreRunAggregate): Promise<void> {
+    if (run.sessionId === null) {
+      return;
+    }
+    try {
+      await this.sessions.turn(run.sessionId, "on");
+    } catch (error) {
+      this.logger.error("the session of a restored task could not be resumed", {
+        taskId: run.taskId,
+        sessionId: run.sessionId,
+        err: error,
+      });
+    }
+  }
+
+  private async reach(
+    run: RestoreRunAggregate,
+    step: RestoreRunAggregate["step"],
+  ): Promise<void> {
+    run.advance(step, this.clock.now());
+    await this.runs.save(run);
+    await this.publish(run);
+  }
+
+  private async failed(
+    run: RestoreRunAggregate,
+    failure: RestoreFailure,
+  ): Promise<RestoreOutcome> {
+    try {
+      run.fail(failure, this.clock.now());
+      await this.runs.save(run);
+      await this.publish(run);
+    } catch (error) {
+      this.logger.error("the failure of a restore could not be written", {
+        taskId: run.taskId,
+        err: error,
+      });
+    }
+    return { outcome: "failed", step: run.step };
+  }
+
+  private async close(run: RestoreRunAggregate): Promise<void> {
+    await this.runs.delete(run);
+    this.watch.publish(run.taskId, null);
+  }
+
+  private async publish(run: RestoreRunAggregate): Promise<void> {
+    this.watch.publish(run.taskId, await this.present(run));
+  }
+
+  private async forgetArchiveRun(taskId: string): Promise<void> {
+    const left = await this.archiveRuns.getById(taskId);
+    if (left !== null) {
+      await this.archiveRuns.delete(left);
+    }
+  }
+
+  private async repoRootOf(taskId: string): Promise<string | null> {
+    const place = await this.worktrees.placeOf(taskId);
+    if (place === null) {
+      return null;
+    }
+    try {
+      return (await this.repos.get(place.repoId)).root;
+    } catch (error) {
+      if (error instanceof RepoGoneException) {
+        return null;
+      }
+      throw error;
+    }
+  }
+}

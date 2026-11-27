@@ -1,0 +1,51 @@
+# Process
+
+Capability: starts a process that is never left orphaned.
+
+`ProcessService` starts, tracks and reaps every process the host runs, keeps them on record in the process registry, and hands their trees to a watchdog that outlives the host (ADR-0006). The watchdog runs from `watchdog/watchdog.runner.ts`, in a process of its own without Nest.
+
+## Language
+
+**Owner**:
+What a process is started for, such as a terminal or a task's worktree, and what can ask for all of its processes to be reaped.
+_Avoid_: parent, holder
+
+**Process tree**:
+A process the host started, with every descendant it found in the same group or under it.
+_Avoid_: family, subtree
+
+**Reap**:
+To stop a process tree in steps, from the gentlest signal to force, and keep it on record until it is confirmed gone.
+_Avoid_: terminate, clean up
+
+**Intent**:
+What the registry keeps of a process about to start, before it has a pid.
+_Avoid_: journal, reservation
+
+**Leftover**:
+A process tree from an earlier run of the host that could not be confirmed gone, kept on record until it is.
+_Avoid_: zombie, stray
+
+**Watchdog**:
+A small process the host starts beside its process trees, which reaps them all when the host disappears.
+_Avoid_: guardian, supervisor, sentinel
+
+**Output**:
+What a short command writes before it exits, which the host reads once the command is gone.
+_Avoid_: stdout, result
+
+**Run**:
+A short command the host starts and waits on for a caller, which gets back its exit code, its output and its stderr.
+_Avoid_: exec, invoke
+
+**Followed output**:
+The output of a process that its caller reads while the process still runs, from both of its streams.
+_Avoid_: live stdout, tail, pipe
+
+**Dialogue**:
+A process whose input stays open, so its caller writes to it while it follows its output.
+_Avoid_: conversation, interactive process
+
+**Release**:
+Handing a process tree an Open in launch started back to the user, off the record and out of the watchdog's reach.
+_Avoid_: detach, disown, abandon

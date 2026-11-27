@@ -1,0 +1,282 @@
+import type { DocumentHead } from "@repo/core/modules/document/domain/document/document.types";
+import { DocumentListDomainService } from "@repo/core/modules/document/domain/services/document-list/document-list.domain-service";
+import { describe, expect, it } from "vitest";
+
+const AT = new Date("2026-11-10T08:00:00.000Z");
+
+function file(name: string, head: string): DocumentHead {
+  return {
+    name,
+    path: `.verdikt/tasks/fix/${name}`,
+    head,
+    modifiedAt: AT,
+    addedAt: null,
+    initialPrompt: false,
+  };
+}
+
+describe("DocumentListDomainService", () => {
+  const list = new DocumentListDomainService();
+
+  function read(name: string, head: string) {
+    const [document] = list.of([file(name, head)]);
+    return { title: document?.title, excerpt: document?.excerpt };
+  }
+
+  function readPrompt(head: string) {
+    const [document] = list.of([
+      { ...file("task.md", head), initialPrompt: true },
+    ]);
+    return document;
+  }
+
+  it("asks for the Markdown and HTML files, and the first 4096 bytes of each", () => {
+    expect(list.extensions).toEqual([".md", ".html"]);
+    expect(list.headBytes).toBe(4096);
+  });
+
+  describe("a Markdown document", () => {
+    it("is titled by its first heading, and its excerpt is the text after it, without marks", () => {
+      expect(
+        read(
+          "plan.md",
+          [
+            "Some words before",
+            "",
+            "## The **rate** limit plan ##",
+            "",
+            "> We keep a _token_ bucket per [key](https://example.com).",
+            "",
+            "- one `item`",
+            "1. two ![chart](chart.png)",
+            "- [x] done",
+            "",
+            "---",
+            "### Next",
+          ].join("\n"),
+        ),
+      ).toEqual({
+        title: "The rate limit plan",
+        excerpt: "We keep a token bucket per key. one item two chart done Next",
+      });
+    });
+
+    it("is titled by its file name when it has no heading, and its excerpt starts at the top", () => {
+      expect(read("notes.md", "Just a thought,\nover two lines.")).toEqual({
+        title: "notes.md",
+        excerpt: "Just a thought, over two lines.",
+      });
+    });
+
+    it("skips its front matter and its code blocks", () => {
+      expect(
+        read(
+          "research.md",
+          [
+            "---",
+            "title: not this one",
+            "---",
+            "```md",
+            "# Not a heading",
+            "```",
+            "# Research",
+            "Redis or memory.",
+            "~~~",
+            "const x = 1;",
+            "~~~",
+            "Memory wins.",
+          ].join("\n"),
+        ),
+      ).toEqual({
+        title: "Research",
+        excerpt: "Redis or memory. Memory wins.",
+      });
+    });
+
+    it("has nothing to show when its head is all front matter", () => {
+      expect(read("long.md", "---\ntitle: cut before the end")).toEqual({
+        title: "long.md",
+        excerpt: "",
+      });
+    });
+
+    it("keeps an empty heading out of its title", () => {
+      expect(read("empty.md", "#\n# Real title\nBody")).toEqual({
+        title: "Real title",
+        excerpt: "Body",
+      });
+    });
+  });
+
+  describe("an HTML document", () => {
+    it("is titled by its <title>, and its excerpt is the text of its body", () => {
+      expect(
+        read(
+          "redis-vs-memory.html",
+          [
+            "<!doctype html><html><head><title>Redis &amp; memory</title>",
+            "<style>body { color: red; }</style></head>",
+            "<body><!-- a note --><h1>Redis &amp; memory</h1>",
+            "<p>Latency &lt; 2&nbsp;ms, &#8220;fast&#x201D;.</p>",
+            "<script>alert(1)</script></body></html>",
+          ].join("\n"),
+        ),
+      ).toEqual({
+        title: "Redis & memory",
+        excerpt: "Latency < 2 ms, “fast”.",
+      });
+    });
+
+    it("is titled by its first <h1> when it has no <title>", () => {
+      expect(
+        read("benchmark.html", "<body><h1>Benchmark</h1><p>Results</p></body>"),
+      ).toEqual({ title: "Benchmark", excerpt: "Results" });
+    });
+
+    it("is titled by its file name when it has neither", () => {
+      expect(read("page.html", "<p>Only &unknown; text</p>")).toEqual({
+        title: "page.html",
+        excerpt: "Only &unknown; text",
+      });
+    });
+
+    it("leaves out a tag, a script or a comment its head cuts in the middle", () => {
+      expect(read("cut.html", "<p>Before</p><a hre")).toEqual({
+        title: "cut.html",
+        excerpt: "Before",
+      });
+      expect(read("cut.html", "<p>Before</p><script>let x")).toEqual({
+        title: "cut.html",
+        excerpt: "Before",
+      });
+      expect(read("cut.html", "<p>Before</p><!-- unfinished")).toEqual({
+        title: "cut.html",
+        excerpt: "Before",
+      });
+    });
+  });
+
+  it("cuts a title at 120 characters and an excerpt at 300", () => {
+    const [document] = list.of([
+      file("long.md", `# ${"t".repeat(130)}\n${"word ".repeat(100)}`),
+    ]);
+
+    expect(document?.title).toBe("t".repeat(120));
+    expect(document?.excerpt).toHaveLength(299);
+  });
+
+  it("gives each document its kind by extension, whatever its case, and leaves out other files", () => {
+    expect(
+      list
+        .of([
+          file("a.MD", ""),
+          file("b.Html", ""),
+          file("c.txt", ""),
+          file("d.htm", ""),
+        ])
+        .map((document) => [document.name, document.kind]),
+    ).toEqual([
+      ["a.MD", "markdown"],
+      ["b.Html", "html"],
+    ]);
+  });
+
+  it("reads one content as the list reads it, and nothing for a file that is not a document", () => {
+    const head = "# Plan\n\nShip the **sync**.\n";
+    const [listed] = list.of([file("plan.md", head)]);
+
+    expect(
+      list.reading({ name: "plan.md", head, initialPrompt: false }),
+    ).toEqual({
+      kind: listed?.kind,
+      title: listed?.title,
+      excerpt: listed?.excerpt,
+    });
+    expect(
+      list.reading({ name: "notes.md", head: "", initialPrompt: false }),
+    ).toEqual({ kind: "markdown", title: "notes.md", excerpt: "" });
+    expect(
+      list.reading({ name: "app.ts", head, initialPrompt: false }),
+    ).toBeNull();
+  });
+
+  describe("the initial prompt", () => {
+    it("is titled by its first line, like its task, and its excerpt is the rest", () => {
+      expect(
+        readPrompt("\nRate limit the public API\n\nUse a token **bucket**."),
+      ).toEqual({
+        name: "task.md",
+        path: ".verdikt/tasks/fix/task.md",
+        kind: "markdown",
+        title: "Rate limit the public API",
+        excerpt: "Use a token bucket.",
+        modifiedAt: AT,
+        addedAt: null,
+        initialPrompt: true,
+      });
+    });
+
+    it("keeps in its excerpt what a first line longer than a title leaves", () => {
+      const document = readPrompt(`${"t".repeat(125)}\nmore`);
+
+      expect(document?.title).toBe("t".repeat(120));
+      expect(document?.excerpt).toBe("ttttt more");
+    });
+
+    it("is titled by its first heading when it has one", () => {
+      expect(readPrompt("# Plan\n\nRate limit")?.title).toBe("Plan");
+    });
+
+    it("has neither title nor excerpt to show when it is empty", () => {
+      expect(readPrompt("")).toMatchObject({ title: "task.md", excerpt: "" });
+    });
+  });
+
+  it("puts the initial prompt first, then the most recently written, then by name", () => {
+    const older = new Date("2026-11-01T08:00:00.000Z");
+    const newer = new Date("2026-11-12T08:00:00.000Z");
+
+    expect(
+      list
+        .of([
+          { ...file("b.md", ""), modifiedAt: older },
+          { ...file("task.md", ""), modifiedAt: older, initialPrompt: true },
+          { ...file("z.md", ""), modifiedAt: newer },
+          { ...file("a.md", ""), modifiedAt: older },
+        ])
+        .map((document) => document.name),
+    ).toEqual(["task.md", "z.md", "a.md", "b.md"]);
+  });
+
+  it("puts an added document by the later of when it was written and when it was added, after the initial prompt", () => {
+    const older = new Date("2026-11-01T08:00:00.000Z");
+    const newer = new Date("2026-11-12T08:00:00.000Z");
+    const added = {
+      ...file("docs/rate-limits.md", "# Rate limits"),
+      path: "docs/rate-limits.md",
+      modifiedAt: older,
+    };
+
+    expect(
+      list
+        .of([
+          { ...file("z.md", ""), modifiedAt: newer },
+          { ...added, addedAt: new Date("2026-11-13T08:00:00.000Z") },
+          { ...file("task.md", ""), modifiedAt: older, initialPrompt: true },
+        ])
+        .map((document) => [document.path, document.addedAt]),
+    ).toEqual([
+      [".verdikt/tasks/fix/task.md", null],
+      ["docs/rate-limits.md", new Date("2026-11-13T08:00:00.000Z")],
+      [".verdikt/tasks/fix/z.md", null],
+    ]);
+    expect(
+      list
+        .of([
+          { ...file("z.md", ""), modifiedAt: newer },
+          { ...added, addedAt: new Date("2026-11-05T08:00:00.000Z") },
+        ])
+        .map((document) => document.path),
+    ).toEqual([".verdikt/tasks/fix/z.md", "docs/rate-limits.md"]);
+  });
+});

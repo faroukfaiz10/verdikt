@@ -1,0 +1,420 @@
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+import {
+  Inject,
+  Injectable,
+  type OnApplicationBootstrap,
+} from "@nestjs/common";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import {
+  type GitUncommitted,
+  GitService,
+} from "@repo/core/modules/git/git.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import type { FileWatch } from "@repo/core/modules/worktree/adapters/file-watcher/file-watcher.port";
+import type { SharedFolderWritten } from "@repo/core/modules/worktree/adapters/shared-folder-disk/shared-folder-disk.port";
+import {
+  type FolderPresence,
+  type KeptDocumentReadInput,
+  type KeptDocuments,
+  type PutBackDocuments,
+  WORKTREE_DISK_PORT,
+  type WorktreeDiskPort,
+} from "@repo/core/modules/worktree/adapters/worktree-disk/worktree-disk.port";
+import type { WorktreeFileListing } from "@repo/core/modules/worktree/adapters/worktree-files/worktree-files.port";
+import {
+  WORKTREE_REPOSITORY,
+  type WorktreeRepositoryPort,
+} from "@repo/core/modules/worktree/database/worktree/worktree.repository.port";
+import { BranchNameDomainService } from "@repo/core/modules/worktree/domain/services/branch-name/branch-name.domain-service";
+import type {
+  WorktreeAggregate,
+  WorktreeFailure,
+  WorktreeStatus,
+} from "@repo/core/modules/worktree/domain/worktree/worktree.aggregate";
+import {
+  type CreateWorktreeInput,
+  WorktreeCreationService,
+} from "@repo/core/modules/worktree/services/worktree-creation/worktree-creation.service";
+import {
+  type KeepTaskDocumentsInput,
+  type KeptFiles,
+  type PutBackTaskFilesInput,
+  type RestoreTaskFileInput,
+  WorktreeDocumentsService,
+} from "@repo/core/modules/worktree/services/worktree-documents/worktree-documents.service";
+import {
+  type LocatedWorktreeFile,
+  type TaskFolderEntry,
+  type TaskFolderNamesRequest,
+  type TaskFolderRequest,
+  type TaskFolderWatchRequest,
+  type WorktreeFile,
+  type WorktreeFileRequest,
+  WorktreeFileService,
+  type WorktreeFileTarget,
+  type WorktreeLocateTarget,
+  type WorktreeProbeRequest,
+} from "@repo/core/modules/worktree/services/worktree-file/worktree-file.service";
+import { WorktreeLineService } from "@repo/core/modules/worktree/services/worktree-line/worktree-line.service";
+import {
+  type RecreateWorktreeInput,
+  type WorktreeBranch,
+  type WorktreeBranchInput,
+  type WorktreeRecreation,
+  WorktreeRecreationService,
+} from "@repo/core/modules/worktree/services/worktree-recreation/worktree-recreation.service";
+import {
+  type RemoveWorktreeInput,
+  type WorktreeRemoval,
+  WorktreeRemovalService,
+} from "@repo/core/modules/worktree/services/worktree-removal/worktree-removal.service";
+import {
+  type WriteSharedFolderInput,
+  WorktreeSharedFolderService,
+} from "@repo/core/modules/worktree/services/worktree-shared-folder/worktree-shared-folder.service";
+
+export type {
+  FolderPresence,
+  KeptDocumentReadInput,
+  KeptDocuments,
+  PutBackDocuments,
+  PutBackFile,
+  SkippedReason,
+} from "@repo/core/modules/worktree/adapters/worktree-disk/worktree-disk.port";
+
+export type { CreateWorktreeInput } from "@repo/core/modules/worktree/services/worktree-creation/worktree-creation.service";
+
+export type {
+  KeepTaskDocumentsInput,
+  KeptFiles,
+  PutBackTaskFilesInput,
+} from "@repo/core/modules/worktree/services/worktree-documents/worktree-documents.service";
+
+export type {
+  RemovalStop,
+  RemoveWorktreeInput,
+  WorktreeRemoval,
+} from "@repo/core/modules/worktree/services/worktree-removal/worktree-removal.service";
+
+export type {
+  RecreateWorktreeInput,
+  WorktreeBranch,
+  WorktreeBranchInput,
+  WorktreeRecreation,
+} from "@repo/core/modules/worktree/services/worktree-recreation/worktree-recreation.service";
+
+export type {
+  SharedFolderContent,
+  SharedFolderFile,
+  SharedFolderWritten,
+} from "@repo/core/modules/worktree/adapters/shared-folder-disk/shared-folder-disk.port";
+
+export type {
+  SharedFolderProvider,
+  WriteSharedFolderInput,
+} from "@repo/core/modules/worktree/services/worktree-shared-folder/worktree-shared-folder.service";
+
+export {
+  WORKTREE_FAILURES,
+  type WorktreeFailure,
+  type WorktreeStatus,
+} from "@repo/core/modules/worktree/domain/worktree/worktree.aggregate";
+
+export type {
+  FileWatch,
+  FileWatchSignal,
+} from "@repo/core/modules/worktree/adapters/file-watcher/file-watcher.port";
+
+export type { WorktreeFileListing } from "@repo/core/modules/worktree/adapters/worktree-files/worktree-files.port";
+
+export type {
+  LocatedWorktreeFile,
+  TaskFolderEntry,
+  TaskFolderNamesRequest,
+  TaskFolderRequest,
+  TaskFolderWatchRequest,
+  WorktreeFile,
+  WorktreeFileRequest,
+  WorktreeFileTarget,
+  WorktreeProbeRequest,
+} from "@repo/core/modules/worktree/services/worktree-file/worktree-file.service";
+
+export interface WorktreeView {
+  status: WorktreeStatus;
+  path: string | null;
+  branch: string | null;
+  failure: WorktreeFailure | null;
+}
+
+export interface WorktreePlace {
+  path: string;
+  repoId: string;
+}
+
+const FIRST_NAME_WAIT_MS = 1000;
+const BEING_MADE: WorktreeView = {
+  status: "creating",
+  path: null,
+  branch: null,
+  failure: null,
+};
+const NEVER_STARTED: WorktreeView = {
+  status: "failed",
+  path: null,
+  branch: null,
+  failure: "interrupted",
+};
+const NOT_WRITTEN_DOWN: WorktreeView = {
+  status: "failed",
+  path: null,
+  branch: null,
+  failure: "unknown",
+};
+
+@Injectable()
+export class WorktreeService implements OnApplicationBootstrap {
+  private readonly logger: LoggerPort;
+  private readonly making = new Set<string>();
+  private readonly unwritten = new Set<string>();
+
+  public constructor(
+    @Inject(WORKTREE_REPOSITORY)
+    private readonly worktrees: WorktreeRepositoryPort,
+    @Inject(WORKTREE_DISK_PORT) private readonly disk: WorktreeDiskPort,
+    private readonly git: GitService,
+    private readonly branchName: BranchNameDomainService,
+    private readonly clock: ClockService,
+    private readonly files: WorktreeFileService,
+    private readonly line: WorktreeLineService,
+    private readonly creation: WorktreeCreationService,
+    private readonly removal: WorktreeRemovalService,
+    private readonly recreation: WorktreeRecreationService,
+    private readonly documents: WorktreeDocumentsService,
+    private readonly sharedFolders: WorktreeSharedFolderService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "worktree" });
+  }
+
+  public async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.failInterrupted();
+    } catch (error) {
+      this.logger.error(
+        "the worktrees a stopped host left half made could not be marked",
+        { err: error },
+      );
+    }
+  }
+
+  public async failInterrupted(): Promise<void> {
+    const left = await this.worktrees.findCreating();
+    if (left.length === 0) {
+      return;
+    }
+    const at = this.clock.now();
+    for (const worktree of left) {
+      worktree.fail("interrupted", at);
+    }
+    await this.worktrees.save(left);
+  }
+
+  public async create(
+    input: CreateWorktreeInput,
+    keepTask: () => Promise<void>,
+  ): Promise<WorktreeView> {
+    this.making.add(input.taskId);
+    try {
+      await keepTask();
+    } catch (error) {
+      this.making.delete(input.taskId);
+      throw error;
+    }
+    const folder = join(this.disk.worktreesFolder(), input.repoName);
+    return this.line
+      .run(folder, () => this.creation.build(input, folder))
+      .then((worktree) => this.view(worktree))
+      .catch((error: unknown) => {
+        this.logger.error("a worktree could not be written down", {
+          err: error,
+        });
+        this.unwritten.add(input.taskId);
+        return NOT_WRITTEN_DOWN;
+      })
+      .finally(() => {
+        this.making.delete(input.taskId);
+      });
+  }
+
+  public async forTasks(
+    taskIds: readonly string[],
+  ): Promise<Map<string, WorktreeView>> {
+    const making = new Set(this.making);
+    const all = await this.worktrees.findAll();
+    const byTask = new Map(all.map((worktree) => [worktree.taskId, worktree]));
+    return new Map(
+      taskIds.map((taskId): [string, WorktreeView] => {
+        if (this.unwritten.has(taskId)) {
+          return [taskId, NOT_WRITTEN_DOWN];
+        }
+        const worktree = byTask.get(taskId);
+        if (worktree !== undefined) {
+          return [taskId, this.view(worktree)];
+        }
+        return [taskId, making.has(taskId) ? BEING_MADE : NEVER_STARTED];
+      }),
+    );
+  }
+
+  public async firstName(root: string): Promise<string> {
+    const stop = new AbortController();
+    const userName = await Promise.race([
+      this.git.userName(root).catch(() => null),
+      delay(FIRST_NAME_WAIT_MS, null, { signal: stop.signal }).catch(
+        () => null,
+      ),
+    ]);
+    stop.abort();
+    return this.branchName.firstName({
+      userName,
+      osUserName: this.disk.osUserName(),
+    });
+  }
+
+  public readTaskFolder(
+    taskId: string,
+    request: TaskFolderRequest,
+  ): Promise<TaskFolderEntry[]> {
+    return this.files.readTaskFolder(taskId, request);
+  }
+
+  public readFile(
+    taskId: string,
+    input: WorktreeFileTarget & WorktreeFileRequest,
+  ): Promise<WorktreeFile | null> {
+    return this.files.readFile(taskId, input);
+  }
+
+  public probeFiles(
+    taskId: string,
+    request: WorktreeProbeRequest,
+  ): Promise<(Uint8Array | null)[]> {
+    return this.files.probeFiles(taskId, request);
+  }
+
+  public locateFile(
+    taskId: string,
+    target: WorktreeLocateTarget,
+  ): Promise<LocatedWorktreeFile | null> {
+    return this.files.locateFile(taskId, target);
+  }
+
+  public watchTaskFolder(
+    taskId: string,
+    request: TaskFolderWatchRequest,
+  ): Promise<FileWatch | null> {
+    return this.files.watchTaskFolder(taskId, request);
+  }
+
+  public listFiles(taskId: string): Promise<WorktreeFileListing | null> {
+    return this.files.listFiles(taskId);
+  }
+
+  public taskFolderNames(input: TaskFolderNamesRequest): Promise<string[]> {
+    return this.files.taskFolderNames(input);
+  }
+
+  public taskFolderOf(taskId: string): Promise<string | null> {
+    return this.files.taskFolderOf(taskId);
+  }
+
+  public taskFolderPresence(taskId: string): Promise<FolderPresence> {
+    return this.files.taskFolderPresence(taskId);
+  }
+
+  private view(worktree: WorktreeAggregate): WorktreeView {
+    const ready = worktree.isReady();
+    return {
+      status: worktree.status,
+      path: ready ? worktree.path : null,
+      branch: ready ? worktree.branch : null,
+      failure: worktree.failure,
+    };
+  }
+
+  public remove(input: RemoveWorktreeInput): Promise<WorktreeRemoval> {
+    return this.removal.remove(input);
+  }
+
+  public folderOf(taskId: string): Promise<FolderPresence> {
+    return this.removal.folderOf(taskId);
+  }
+
+  public uncommittedOf(taskId: string): Promise<GitUncommitted | null> {
+    return this.removal.uncommittedOf(taskId);
+  }
+
+  public recreate(input: RecreateWorktreeInput): Promise<WorktreeRecreation> {
+    return this.recreation.recreate(input);
+  }
+
+  public branchOf(input: WorktreeBranchInput): Promise<WorktreeBranch | null> {
+    return this.recreation.branchOf(input);
+  }
+
+  public keepDocuments(
+    input: KeepTaskDocumentsInput,
+  ): Promise<KeptDocuments | null> {
+    return this.documents.keepDocuments(input);
+  }
+
+  public keptDocuments(taskId: string): Promise<string[] | null> {
+    return this.documents.keptDocuments(taskId);
+  }
+
+  public keptFiles(taskId: string): Promise<KeptFiles | null> {
+    return this.documents.keptFiles(taskId);
+  }
+
+  public readKeptDocument(
+    input: KeptDocumentReadInput,
+  ): Promise<Uint8Array | null> {
+    return this.documents.readKeptDocument(input);
+  }
+
+  public keptTaskFolderNames(
+    input: TaskFolderNamesRequest,
+  ): Promise<string[] | null> {
+    return this.documents.keptTaskFolderNames(input);
+  }
+
+  public putBackDocuments(taskId: string): Promise<PutBackDocuments | null> {
+    return this.documents.putBackDocuments(taskId);
+  }
+
+  public putBackFiles(
+    input: PutBackTaskFilesInput,
+  ): Promise<PutBackDocuments | null> {
+    return this.documents.putBackFiles(input);
+  }
+
+  public restoreTaskFile(input: RestoreTaskFileInput): Promise<boolean> {
+    return this.documents.restoreTaskFile(input);
+  }
+
+  public writeSharedFolder(
+    input: WriteSharedFolderInput,
+  ): Promise<SharedFolderWritten | null> {
+    return this.sharedFolders.write(input);
+  }
+
+  public async placeOf(taskId: string): Promise<WorktreePlace | null> {
+    const worktree = await this.worktrees.getById(taskId);
+    return worktree?.isReady() === true
+      ? { path: worktree.path, repoId: worktree.repoId }
+      : null;
+  }
+}

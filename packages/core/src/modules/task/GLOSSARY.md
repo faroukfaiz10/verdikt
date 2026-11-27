@@ -1,0 +1,45 @@
+# Task
+
+A task is one piece of work the user hands to coding agents, listed in the sidebar with its sessions, which the session module keeps. `CreateTaskCommand` keeps a new task at the top of the list with its first session, then has the worktree module make its worktree; `ListTasksQuery` reads the tasks in their manual order and `MoveTaskCommand` moves one of them inside its section, by the rule of `TaskOrderDomainService`, `RenameTaskCommand` gives one of them a new title, `TurnTaskCommand` turns one of them on or off, and `PinTaskCommand` and `UnpinTaskCommand` pin or unpin one of them, all through the task list the module picks when it starts (`TaskListPort`). A task turned off has `SessionService` turn its sessions off and reap them, then publishes `TaskStateChangedEvent`, as a task turned on does once its state is kept, for the modules that apply it, and a turn on asked for a task already on keeps it as it is and publishes `TaskRelaunchAskedEvent`, so the script module runs `launch` again when nothing of the task runs since the app opened (ADR-0114); a task that is off turns back on when one of its sessions does, on `SessionTurnedOnEvent`, and a task still titled by its prompt takes the short title of the session born of it, on `SessionTitledEvent`; `TaskService` tells any of them whether a task is on or off, an archived task being off. `TaskService.restore` puts an archived task back on top of its section, off, and `TaskService.turnOn` turns a task on and tells whether it did, for a restore (ADR-0091). `TaskService.archive` archives a task once, with the count of its documents: it turns its sessions off and announces it off when it was on, and a session that turns on for an archived task is turned off again instead of turning the task on (ADR-0090). `ListArchivedQuery` reads the archived tasks, and the archived sessions of live tasks, apart from the task list. A task is a row of a synced table, which `StoredTaskListService` reads; when `VERDIKT_FAKE_TASKS` is set, `CatalogTaskListService` serves the made-up tasks of `InMemoryTaskCatalogAdapter` instead, for the specs of the sidebar. At start-up, `TaskService` gives a task the branch of its ready worktree when the host stopped before the task kept it.
+
+## Language
+
+**Task**:
+One piece of work the user asked for, which groups the sessions that carry it out.
+_Avoid_: job, ticket, issue, thread
+
+**Pinned task**:
+A task the user set apart from the others, in the pinned section, until the user unpins it (ADR-0064).
+_Avoid_: favourite, starred task
+
+**Title**:
+What a task is read by: the first non-empty line of its prompt, cut at 120 characters, then the short title of the session born of that prompt, or the words the user renamed it to.
+_Avoid_: name, subject, label
+
+**Position**:
+Where a task stands in the one manual order of all tasks, which each section reads in turn (ADR-0064).
+_Avoid_: rank, index, sort key
+
+**Section**:
+The pinned tasks or the other tasks, each read in the manual order the positions give, inside which a task moves.
+_Avoid_: category, bucket
+
+**State**:
+Whether a task is on, running what it needs, or off, with nothing running and its worktree and branch kept.
+_Avoid_: status, power
+
+**Turn**:
+The change of a task from on to off, or from off to on.
+_Avoid_: toggle
+
+**Archived**:
+A task the user put away at a date, which stays off, with its sessions off, until the user restores it, which the archive module calls a [Restore](../archive/GLOSSARY.md) (ADR-0089, ADR-0090, ADR-0091).
+_Avoid_: deleted, closed, hidden, done
+
+**Outbox entry**:
+A task written while this Mac is attached to an organisation, waiting for its server (ADR-0096).
+_Avoid_: pending task, queued change, mutation
+
+**Outbox target**:
+The organisation an **Outbox entry** waits for, while this Mac is attached to one (ADR-0096).
+_Avoid_: sync flag, online switch

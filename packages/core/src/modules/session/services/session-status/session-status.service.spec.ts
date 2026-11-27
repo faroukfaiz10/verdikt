@@ -1,0 +1,216 @@
+import {
+  SESSION_REPOSITORY,
+  type SessionRepositoryPort,
+} from "@repo/core/modules/session/database/session/session.repository.port";
+import type { HookFacts } from "@repo/core/modules/session/domain/session/session.types";
+import { SessionStatusService } from "@repo/core/modules/session/services/session-status/session-status.service";
+import { SessionWriteService } from "@repo/core/modules/session/services/session-write/session-write.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import {
+  bootTaskCreation,
+  type TaskCreationBed,
+} from "@repo/core/test-utils/task-creation-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const TASK = "0190a3c2-7b1e-7c00-8000-000000000001";
+const SESSION = "0190a3c2-7b1e-7c00-9000-000000000001";
+const NO_FACTS: HookFacts = {
+  conversationId: null,
+  conversationFile: null,
+  toolUseId: null,
+  toolName: null,
+  toolInputDigest: null,
+  notificationType: null,
+  interrupted: false,
+  writtenFile: null,
+};
+
+describe("SessionStatusService", () => {
+  let bed: TaskCreationBed;
+  let status: SessionStatusService;
+  let repository: SessionRepositoryPort;
+
+  beforeEach(async () => {
+    bed = await bootTaskCreation();
+    status = bed.module.get(SessionStatusService);
+    repository = bed.module.get<symbol, SessionRepositoryPort>(
+      SESSION_REPOSITORY,
+    );
+    await bed.module.get(SessionService).create({
+      id: SESSION,
+      taskId: TASK,
+      prompt: "Fix the login",
+      model: "opus",
+      effort: "high",
+      permissionMode: "own",
+      fastMode: false,
+    });
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  function report(event: string, facts: Partial<HookFacts> = {}) {
+    return bed.module
+      .get(SessionWriteService)
+      .run(SESSION, (queued) =>
+        status.report(queued, { event, facts: { ...NO_FACTS, ...facts } }),
+      );
+  }
+
+  it("writes the status only when it changes, never for each tool", async () => {
+    const save = vi.spyOn(repository, "save");
+
+    await report("UserPromptSubmit");
+    await report("PreToolUse", { toolUseId: "a", toolName: "Bash" });
+    await report("PostToolUse", { toolUseId: "a" });
+    await report("PreToolUse", { toolUseId: "b", toolName: "Read" });
+
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("pushes a change to the stream before it is written, even when the write fails", async () => {
+    const stream = status.watch({});
+    await stream.next();
+    vi.spyOn(repository, "save").mockRejectedValueOnce(new Error("disk full"));
+
+    const next = stream.next();
+    await expect(report("UserPromptSubmit")).rejects.toThrow("disk full");
+
+    await expect(next).resolves.toEqual({
+      done: false,
+      value: {
+        changes: [
+          { sessionId: SESSION, status: "working", markedUnread: false },
+        ],
+      },
+    });
+    expect(
+      status.markedStatusOf(SESSION, { status: "idle", markedUnread: false }),
+    ).toEqual({ status: "working", markedUnread: false });
+    await stream.return(undefined);
+  });
+
+  it("gives the stored status and mark of a session nothing reached", () => {
+    expect(
+      status.markedStatusOf(SESSION, { status: "failed", markedUnread: true }),
+    ).toEqual({ status: "failed", markedUnread: true });
+  });
+
+  it("keeps the last change of each session in a batch a slow reader takes", async () => {
+    const stream = status.watch({});
+    await stream.next();
+
+    await report("UserPromptSubmit");
+    await report("Stop");
+
+    await expect(stream.next()).resolves.toEqual({
+      done: false,
+      value: {
+        changes: [
+          { sessionId: SESSION, status: "unread", markedUnread: false },
+        ],
+      },
+    });
+    await stream.return(undefined);
+  });
+
+  it("pushes and writes the mark of a working session, whose status stays working", async () => {
+    await report("UserPromptSubmit");
+    const stream = status.watch({});
+    await stream.next();
+
+    await status.markUnread(SESSION);
+
+    await expect(stream.next()).resolves.toEqual({
+      done: false,
+      value: {
+        changes: [
+          { sessionId: SESSION, status: "working", markedUnread: true },
+        ],
+      },
+    });
+    expect(
+      status.markedStatusOf(SESSION, { status: "idle", markedUnread: false }),
+    ).toEqual({ status: "working", markedUnread: true });
+    const stored = await repository.getById(SESSION);
+    expect(stored?.status).toBe("working");
+    expect(stored?.markedUnread).toBe(true);
+    await stream.return(undefined);
+  });
+
+  it("keeps the mark when the reply ends on the viewed session, until the page opens it again", async () => {
+    await status.view(SESSION);
+    await report("UserPromptSubmit");
+    await status.markUnread(SESSION);
+
+    await report("Stop");
+
+    expect(
+      status.markedStatusOf(SESSION, {
+        status: "working",
+        markedUnread: false,
+      }),
+    ).toEqual({ status: "idle", markedUnread: true });
+    expect((await repository.getById(SESSION))?.markedUnread).toBe(true);
+
+    await status.view(SESSION, true);
+
+    expect(
+      status.markedStatusOf(SESSION, { status: "unread", markedUnread: true }),
+    ).toEqual({ status: "idle", markedUnread: false });
+    expect((await repository.getById(SESSION))?.markedUnread).toBe(false);
+  });
+
+  it("keeps the mark of a session the page shows again without the user opening it, and still reads its unread status", async () => {
+    await report("UserPromptSubmit");
+    await report("Stop");
+    await status.markUnread(SESSION);
+
+    await status.view(null);
+    await status.view(SESSION);
+
+    expect(
+      status.markedStatusOf(SESSION, { status: "idle", markedUnread: false }),
+    ).toEqual({ status: "idle", markedUnread: true });
+    const stored = await repository.getById(SESSION);
+    expect(stored?.status).toBe("idle");
+    expect(stored?.markedUnread).toBe(true);
+  });
+
+  it("writes nothing when a marked session is marked again", async () => {
+    await status.markUnread(SESSION);
+    const save = vi.spyOn(repository, "save");
+
+    await status.markUnread(SESSION);
+
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("reads the stored mark of a session before its first change", async () => {
+    const stored = await repository.getById(SESSION);
+    stored?.markUnread(true, new Date());
+    await repository.save(stored ?? []);
+    const stream = status.watch({});
+    await stream.next();
+
+    await report("UserPromptSubmit");
+
+    await expect(stream.next()).resolves.toEqual({
+      done: false,
+      value: {
+        changes: [
+          { sessionId: SESSION, status: "working", markedUnread: true },
+        ],
+      },
+    });
+    await stream.return(undefined);
+  });
+
+  it("is told the page shows a session it does not have yet, and says nothing", async () => {
+    await expect(
+      status.view("0190a3c2-7b1e-7c00-9000-00000000000f"),
+    ).resolves.toBeUndefined();
+  });
+});

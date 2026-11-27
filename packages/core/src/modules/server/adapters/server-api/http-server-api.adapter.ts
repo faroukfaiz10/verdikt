@@ -1,0 +1,476 @@
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import {
+  ACCEPT_ACCESS_LINK_REFUSALS,
+  BUSY,
+  FORBIDDEN_REFUSALS,
+  INSPECT_ACCESS_LINK_REFUSALS,
+  MEMBER_REFUSALS,
+  PUT_CONVERSATION_CHUNK_REFUSALS,
+  PUT_DOCUMENT_REFUSALS,
+  READ_DOCUMENT_REFUSALS,
+  REVOKE_ACCESS_LINK_REFUSALS,
+  type RefusalRule,
+  SIGN_IN_REFUSALS,
+  SIGN_OUT_DEVICE_REFUSALS,
+} from "@repo/core/modules/server/adapters/server-api/http-server-api.constants";
+import { HttpServerConversationsClient } from "@repo/core/modules/server/adapters/server-api/http-server-conversations.client";
+import { HttpServerDocumentsClient } from "@repo/core/modules/server/adapters/server-api/http-server-documents.client";
+import type {
+  AcceptAccessLinkInput,
+  AcceptAccessLinkRefusal,
+  Device,
+  DirectoryMember,
+  ConversationChunkUpload,
+  DocumentContent,
+  DocumentUpload,
+  DevicesSignedOut,
+  ForbiddenRefusal,
+  InspectedAccessLink,
+  InspectAccessLinkRefusal,
+  IssuedAccessLink,
+  Member,
+  MemberRefusal,
+  PokeListener,
+  PokeWatch,
+  PullResult,
+  PullWindow,
+  PushAnswer,
+  PushBatch,
+  PutConversationChunkRefusal,
+  PutDocumentRefusal,
+  ReadDocumentRefusal,
+  RevokeAccessLinkRefusal,
+  ServerAnswer,
+  ServerApiPort,
+  ServerDocument,
+  SessionKey,
+  SignInInput,
+  SignInRefusal,
+  SignOutDeviceRefusal,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import {
+  type HttpOutcome,
+  ServerHttpClient,
+  type ServerHttpClientOptions,
+} from "@repo/core/modules/server/adapters/server-api/server-http.client";
+import { WsPokeClient } from "@repo/core/modules/server/adapters/server-api/ws-poke.client";
+import type {
+  ServerCompatibility,
+  ServerIdentity,
+} from "@repo/core/modules/server/domain/server/server.types";
+import { z } from "zod";
+
+const CALL_TIMEOUT_MS = 10_000;
+
+const MIGRATING = "SERVER.MIGRATING";
+
+const OUT_OF_ORDER = "SYNC.MUTATION_OUT_OF_ORDER";
+
+const outOfOrderSchema = z.object({ lastMutationId: z.number().int() });
+
+const UNAUTHORIZED_STATUS = 401;
+
+const SERVER_ERROR_STATUS = 500;
+
+const UNREACHABLE = { ok: false, failure: "unreachable" } as const;
+
+const UNAUTHORIZED = { ok: false, failure: "unauthorized" } as const;
+
+const LINK_KINDS = {
+  invite: "invitation",
+  "first-admin": "first-admin",
+  reset: "reset",
+} as const;
+
+interface Translation<Payload, Value, Refusal extends string> {
+  procedure: string;
+  outcome: HttpOutcome<Payload>;
+  refusals: readonly RefusalRule<Refusal>[];
+  toValue: (payload: Payload) => Value;
+}
+
+export interface HttpServerApiOptions {
+  logger: Pick<LoggerPort, "warn">;
+  timeoutMs?: number;
+  loadClient?: ServerHttpClientOptions["loadClient"];
+}
+
+export class HttpServerApiAdapter implements ServerApiPort {
+  private readonly http: ServerHttpClient;
+  private readonly pokes: WsPokeClient;
+  private readonly documents: HttpServerDocumentsClient;
+  private readonly conversations: HttpServerConversationsClient;
+
+  public constructor(private readonly options: HttpServerApiOptions) {
+    const timeoutMs = options.timeoutMs ?? CALL_TIMEOUT_MS;
+    this.http = new ServerHttpClient({
+      timeoutMs,
+      ...(options.loadClient === undefined
+        ? {}
+        : { loadClient: options.loadClient }),
+    });
+    this.documents = new HttpServerDocumentsClient(this.http);
+    this.conversations = new HttpServerConversationsClient(this.http);
+    this.pokes = new WsPokeClient({
+      handshakeTimeoutMs: timeoutMs,
+      logger: options.logger,
+    });
+  }
+
+  public async compatibility(
+    origin: string,
+  ): Promise<ServerAnswer<ServerCompatibility>> {
+    return this.answer({
+      procedure: "compatibility.get",
+      outcome: await this.http.compatibility(origin),
+      refusals: [],
+      toValue: (compatibility) => ({
+        release: compatibility.server.version,
+        protocol: compatibility.server.protocol,
+        appFloor: {
+          protocol: compatibility.app.minProtocol,
+          release: compatibility.app.minVersion,
+        },
+        features: compatibility.features,
+      }),
+    });
+  }
+
+  public async signIn(
+    origin: string,
+    input: SignInInput,
+  ): Promise<ServerAnswer<{ token: string }, SignInRefusal>> {
+    return this.answer({
+      procedure: "sign-in",
+      outcome: await this.http.signIn(origin, input),
+      refusals: SIGN_IN_REFUSALS,
+      toValue: ({ token }) => ({ token }),
+    });
+  }
+
+  public async me(session: SessionKey): Promise<ServerAnswer<ServerIdentity>> {
+    return this.answer({
+      procedure: "account.me",
+      outcome: await this.http.account(session),
+      refusals: [],
+      toValue: (account) => ({
+        organisation: account.organization.name,
+        organisationId: account.organization.id ?? null,
+        memberId: account.member.id,
+        email: account.member.email,
+        role: account.member.role,
+      }),
+    });
+  }
+
+  public async listDevices(
+    session: SessionKey,
+  ): Promise<ServerAnswer<Device[]>> {
+    return this.answer({
+      procedure: "devices.list",
+      outcome: await this.http.devices(session),
+      refusals: [],
+      toValue: ({ devices }) =>
+        devices.map((device) => ({
+          id: device.id,
+          name: device.name,
+          appVersion: device.appVersion,
+          signedInAt: device.signedInAt,
+          lastActiveAt: device.lastActiveAt,
+          current: device.current,
+        })),
+    });
+  }
+
+  public async signOutDevice(
+    session: SessionKey,
+    deviceId: string,
+  ): Promise<ServerAnswer<null, SignOutDeviceRefusal>> {
+    return this.answer({
+      procedure: "devices.signOut",
+      outcome: await this.http.signOutDevice(session, deviceId),
+      refusals: SIGN_OUT_DEVICE_REFUSALS,
+      toValue: () => null,
+    });
+  }
+
+  public async signOut(session: SessionKey): Promise<ServerAnswer<null>> {
+    const account = this.answer({
+      procedure: "account.me",
+      outcome: await this.http.account(session),
+      refusals: [],
+      toValue: ({ deviceId }) => deviceId,
+    });
+    if (!account.ok) {
+      return account;
+    }
+    const signedOut = await this.signOutDevice(session, account.value);
+    if (signedOut.ok || signedOut.failure !== "refused") {
+      return signedOut;
+    }
+    return signedOut.reason === "device-gone"
+      ? { ok: true, value: null }
+      : { ok: false, failure: "refused", reason: signedOut.reason };
+  }
+
+  public async inspectAccessLink(
+    origin: string,
+    token: string,
+  ): Promise<ServerAnswer<InspectedAccessLink, InspectAccessLinkRefusal>> {
+    return this.answer({
+      procedure: "links.inspect",
+      outcome: await this.http.inspectAccessLink(origin, token),
+      refusals: INSPECT_ACCESS_LINK_REFUSALS,
+      toValue: (link) => ({
+        kind: LINK_KINDS[link.kind],
+        state: link.state,
+        organisation: link.organization.name,
+        invitedBy: link.invitedBy,
+        email: link.email,
+      }),
+    });
+  }
+
+  public async acceptAccessLink(
+    origin: string,
+    input: AcceptAccessLinkInput,
+  ): Promise<ServerAnswer<{ token: string }, AcceptAccessLinkRefusal>> {
+    return this.answer({
+      procedure: "links.accept",
+      outcome: await this.http.acceptAccessLink(origin, input),
+      refusals: ACCEPT_ACCESS_LINK_REFUSALS,
+      toValue: ({ sessionToken }) => ({ token: sessionToken }),
+    });
+  }
+
+  public async listMembers(
+    session: SessionKey,
+  ): Promise<ServerAnswer<Member[], ForbiddenRefusal>> {
+    return this.answer({
+      procedure: "members.list",
+      outcome: await this.http.members(session),
+      refusals: FORBIDDEN_REFUSALS,
+      toValue: ({ members }) =>
+        members.map((member) => ({
+          id: member.id,
+          name: member.name,
+          email: member.email,
+          role: member.role,
+          deviceCount: member.deviceCount,
+        })),
+    });
+  }
+
+  public async listMemberDirectory(
+    session: SessionKey,
+  ): Promise<ServerAnswer<DirectoryMember[]>> {
+    return this.answer({
+      procedure: "members.directory",
+      outcome: await this.http.memberDirectory(session),
+      refusals: [],
+      toValue: ({ members }) =>
+        members.map((member) => ({ id: member.id, name: member.name })),
+    });
+  }
+
+  public async removeMember(
+    session: SessionKey,
+    memberId: string,
+  ): Promise<ServerAnswer<DevicesSignedOut, MemberRefusal>> {
+    return this.answer({
+      procedure: "members.remove",
+      outcome: await this.http.removeMember(session, memberId),
+      refusals: MEMBER_REFUSALS,
+      toValue: ({ devicesSignedOut }) => ({ devicesSignedOut }),
+    });
+  }
+
+  public async resetMemberPassword(
+    session: SessionKey,
+    memberId: string,
+  ): Promise<ServerAnswer<DevicesSignedOut, MemberRefusal>> {
+    return this.answer({
+      procedure: "members.resetPassword",
+      outcome: await this.http.resetMemberPassword(session, memberId),
+      refusals: MEMBER_REFUSALS,
+      toValue: ({ devicesSignedOut }) => ({ devicesSignedOut }),
+    });
+  }
+
+  public async createInvitationLink(
+    session: SessionKey,
+  ): Promise<ServerAnswer<IssuedAccessLink, ForbiddenRefusal>> {
+    return this.answer({
+      procedure: "links.createInvitation",
+      outcome: await this.http.createInvitationLink(session),
+      refusals: FORBIDDEN_REFUSALS,
+      toValue: ({ id, url }) => ({ id, url }),
+    });
+  }
+
+  public async createResetLink(
+    session: SessionKey,
+    memberId: string,
+  ): Promise<ServerAnswer<IssuedAccessLink, MemberRefusal>> {
+    return this.answer({
+      procedure: "links.createReset",
+      outcome: await this.http.createResetLink(session, memberId),
+      refusals: MEMBER_REFUSALS,
+      toValue: ({ id, url }) => ({ id, url }),
+    });
+  }
+
+  public async revokeAccessLink(
+    session: SessionKey,
+    linkId: string,
+  ): Promise<ServerAnswer<null, RevokeAccessLinkRefusal>> {
+    return this.answer({
+      procedure: "links.revoke",
+      outcome: await this.http.revokeAccessLink(session, linkId),
+      refusals: REVOKE_ACCESS_LINK_REFUSALS,
+      toValue: () => null,
+    });
+  }
+
+  public async pushMutations(
+    session: SessionKey,
+    batch: PushBatch,
+  ): Promise<ServerAnswer<PushAnswer>> {
+    const outcome = await this.http.push(session, {
+      clientId: batch.clientId,
+      mutations: batch.mutations.map(({ id, name, args }) => ({
+        id,
+        name,
+        args: { ...args },
+      })),
+    });
+    if (outcome.kind === "error" && outcome.code === OUT_OF_ORDER) {
+      const known = outOfOrderSchema.safeParse(outcome.data);
+      if (known.success) {
+        return {
+          ok: true,
+          value: {
+            kind: "out-of-order",
+            lastMutationId: known.data.lastMutationId,
+          },
+        };
+      }
+    }
+    return this.answer({
+      procedure: "sync.push",
+      outcome,
+      refusals: [],
+      toValue: ({ lastMutationId, results }) => ({
+        kind: "pushed",
+        lastMutationId,
+        results: results.map(({ id, status, code }) => ({
+          id,
+          outcome: status,
+          code,
+        })),
+      }),
+    });
+  }
+
+  public async pullChanges(
+    session: SessionKey,
+    window: PullWindow,
+  ): Promise<ServerAnswer<PullResult>> {
+    return this.answer({
+      procedure: "sync.pull",
+      outcome: await this.http.pull(session, window),
+      refusals: [],
+      toValue: (pulled) => pulled,
+    });
+  }
+
+  public watchPokes(session: SessionKey, listener: PokeListener): PokeWatch {
+    return this.pokes.watch(session, listener);
+  }
+
+  public async putDocument(
+    session: SessionKey,
+    upload: DocumentUpload,
+  ): Promise<ServerAnswer<null, PutDocumentRefusal>> {
+    return this.answer({
+      procedure: "documents.upload",
+      outcome: await this.documents.put(session, upload),
+      refusals: PUT_DOCUMENT_REFUSALS,
+      toValue: () => null,
+    });
+  }
+
+  public async listDocuments(
+    session: SessionKey,
+    taskId: string,
+  ): Promise<ServerAnswer<ServerDocument[]>> {
+    return this.answer({
+      procedure: "documents.list",
+      outcome: await this.documents.list(session, taskId),
+      refusals: [],
+      toValue: ({ documents }) => documents,
+    });
+  }
+
+  public async readDocument(
+    session: SessionKey,
+    id: string,
+  ): Promise<ServerAnswer<DocumentContent, ReadDocumentRefusal>> {
+    return this.answer({
+      procedure: "documents.read",
+      outcome: await this.documents.read(session, id),
+      refusals: READ_DOCUMENT_REFUSALS,
+      toValue: (content) => content,
+    });
+  }
+
+  public async putConversationChunk(
+    session: SessionKey,
+    chunk: ConversationChunkUpload,
+  ): Promise<ServerAnswer<null, PutConversationChunkRefusal>> {
+    return this.answer({
+      procedure: "conversations.appendChunk",
+      outcome: await this.conversations.append(session, chunk),
+      refusals: PUT_CONVERSATION_CHUNK_REFUSALS,
+      toValue: () => null,
+    });
+  }
+
+  private answer<Payload, Value, Refusal extends string = never>({
+    procedure,
+    outcome,
+    refusals,
+    toValue,
+  }: Translation<Payload, Value, Refusal>): ServerAnswer<Value, Refusal> {
+    if (outcome.kind === "answered") {
+      return { ok: true, value: toValue(outcome.value) };
+    }
+    if (outcome.kind === "lost") {
+      if (outcome.cause === "unreadable") {
+        this.options.logger.warn(
+          "the server answered what the app cannot read",
+          { procedure },
+        );
+      }
+      return UNREACHABLE;
+    }
+    const { status, code } = outcome;
+    const refusal =
+      [...refusals, BUSY].find(
+        ({ when }) => when === code || when === status,
+      ) ?? null;
+    if (refusal !== null) {
+      return { ok: false, failure: "refused", reason: refusal.reason };
+    }
+    if (status === UNAUTHORIZED_STATUS) {
+      return UNAUTHORIZED;
+    }
+    if (status < SERVER_ERROR_STATUS || code !== MIGRATING) {
+      this.options.logger.warn(
+        "the server gave an answer the app does not expect",
+        { procedure, status, code },
+      );
+    }
+    return UNREACHABLE;
+  }
+}

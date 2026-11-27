@@ -1,0 +1,123 @@
+export const SESSION_STATUSES = [
+  "idle",
+  "working",
+  "unread",
+  "needs-input",
+  "failed",
+] as const;
+
+export type SessionStatus = (typeof SESSION_STATUSES)[number];
+
+export const BUSY_STATUSES = [
+  "working",
+  "needs-input",
+] as const satisfies readonly SessionStatus[];
+
+export type SessionState = "on" | "off";
+
+export const SESSION_EFFORTS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+export type SessionEffort = (typeof SESSION_EFFORTS)[number];
+
+export const SESSION_PERMISSION_MODES = [
+  "own",
+  "ask",
+  "accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+export type SessionPermissionMode = (typeof SESSION_PERMISSION_MODES)[number];
+
+export const HOOK_EVENTS = [
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PermissionRequest",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Notification",
+  "Elicitation",
+  "Stop",
+  "StopFailure",
+  "SessionEnd",
+] as const;
+
+export const HOOK_TOKEN_VARIABLE = "VERDIKT_HOOK_TOKEN";
+
+export interface HookFacts {
+  conversationId: string | null;
+  conversationFile: string | null;
+  toolUseId: string | null;
+  toolName: string | null;
+  toolInputDigest: string | null;
+  notificationType: string | null;
+  interrupted: boolean;
+  writtenFile: string | null;
+}
+
+export interface SessionExit {
+  code: number | null;
+  signal: string | null;
+  error: string | null;
+}
+
+export interface PendingRequest {
+  toolUseId: string | null;
+}
+
+export interface ToolInFlight {
+  toolUseId: string | null;
+  toolName: string | null;
+  toolInputDigest: string | null;
+}
+
+export interface MarkedStatus {
+  status: SessionStatus;
+  markedUnread: boolean;
+}
+
+export interface LiveStatus extends MarkedStatus {
+  pending: readonly PendingRequest[];
+  tools: readonly ToolInFlight[];
+  endAnnounced: boolean;
+}
+
+export type StatusChange =
+  | { kind: "report"; event: string; facts: HookFacts; viewed: boolean }
+  | { kind: "started" }
+  | { kind: "exited"; exit: SessionExit | null; asked: boolean }
+  | { kind: "viewed"; opened: boolean }
+  | { kind: "marked-unread" }
+  | { kind: "interrupted" }
+  | { kind: "replied"; viewed: boolean };
+
+const STATUS_REPORT_STATES = ["working", "blocked", "done", "idle"] as const;
+
+export type StatusReportState = (typeof STATUS_REPORT_STATES)[number];
+
+export type SettledStatusReport = Extract<StatusReportState, "done" | "idle">;
+
+export function isBusy(status: SessionStatus): boolean {
+  return BUSY_STATUSES.some((busy) => busy === status);
+}
+
+export function isSessionEffort(value: string): value is SessionEffort {
+  return SESSION_EFFORTS.some((effort) => effort === value);
+}
+
+export function isSessionPermissionMode(
+  value: string,
+): value is SessionPermissionMode {
+  return SESSION_PERMISSION_MODES.some((mode) => mode === value);
+}
+
+export interface SessionRetitling {
+  from: string;
+  to: string;
+}

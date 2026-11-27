@@ -1,0 +1,205 @@
+import { Entity } from "@repo/core/libs/ddd/entity.base";
+import type {
+  SyncPageUploaded,
+  SyncStage,
+  SyncUploadState,
+  SyncUploadTotals,
+} from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.types";
+
+function uploadFrom(since: Date | null): SyncUploadState {
+  return {
+    since,
+    phase: "tasks",
+    after: null,
+    tasks: { sent: 0, total: 0 },
+    documents: { sent: 0, total: 0 },
+  };
+}
+
+function started(upload: SyncUploadState): boolean {
+  return (
+    upload.phase !== "tasks" ||
+    upload.after !== null ||
+    upload.tasks.sent > 0 ||
+    upload.documents.sent > 0
+  );
+}
+
+export interface SyncOrganisationProps {
+  orgId: string;
+  owner: string;
+  attached: boolean;
+  stage: SyncStage;
+  upload: SyncUploadState | null;
+  lastMutationId: number;
+  cursor: number;
+  lastSyncedAt: Date | null;
+  detachedAt: Date | null;
+}
+
+export interface AttachSyncOrganisationInput extends Pick<
+  SyncOrganisationProps,
+  "orgId" | "owner"
+> {
+  clientId: string;
+  at: Date;
+}
+
+export class SyncOrganisationAggregate extends Entity<SyncOrganisationProps> {
+  public static attach(
+    input: AttachSyncOrganisationInput,
+  ): SyncOrganisationAggregate {
+    return new SyncOrganisationAggregate({
+      id: input.clientId,
+      props: {
+        orgId: input.orgId,
+        owner: input.owner,
+        attached: true,
+        stage: "restamping",
+        upload: uploadFrom(null),
+        lastMutationId: 0,
+        cursor: 0,
+        lastSyncedAt: null,
+        detachedAt: null,
+      },
+      createdAt: input.at,
+      updatedAt: input.at,
+    });
+  }
+
+  public get orgId(): string {
+    return this.props.orgId;
+  }
+
+  public get owner(): string {
+    return this.props.owner;
+  }
+
+  public get clientId(): string {
+    return this.id;
+  }
+
+  public get attached(): boolean {
+    return this.props.attached;
+  }
+
+  public get stage(): SyncStage {
+    return this.props.stage;
+  }
+
+  public get upload(): SyncUploadState | null {
+    return this.props.upload;
+  }
+
+  public get lastMutationId(): number {
+    return this.props.lastMutationId;
+  }
+
+  public get cursor(): number {
+    return this.props.cursor;
+  }
+
+  public get lastSyncedAt(): Date | null {
+    return this.props.lastSyncedAt;
+  }
+
+  public get detachedAt(): Date | null {
+    return this.props.detachedAt;
+  }
+
+  public isFor({
+    orgId,
+    owner,
+  }: Pick<SyncOrganisationProps, "orgId" | "owner">): boolean {
+    return this.props.orgId === orgId && this.props.owner === owner;
+  }
+
+  public reattach(at: Date): void {
+    const upload = this.props.upload;
+    if (!this.props.attached) {
+      this.props.upload = uploadFrom(
+        upload === null ? this.props.detachedAt : upload.since,
+      );
+    }
+    this.props.attached = true;
+    this.props.stage = "restamping";
+    this.props.upload ??= uploadFrom(this.props.detachedAt);
+    this.touch(at);
+  }
+
+  public restamped(at: Date, totals: SyncUploadTotals): void {
+    if (this.props.stage !== "restamping") {
+      return;
+    }
+    const upload = this.props.upload;
+    if (upload !== null && !started(upload)) {
+      this.props.upload = {
+        ...upload,
+        tasks: { sent: 0, total: totals.tasks },
+        documents: { sent: 0, total: totals.documents },
+      };
+    }
+    this.props.stage = "uploading";
+    this.touch(at);
+  }
+
+  public pageUploaded({
+    position,
+    lastMutationId,
+    sent,
+    at,
+  }: SyncPageUploaded): void {
+    const upload = this.props.upload ?? uploadFrom(null);
+    this.props.upload = {
+      ...upload,
+      ...position,
+      tasks: { ...upload.tasks, sent: upload.tasks.sent + sent.tasks },
+      documents: {
+        ...upload.documents,
+        sent: upload.documents.sent + sent.documents,
+      },
+    };
+    this.pushed(lastMutationId, at);
+  }
+
+  public uploadFinished(at: Date): void {
+    this.props.stage = "live";
+    this.props.upload = null;
+    this.props.lastSyncedAt = at;
+    this.touch(at);
+  }
+
+  public pushed(lastMutationId: number, at: Date): void {
+    this.props.lastMutationId = lastMutationId;
+    this.touch(at);
+  }
+
+  public synced(at: Date): void {
+    this.props.lastSyncedAt = at;
+    this.touch(at);
+  }
+
+  public pulled(cursor: number, at: Date): void {
+    this.props.cursor = cursor;
+    this.props.lastSyncedAt = at;
+    this.touch(at);
+  }
+
+  public replay(at: Date): void {
+    this.props.cursor = 0;
+    this.touch(at);
+  }
+
+  public realign(lastMutationId: number): void {
+    this.props.lastMutationId = lastMutationId;
+  }
+
+  public detach(at: Date): void {
+    if (!this.props.attached) {
+      return;
+    }
+    this.props.attached = false;
+    this.props.detachedAt = at;
+    this.touch(at);
+  }
+}

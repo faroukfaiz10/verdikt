@@ -1,0 +1,29 @@
+# Trust
+
+Which scripts of which repos the user has said Verdikt may run. `TrustService` answers, for the exact bytes of a script read in a task's worktree, either a trusted workspace or the question to ask the user, and it is the only code that can make a trusted workspace. Each approved version is one row of a table only the host has (ADR-0025).
+
+## Language
+
+**Trusted script**:
+One version of a script the user approved under the root of its repo, kept with its exact content, so the same bytes never ask again.
+_Avoid_: whitelist entry, allowed script, approval
+
+**Fingerprint**:
+The SHA-256 of a script's exact bytes, which tells two versions of a script apart.
+_Avoid_: hash, checksum, digest
+
+**Trusted workspace**:
+The proof, made only by the trust service, that the script about to run in a worktree is a version the user approved.
+_Avoid_: token, permit, grant
+
+**Trust question**:
+What the user is asked before a script runs: the first script of a repo, a new script of a known repo, or a script that changed since they trusted it.
+_Avoid_: prompt, confirmation, warning
+
+**Diff**:
+What a changed script added and removed since the version the user last trusted, shown with its trust question.
+_Avoid_: patch, delta, changes
+
+**Revoke**:
+To withdraw the user's approval of every trusted script under a root, so the next run of any of them asks as the first time.
+_Avoid_: untrust, reset, forget

@@ -1,0 +1,133 @@
+import { Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import {
+  type CompatibilityOverride,
+  type ReleaseChannel,
+  type CoreEnvironmentKey,
+  type CoreEnvironmentVariables,
+  isLogLevel,
+  type LogLevel,
+} from "@repo/core/modules/config/config.config";
+
+const BYTES_PER_GIGABYTE = 1_000_000_000;
+
+@Injectable()
+export class CoreConfigService extends ConfigService<CoreEnvironmentVariables> {
+  public isProduction(): boolean {
+    const nodeEnv = this.get("NODE_ENV", { infer: true });
+    return nodeEnv === undefined || nodeEnv === "production";
+  }
+
+  public getLogLevel(): LogLevel | null {
+    const level = this.get("LOG_LEVEL", { infer: true });
+    return isLogLevel(level) ? level : null;
+  }
+
+  public getPort(): number {
+    return Number(this.get("PORT", { infer: true }) ?? 3000);
+  }
+
+  public getDatabaseUrl(): string {
+    return this.readRequired("DATABASE_URL");
+  }
+
+  public getTrustedProxies(): false | number | string[] {
+    const raw = this.get("TRUSTED_PROXIES", { infer: true })?.trim() ?? "";
+    if (raw === "") {
+      return false;
+    }
+    if (/^\d+$/.test(raw)) {
+      return Number(raw);
+    }
+    return raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+  }
+
+  public getAppVersion(): string {
+    return this.get("VERDIKT_APP_VERSION", { infer: true }) ?? "0.0.0";
+  }
+
+  public getReleaseChannel(): ReleaseChannel {
+    return this.get("VERDIKT_APP_CHANNEL", { infer: true }) ?? "dev";
+  }
+
+  public getSqlitePath(): string {
+    return this.readRequired("VERDIKT_DB_PATH");
+  }
+
+  public getAdapterMode(): "native" | "fake" {
+    return this.get("VERDIKT_HOST_ADAPTERS", { infer: true }) ?? "native";
+  }
+
+  public getShellEnvironmentMode(): "read" | "skip" {
+    return this.get("VERDIKT_SHELL_ENV", { infer: true }) ?? "skip";
+  }
+
+  public getFirstLaunchMode(): "ask" | "skip" {
+    return this.get("VERDIKT_FIRST_LAUNCH", { infer: true }) ?? "ask";
+  }
+
+  public getOpenBin(): string {
+    return this.get("VERDIKT_OPEN_BIN", { infer: true }) ?? "/usr/bin/open";
+  }
+
+  public getFakeTaskCount(): number | null {
+    return this.get("VERDIKT_FAKE_TASKS", { infer: true }) ?? null;
+  }
+
+  public getFakeTeamCount(): number | null {
+    return this.get("VERDIKT_FAKE_TEAM", { infer: true }) ?? null;
+  }
+
+  public getBlobDir(): string {
+    return (
+      this.get("VERDIKT_BLOB_DIR", { infer: true }) ?? "/var/lib/verdikt/blobs"
+    );
+  }
+
+  public getConversationsMaxBytes(): number {
+    const gigabytes =
+      this.get("VERDIKT_CONVERSATIONS_MAX_GB", { infer: true }) ?? 20;
+    return Math.floor(gigabytes * BYTES_PER_GIGABYTE);
+  }
+
+  public getPublicUrl(): string {
+    return this.readRequired("VERDIKT_PUBLIC_URL");
+  }
+
+  public getOrganizationName(): string {
+    return this.readRequired("VERDIKT_ORGANIZATION_NAME");
+  }
+
+  public getCompatibilityOverride(): CompatibilityOverride {
+    return {
+      protocol: this.readCount("VERDIKT_COMPAT_PROTOCOL"),
+      minAppProtocol: this.readCount("VERDIKT_COMPAT_MIN_APP_PROTOCOL"),
+      minAppVersion:
+        this.get("VERDIKT_COMPAT_MIN_APP_VERSION", { infer: true }) ?? null,
+    };
+  }
+
+  private readCount(
+    key: "VERDIKT_COMPAT_PROTOCOL" | "VERDIKT_COMPAT_MIN_APP_PROTOCOL",
+  ): number | null {
+    const raw: unknown = this.get(key, { infer: true });
+    if (raw === undefined || raw === null || raw === "") {
+      return null;
+    }
+    return Number(raw);
+  }
+
+  private readRequired(key: CoreEnvironmentKey): string {
+    const raw: unknown = this.get(key, { infer: true });
+    const value = typeof raw === "string" ? raw.trim() : "";
+    if (value === "") {
+      throw new Error(
+        `Environment variable ${key} is required but has no value`,
+      );
+    }
+    return value;
+  }
+}

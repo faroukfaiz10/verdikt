@@ -1,0 +1,201 @@
+import {
+  Inject,
+  Injectable,
+  type OnApplicationBootstrap,
+} from "@nestjs/common";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import type { ProcessExit } from "@repo/core/modules/process/adapters/process/process.port";
+import {
+  type OutputPiece,
+  ProcessService,
+} from "@repo/core/modules/process/process.service";
+import {
+  SCRIPT_RUN_REPOSITORY,
+  type ScriptRunRepositoryPort,
+} from "@repo/core/modules/script/database/script-run/script-run.repository.port";
+import {
+  type ScriptRunAggregate,
+  scriptRunIdOf,
+} from "@repo/core/modules/script/domain/script-run/script-run.aggregate";
+import { ScriptInterpreterDomainService } from "@repo/core/modules/script/domain/services/script-interpreter/script-interpreter.domain-service";
+import { SCRIPT_NAMES } from "@repo/core/modules/script/script.config";
+import { ScriptWatchService } from "@repo/core/modules/script/services/script-watch/script-watch.service";
+import type { TrustedWorkspace } from "@repo/core/modules/trust/trust.service";
+
+export interface LaunchScriptInput {
+  run: ScriptRunAggregate;
+  worktree: string;
+  environment: Record<string, string>;
+}
+
+interface ScriptExit {
+  code: number | null;
+  signal: string | null;
+  started: boolean;
+}
+
+interface ScriptEnd extends ScriptExit {
+  path: string | null;
+}
+
+const COMMAND_NOT_FOUND = 127;
+
+const NOT_STARTED: ScriptEnd = {
+  code: null,
+  signal: null,
+  started: false,
+  path: null,
+};
+
+function scriptExitOf(exit: ProcessExit): ScriptExit {
+  return { code: exit.code, signal: exit.signal, started: exit.error === null };
+}
+
+@Injectable()
+export class ScriptRunnerService implements OnApplicationBootstrap {
+  private readonly logger: LoggerPort;
+
+  public constructor(
+    private readonly processes: ProcessService,
+    private readonly interpreters: ScriptInterpreterDomainService,
+    private readonly watch: ScriptWatchService,
+    @Inject(SCRIPT_RUN_REPOSITORY)
+    private readonly runs: ScriptRunRepositoryPort,
+    private readonly clock: ClockService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "script" });
+  }
+
+  public async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.failInterrupted();
+    } catch (error) {
+      this.logger.error(
+        "the scripts a stopped host left running could not be marked",
+        { err: error },
+      );
+    }
+  }
+
+  public async failInterrupted(): Promise<void> {
+    const left = await this.runs.findRunning();
+    if (left.length === 0) {
+      return;
+    }
+    const at = this.clock.now();
+    for (const run of left) {
+      run.fail({
+        failure: "interrupted",
+        exitCode: null,
+        signal: null,
+        pathSeen: null,
+        log: run.log,
+        at,
+      });
+    }
+    await this.runs.save(left);
+  }
+
+  public async stop(taskId: string): Promise<void> {
+    const ends = SCRIPT_NAMES.map(async (script) =>
+      this.watch.stop(scriptRunIdOf(taskId, script)),
+    );
+    await this.processes.reapOwner({ kind: "worktree", id: taskId });
+    await Promise.all(ends);
+  }
+
+  public async launch(
+    trusted: TrustedWorkspace,
+    { run, worktree, environment }: LaunchScriptInput,
+  ): Promise<void> {
+    if (this.watch.stopped(run.id)) {
+      await this.finish(run, NOT_STARTED);
+      return;
+    }
+    const { command, args } = this.interpreters.interpreterOf({
+      content: trusted.content,
+      path: this.interpreters.pathOf(run.script),
+    });
+    run.start({ fingerprint: trusted.fingerprint, at: this.clock.now() });
+    await this.runs.save(run);
+    this.watch.written(run.id);
+    this.watch.run(run.id);
+    try {
+      const started = await this.processes.start({
+        owner: { kind: "worktree", id: run.taskId },
+        command,
+        args,
+        cwd: worktree,
+        env: environment,
+        afterExit: run.script === "teardown" ? "reap" : "keep",
+        onOutput: (piece: OutputPiece) => {
+          this.watch.take(run.id, piece);
+        },
+      });
+      if (this.watch.stopped(run.id)) {
+        this.processes.reap(started.id).catch((error: unknown) => {
+          this.logger.error(
+            "a script stopped while it started was not killed",
+            {
+              err: error,
+            },
+          );
+        });
+      }
+      const path = started.environment.PATH ?? null;
+      started.exited
+        .then((exit) => this.finish(run, { ...scriptExitOf(exit), path }))
+        .catch((error: unknown) => {
+          this.logger.error("the end of a script could not be read", {
+            err: error,
+          });
+          this.watch.end(run.id);
+        });
+    } catch (error) {
+      this.logger.warn("a script could not be started", { err: error });
+      await this.finish(run, NOT_STARTED);
+    }
+  }
+
+  private async finish(
+    run: ScriptRunAggregate,
+    exit: ScriptEnd,
+  ): Promise<void> {
+    const log = this.watch.close(run.id);
+    const stopped = this.watch.stopped(run.id);
+    const at = this.clock.now();
+    if (exit.code === 0) {
+      run.pass({ log, at });
+    } else {
+      run.fail({
+        failure: stopped ? "stopped" : this.failureOf(exit),
+        exitCode: exit.code,
+        signal: exit.signal,
+        pathSeen: exit.code === COMMAND_NOT_FOUND ? exit.path : null,
+        log,
+        at,
+      });
+    }
+    try {
+      await this.runs.save(run);
+      this.watch.written(run.id);
+    } catch (error) {
+      this.logger.error("the end of a script could not be kept", {
+        err: error,
+      });
+      this.watch.keepUnwritten(run);
+    } finally {
+      this.watch.end(run.id);
+    }
+  }
+
+  private failureOf(exit: ScriptExit): "exit" | "signal" | "spawn" {
+    if (!exit.started) {
+      return "spawn";
+    }
+    return exit.signal === null ? "exit" : "signal";
+  }
+}

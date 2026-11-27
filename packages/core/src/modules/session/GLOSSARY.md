@@ -1,0 +1,93 @@
+# Session
+
+A session is one exchange with Claude Code inside a task, kept as a row of the host. `SessionService` creates sessions, lists those of a set of tasks, counts them, the archived ones too, reads the archived sessions apart, renames them, turns them on and off and gives the terminal module the start of one, never of an archived session (ADR-0089); `CreateSessionCommand` and `TurnSessionCommand` publish `SessionTurnedOnEvent` when a session turns on, for the task module to turn its task back on, `RenameSessionCommand` writes the title the user typed, `ViewSessionCommand` tells which session the page shows, and whether the user opened it, `MarkSessionUnreadCommand` sets the unread mark of a session, whatever its status, at the user's request (ADR-0068), and `ArchiveSessionCommand` archives a session, then turns it off, so no start slips in between, its conversation kept; archiving it again changes nothing. `SessionService.restore` clears that date and answers the session off; only the archive module calls it, to restore a session (see [Restore](../archive/GLOSSARY.md)). Every argument a start passes to `claude` comes from `SessionStartDomainService`, the theme Claude Code accepts and the agent instruction included (ADR-0059, ADR-0077); `GetAgentInstructionQuery` gives the page that same text. Turning a session off reaps its whole process tree, its conversation is kept, and every session is off once the host starts again. A session's status comes from the hook reports its Claude Code sends to the hook receiver, which `SessionHooksService` opens at the first start, and from how its process ended; `SessionStatusDomainService` is the rule, `SessionStatusService` holds each live status and the viewed session, streams the changes to the page and writes the status and the unread mark to the row (ADR-0053, ADR-0054, ADR-0068). A reply the user interrupted sends no hook report: `SessionStatusReportService` ends it on the status report the terminal module passes from the PTY process, once nothing follows it, and never starts one (ADR-0060). `SessionReplyEndedEvent` announces each reply that ended, and `SessionFileWrittenEvent` each file a Write, an Edit or a MultiEdit of Claude Code wrote, by its absolute path, as its `PostToolUse` hook report names it; both carry the session's task, which `SessionHooksService` keeps from the start. Every hook report, every status report that ended a reply and every end of a process is also kept as a session event, cut down and written in batches by `SessionEventLogService`, the most recent 100,000 at most (ADR-0055); nothing shows them yet. `SessionConversationService` keeps the conversation file the hook reports name, copies it beside the database at the end of a reply and at every end of the session, publishes `ConversationKeptEvent` each time a copy changed what it kept, never at the stop of the host and without waiting on who hears it, puts it back before a resume when Claude Code cleared it, and turns the session off with `SESSION.CONVERSATION_NOT_FOUND` when it has nothing to put back; a session that is off is not turned on either while it has nothing to put back, so its task is not turned back on for it (ADR-0057). A session is titled by the first line of its prompt; once created, `SessionTitleService` asks Claude Code once for its short title, writes it while the title is still that line, publishes `SessionTitledEvent` for the task module and streams the session's title to the page. A rename announces nothing; a short title that comes after it leaves the session its renamed title, and is still published for the task. A session is open to a paste only while it is on and not waiting for an answer (ADR-0086). `SessionScreenService` keeps as its session screen the last screen the terminal module passes when a session's process ends, in the host-only table `session_screen`, nothing over 256 KiB nor for an archived session, never throwing; `GetSessionScreenQuery` gives it to the page, archiving a session forgets it, and `SessionService.forgetScreens` forgets those of a task's sessions for the archive module (ADR-0113).
+
+## Language
+
+**Session**:
+One exchange with a coding agent inside a task.
+_Avoid_: chat, run
+
+**Title**:
+What a session is read by: the first non-empty line of its prompt, cut at 120 characters, then its short title, or what the user renamed it to.
+_Avoid_: name, label
+
+**Short title**:
+The few words Claude Code's small model writes once from a session's prompt, to title it.
+_Avoid_: summary, generated title
+
+**Session status**:
+Where a session stands for the user: idle, working, unread, needs input or failed, from what Claude Code reports and how its process ended.
+_Avoid_: phase
+
+**Unread mark**:
+The user's note to come back to a session, which stands beside its session status until the user opens the session, by going to it from elsewhere.
+_Avoid_: flag, bookmark, todo
+
+**Session state**:
+Whether a session's Claude Code may run: on, or off, its conversation kept or, when neither the conversation nor its copy is left, missing.
+_Avoid_: power
+
+**Archived**:
+A session the user put away at a date, then turned off, which stays off until the user restores it, and stays off once restored; its conversation is kept (ADR-0089, ADR-0091).
+_Avoid_: deleted, closed, hidden
+
+**Wake**:
+The turn of a session from off to on that the user asks for, by a click or Enter on it or by Resume, after which one start resumes its conversation.
+_Avoid_: reopen, revive
+
+**Conversation**:
+What Claude Code keeps of a session under an id the host imposed, which a resume picks up.
+_Avoid_: transcript, thread
+
+**Conversation file**:
+The file Claude Code writes a conversation to, at the path its hook reports give.
+_Avoid_: session file, jsonl
+
+**Conversation copy**:
+What the host keeps of a conversation file and its tool results, to put them back before a resume.
+_Avoid_: backup, mirror
+
+**Start**:
+One execution of Claude Code for a session: the first imposes the conversation's id, every later one resumes it.
+_Avoid_: launch, spawn
+
+**Agent instruction**:
+The fixed text Verdikt adds to the system prompt of every Claude Code it starts, telling the agent where its documents live and which ones are data.
+_Avoid_: agent text, agent prompt
+
+**Session screen**:
+The last screen a session's Claude Code showed when its process last ended, visible rows only, which the host keeps so the page shows it on the session while it is off.
+_Avoid_: screenshot, saved screen
+
+**Reply**:
+What Claude Code does between a prompt and the moment it hands back to the user.
+_Avoid_: turn, answer
+
+**Hook receiver**:
+The host's loopback endpoint that Claude Code sends a session's hook reports to.
+_Avoid_: webhook server, listener
+
+**Hook report**:
+One event Claude Code sends the hook receiver about a session.
+_Avoid_: hook call, ping
+
+**Status report**:
+The state `claude` writes about itself in its terminal's output: working, blocked, done or idle.
+_Avoid_: status escape, OSC report
+
+**Hook token**:
+The secret that proves a hook report comes from one start of a session.
+_Avoid_: session key, password
+
+**Pending request**:
+A permission or a question Claude Code waits on the user for.
+_Avoid_: blocker, pending question
+
+**Viewed session**:
+The session the page shows in a focused window.
+_Avoid_: active session, selected session, seen
+
+**Session event**:
+One thing that happened to a session's Claude Code, as the host kept it: a hook report, a status report that ended a reply or the end of its process.
+_Avoid_: log line, agent event, audit entry

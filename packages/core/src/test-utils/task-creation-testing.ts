@@ -1,0 +1,305 @@
+import type {
+  DynamicModule,
+  INestApplicationContext,
+  InjectionToken,
+  Type,
+} from "@nestjs/common";
+import { CommandBus, CqrsModule, EventBus, QueryBus } from "@nestjs/cqrs";
+import type { TestingModule } from "@nestjs/testing";
+import { CLAUDE_CODE_PORT } from "@repo/core/modules/claude-code/adapters/claude-code/claude-code.port";
+import {
+  FakeClaudeCodeAdapter,
+  type FakeClaudeCodeFile,
+} from "@repo/core/modules/claude-code/adapters/claude-code/fake-claude-code.adapter";
+import type { FakeClockAdapter } from "@repo/core/modules/clock/adapters/clock/fake-clock.adapter";
+import type { DatabaseDialectPort } from "@repo/core/modules/database/adapters/database-dialect/database-dialect.port";
+import { InMemoryDatabaseDialectAdapter } from "@repo/core/modules/database/adapters/database-dialect/in-memory-database-dialect.adapter";
+import { CliGitAdapter } from "@repo/core/modules/git/adapters/git/cli-git.adapter";
+import {
+  FAKE_GIT,
+  FakeGitAdapter,
+  type FakeGitRepositoryInput,
+} from "@repo/core/modules/git/adapters/git/fake-git.adapter";
+import { GIT_PORT } from "@repo/core/modules/git/adapters/git/git.port";
+import { FakeLoggerAdapter } from "@repo/core/modules/logging/adapters/logger/fake-logger.adapter";
+import { CorePreferenceModule } from "@repo/core/modules/preference/preference.module";
+import { FakeProcessAdapter } from "@repo/core/modules/process/adapters/process/fake-process.adapter";
+import { PROCESS_PORT } from "@repo/core/modules/process/adapters/process/process.port";
+import { CoreProcessModule } from "@repo/core/modules/process/process.module";
+import type { ProcessService } from "@repo/core/modules/process/process.service";
+import { FakeFolderPickerAdapter } from "@repo/core/modules/repo/adapters/folder-picker/fake-folder-picker.adapter";
+import { FOLDER_PICKER_PORT } from "@repo/core/modules/repo/adapters/folder-picker/folder-picker.port";
+import { AddRepoCommand } from "@repo/core/modules/repo/commands/add-repo/add-repo.command";
+import type { AddRepoResponseDto } from "@repo/core/modules/repo/commands/add-repo/add-repo.response.dto";
+import {
+  REPO_REPOSITORY,
+  type RepoRepositoryPort,
+} from "@repo/core/modules/repo/database/repo/repo.repository.port";
+import { RepoAggregate } from "@repo/core/modules/repo/domain/repo/repo.aggregate";
+import { CoreRepoModule } from "@repo/core/modules/repo/repo.module";
+import { FakeShellEnvironmentAdapter } from "@repo/core/modules/shell-environment/adapters/shell-environment/fake-shell-environment.adapter";
+import { SHELL_ENVIRONMENT_PORT } from "@repo/core/modules/shell-environment/adapters/shell-environment/shell-environment.port";
+import type { CreateTaskSession } from "@repo/core/modules/task/commands/create-task/create-task.command";
+import { TaskAggregate } from "@repo/core/modules/task/domain/task/task.aggregate";
+import { CoreTaskModule } from "@repo/core/modules/task/task.module";
+import { FakeFileWatcherAdapter } from "@repo/core/modules/worktree/adapters/file-watcher/fake-file-watcher.adapter";
+import { FILE_WATCHER_PORT } from "@repo/core/modules/worktree/adapters/file-watcher/file-watcher.port";
+import { InMemorySharedFolderDiskAdapter } from "@repo/core/modules/worktree/adapters/shared-folder-disk/in-memory-shared-folder-disk.adapter";
+import { NodeSharedFolderDiskAdapter } from "@repo/core/modules/worktree/adapters/shared-folder-disk/node-shared-folder-disk.adapter";
+import { SHARED_FOLDER_DISK_PORT } from "@repo/core/modules/worktree/adapters/shared-folder-disk/shared-folder-disk.port";
+import { InMemoryWorktreeDiskAdapter } from "@repo/core/modules/worktree/adapters/worktree-disk/in-memory-worktree-disk.adapter";
+import { NodeWorktreeDiskAdapter } from "@repo/core/modules/worktree/adapters/worktree-disk/node-worktree-disk.adapter";
+import { WORKTREE_DISK_PORT } from "@repo/core/modules/worktree/adapters/worktree-disk/worktree-disk.port";
+import { FakeWorktreeFilesAdapter } from "@repo/core/modules/worktree/adapters/worktree-files/fake-worktree-files.adapter";
+import { WORKTREE_FILES_PORT } from "@repo/core/modules/worktree/adapters/worktree-files/worktree-files.port";
+import {
+  WORKTREE_REPOSITORY,
+  type WorktreeRepositoryPort,
+} from "@repo/core/modules/worktree/database/worktree/worktree.repository.port";
+import { SharedFolderPathDomainService } from "@repo/core/modules/worktree/domain/services/shared-folder-path/shared-folder-path.domain-service";
+import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
+import { sqliteMigrations } from "@repo/db/sqlite/sqlite.migrations";
+
+export { FAKE_GIT };
+
+export const FAKE_CLAUDE: FakeClaudeCodeFile = {
+  path: "/fake/bin/claude",
+  executable: true,
+  prints: "2.4.1 (Claude Code)",
+};
+
+export interface TaskCreationBed {
+  module: TestingModule;
+  claudeCode: FakeClaudeCodeAdapter;
+  clock: FakeClockAdapter;
+  logger: FakeLoggerAdapter;
+  git: FakeGitAdapter;
+  disk: InMemoryWorktreeDiskAdapter;
+  watcher: FakeFileWatcherAdapter;
+  files: FakeWorktreeFilesAdapter;
+  picker: FakeFolderPickerAdapter;
+  commands: CommandBus;
+  queries: QueryBus;
+  events: EventBus;
+  worktreeRows: WorktreeRepositoryPort;
+  addRepo: (repository: FakeGitRepositoryInput) => Promise<AddRepoResponseDto>;
+  seedRepo: (root: string) => Promise<string>;
+}
+
+export interface TaskCreationBedOptions {
+  dialect?: DatabaseDialectPort;
+  env?: Record<string, string>;
+  init?: boolean;
+  imports?: (Type | DynamicModule)[];
+  overrides?: { provide: InjectionToken; useValue: unknown }[];
+}
+
+export interface RealGitAndDiskInput {
+  processes: Pick<ProcessService, "run">;
+  path: string;
+  keptDocuments: string;
+  env?: Record<string, string>;
+}
+
+type Override = NonNullable<TaskCreationBedOptions["overrides"]>[number];
+
+export function realGitAndDisk({
+  processes,
+  path,
+  keptDocuments,
+  env = {},
+}: RealGitAndDiskInput): Override[] {
+  const shell = new FakeShellEnvironmentAdapter();
+  shell.launchEnv = { PATH: path };
+  const git = new CliGitAdapter({
+    processes,
+    shell: {
+      whenUsable: () => Promise.resolve(),
+      agentEnvironment: (extra) => ({ PATH: path, ...env, ...extra }),
+    },
+    logger: new FakeLoggerAdapter(),
+  });
+  return [
+    { provide: GIT_PORT, useValue: git },
+    { provide: SHELL_ENVIRONMENT_PORT, useValue: shell },
+    ...realDisks(keptDocuments),
+  ];
+}
+
+export function realDisks(keptDocuments: string): Override[] {
+  return [
+    {
+      provide: WORKTREE_DISK_PORT,
+      useValue: new NodeWorktreeDiskAdapter({ keptDocuments }),
+    },
+    {
+      provide: SHARED_FOLDER_DISK_PORT,
+      useValue: new NodeSharedFolderDiskAdapter(
+        new SharedFolderPathDomainService(),
+      ),
+    },
+  ];
+}
+
+export function fakeSharedFolderDiskOf(
+  app: INestApplicationContext,
+): InMemorySharedFolderDiskAdapter {
+  const disk = app.get<symbol, unknown>(SHARED_FOLDER_DISK_PORT, {
+    strict: false,
+  });
+  if (!(disk instanceof InMemorySharedFolderDiskAdapter)) {
+    throw new TypeError("the app does not run the fake shared folder disk");
+  }
+  return disk;
+}
+
+export async function bootTaskCreation(
+  options: TaskCreationBedOptions = {},
+): Promise<TaskCreationBed> {
+  const git = new FakeGitAdapter();
+  const shell = new FakeShellEnvironmentAdapter();
+  shell.launchEnv = { PATH: FAKE_GIT.slice(0, -"/git".length) };
+  const disk = new InMemoryWorktreeDiskAdapter();
+  const watcher = new FakeFileWatcherAdapter();
+  const files = new FakeWorktreeFilesAdapter();
+  const picker = new FakeFolderPickerAdapter();
+  const claudeCode = new FakeClaudeCodeAdapter([FAKE_CLAUDE]);
+  const { module, clock, logger } = await createCoreTestingModule({
+    dialect: options.dialect ?? new InMemoryDatabaseDialectAdapter(),
+    migrations: sqliteMigrations,
+    env: { VERDIKT_HOST_ADAPTERS: "fake", ...options.env },
+    imports: [
+      CqrsModule.forRoot(),
+      CoreProcessModule.forRoot({ watchdogArgs: [] }),
+      CorePreferenceModule,
+      CoreRepoModule.forRoot({ pickFolder: () => picker.pick() }),
+      CoreTaskModule,
+      ...(options.imports ?? []),
+    ],
+    overrides: [
+      { provide: GIT_PORT, useValue: git },
+      { provide: SHELL_ENVIRONMENT_PORT, useValue: shell },
+      { provide: WORKTREE_DISK_PORT, useValue: disk },
+      { provide: FILE_WATCHER_PORT, useValue: watcher },
+      { provide: WORKTREE_FILES_PORT, useValue: files },
+      { provide: FOLDER_PICKER_PORT, useValue: picker },
+      { provide: CLAUDE_CODE_PORT, useValue: claudeCode },
+      ...(options.overrides ?? []),
+    ],
+  });
+  if (options.init !== false) {
+    await module.init();
+  }
+  const commands = module.get(CommandBus);
+  return {
+    module,
+    claudeCode,
+    clock,
+    logger,
+    git,
+    disk,
+    watcher,
+    files,
+    picker,
+    commands,
+    queries: module.get(QueryBus),
+    events: module.get(EventBus),
+    worktreeRows: module.get<symbol, WorktreeRepositoryPort>(
+      WORKTREE_REPOSITORY,
+    ),
+    addRepo: async (repository) => {
+      git.addRepository(repository);
+      picker.answer(repository.root);
+      const added = await commands.execute(new AddRepoCommand());
+      if (added === null) {
+        throw new Error("the fake picker gave no folder");
+      }
+      return added;
+    },
+    seedRepo: async (root) => {
+      const repo = RepoAggregate.add({
+        id: "0190a3c2-7b1e-7c00-8000-0000000000aa",
+        root,
+        at: clock.now(),
+      });
+      await module.get<symbol, RepoRepositoryPort>(REPO_REPOSITORY).save(repo);
+      return repo.id;
+    },
+  };
+}
+
+export const NO_CLAUDE = {
+  provide: CLAUDE_CODE_PORT,
+  useValue: new FakeClaudeCodeAdapter([]),
+};
+
+export function fakeProcessesOf(
+  app: INestApplicationContext,
+): FakeProcessAdapter {
+  const processes = app.get<symbol, unknown>(PROCESS_PORT, { strict: false });
+  if (!(processes instanceof FakeProcessAdapter)) {
+    throw new TypeError("the app does not run the fake process port");
+  }
+  return processes;
+}
+
+export interface FakeTaskCreation {
+  git: FakeGitAdapter;
+  picker: FakeFolderPickerAdapter;
+  disk: InMemoryWorktreeDiskAdapter;
+  files: FakeWorktreeFilesAdapter;
+}
+
+export function fakeTaskCreationOf(
+  app: INestApplicationContext,
+): FakeTaskCreation {
+  const git = app.get<symbol, unknown>(GIT_PORT, { strict: false });
+  const picker = app.get<symbol, unknown>(FOLDER_PICKER_PORT, {
+    strict: false,
+  });
+  const disk = app.get<symbol, unknown>(WORKTREE_DISK_PORT, { strict: false });
+  const files = app.get<symbol, unknown>(WORKTREE_FILES_PORT, {
+    strict: false,
+  });
+  if (
+    !(git instanceof FakeGitAdapter) ||
+    !(picker instanceof FakeFolderPickerAdapter) ||
+    !(disk instanceof InMemoryWorktreeDiskAdapter) ||
+    !(files instanceof FakeWorktreeFilesAdapter)
+  ) {
+    throw new TypeError(
+      "the app does not run the fakes of git, the folder picker and the worktree disk and files",
+    );
+  }
+  git.executables.set("/usr/bin/git", "git version 2.50.0");
+  return { git, picker, disk, files };
+}
+
+export function storedTaskTitleOf(prompt: string): string {
+  return TaskAggregate.create({
+    id: "0190a3c2-7b1e-7c00-8000-000000000001",
+    prompt,
+    repoName: "platform",
+    position: -1,
+    ownership: { orgId: "org", owner: "me" },
+    at: new Date("2026-11-14T10:00:00.000Z"),
+  }).title;
+}
+
+export function firstSessionIdOf(taskId: string): string {
+  return `${taskId.slice(0, 19)}9${taskId.slice(20)}`;
+}
+
+export function firstSessionOf(
+  taskId: string,
+  choices: Partial<Omit<CreateTaskSession, "id">> = {},
+): CreateTaskSession {
+  return {
+    id: firstSessionIdOf(taskId),
+    model: "opus",
+    effort: "high",
+    permissionMode: "own",
+    fastMode: false,
+    ...choices,
+  };
+}

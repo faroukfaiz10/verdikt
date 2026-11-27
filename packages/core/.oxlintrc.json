@@ -1,0 +1,130 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/nest.json"],
+  "jsPlugins": [
+    "../../oxlint-plugins/back/core/index.js",
+    "../../oxlint-plugins/back/ddd/index.js",
+    "../../oxlint-plugins/back/layout/index.js",
+    "../../oxlint-plugins/back/persistence/index.js"
+  ],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/core/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/core/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "verdikt-core/imports-only-public-api": "error",
+    "verdikt-ddd/building-block-is-a-glossary-term": "error",
+    "verdikt-ddd/building-block-naming": "error",
+    "verdikt-ddd/domain-never-reads-the-clock": "error",
+    "verdikt-ddd/entity-lives-under-its-aggregate": "error",
+    "verdikt-ddd/no-aggregate-in-props": "error",
+    "verdikt-ddd/no-entity-in-value-object": "error",
+    "verdikt-ddd/repository-persists-an-aggregate": "error",
+    "verdikt-ddd/shared-value-object-lives-in-libs": "error",
+    "verdikt-layout/business-module-has-a-glossary": "error",
+    "verdikt-layout/folder-file-has-a-known-suffix": "error",
+    "verdikt-layout/folder-spec-has-a-tested-suffix": "error",
+    "verdikt-layout/module-class-is-core-prefixed": "error",
+    "verdikt-layout/module-has-a-category": "error",
+    "verdikt-layout/module-root-file-is-module-prefixed": "error",
+    "verdikt-layout/module-root-holds-known-folders": "error",
+    "verdikt-layout/runner-folder-stays-outside-nest": "error",
+    "verdikt-layout/technical-module-is-named-for-its-port": "error",
+    "verdikt-persistence/database-service-stays-in-its-module": "error",
+    "verdikt-persistence/handler-writes-one-repository": "error",
+    "verdikt-persistence/mapper-implements-mapper-interface": "error",
+    "verdikt-persistence/mapper-response-dto-matches-mapper": "error",
+    "verdikt-persistence/mapper-to-domain-returns-construction": "error",
+    "verdikt-persistence/module-imports-only-its-tables": "error",
+    "verdikt-persistence/no-non-entity-repository-return": "error",
+    "verdikt-persistence/no-raw-json-in-persistence": "error",
+    "verdikt-persistence/port-hides-the-database": "error",
+    "verdikt-persistence/repository-implements-port": "error",
+    "verdikt-persistence/repository-port-extends-base": "error",
+    "verdikt-persistence/transaction-calls-only-the-transaction": "error",
+    "verdikt-persistence/transaction-only-in-repository": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.spec.ts"],
+      "rules": {
+        "typescript/unbound-method": "allow"
+      }
+    },
+    {
+      "files": [
+        "src/modules/pty/adapters/pty-screen/xterm-pty-screen.adapter.ts"
+      ],
+      "rules": {
+        "import/default": "off",
+        "import/no-named-as-default-member": "off"
+      }
+    },
+    {
+      "files": [
+        "src/modules/process/adapters/process-registry/file-process-registry.adapter.ts"
+      ],
+      "rules": {
+        "node/no-sync": [
+          "error",
+          {
+            "ignores": [
+              "mkdirSync",
+              "readFileSync",
+              "renameSync",
+              "writeFileSync"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/modules/process/adapters/watchdog/node-watchdog.adapter.ts"
+      ],
+      "rules": {
+        "node/no-sync": [
+          "error",
+          {
+            "ignores": ["closeSync", "mkdirSync", "openSync"]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/modules/shell-environment/adapters/shell-environment/node-shell-environment.adapter.ts"
+      ],
+      "rules": {
+        "node/no-sync": [
+          "error",
+          {
+            "ignores": ["accessSync", "statSync"]
+          }
+        ]
+      }
+    }
+  ]
+}

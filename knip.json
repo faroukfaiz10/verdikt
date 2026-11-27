@@ -1,4 +1,5 @@
 {
+  "ignoreBinaries": ["mkfifo"],
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "rules": {
     "duplicates": "off"
@@ -17,7 +18,7 @@
       "oxlint": {
         "config": ["config/oxlint/*.json"]
       },
-      "ignoreDependencies": ["@playwright/test"]
+      "ignoreDependencies": ["@playwright/test", "@xterm/xterm"]
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]

@@ -1,0 +1,438 @@
+import { ofType } from "@nestjs/cqrs";
+import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { CreateTaskCommand } from "@repo/core/modules/task/commands/create-task/create-task.command";
+import { PinTaskCommand } from "@repo/core/modules/task/commands/pin-task/pin-task.command";
+import { TurnTaskCommand } from "@repo/core/modules/task/commands/turn-task/turn-task.command";
+import {
+  TASK_DB,
+  type TaskDb,
+} from "@repo/core/modules/task/database/task.tables";
+import {
+  TASK_REPOSITORY,
+  type TaskRepositoryPort,
+} from "@repo/core/modules/task/database/task/task.repository.port";
+import { TaskStateChangedEvent } from "@repo/core/modules/task/domain/task/task-state-changed.event";
+import { ListTasksQuery } from "@repo/core/modules/task/queries/list-tasks/list-tasks.query";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import {
+  bootTaskCreation,
+  firstSessionOf,
+  type TaskCreationBed,
+} from "@repo/core/test-utils/task-creation-testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const TASK_ID = "0190a3c2-7b1e-7c00-8000-000000000001";
+
+describe("TaskService", () => {
+  let bed: TaskCreationBed;
+  let db: TaskDb;
+
+  beforeEach(async () => {
+    bed = await bootTaskCreation();
+    db = bed.module.get<symbol, TaskDb>(TASK_DB);
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  async function branchOnRow(): Promise<string | null> {
+    const row = await db
+      .selectFrom("task")
+      .select("branch")
+      .where("id", "=", TASK_ID)
+      .executeTakeFirstOrThrow();
+    return row.branch;
+  }
+
+  it("gives a task the branch of its ready worktree when the host stopped before the task kept it", async () => {
+    const repo = await bed.addRepo({ root: "/code/platform", userName: "Ada" });
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: TASK_ID,
+        prompt: "Fix the login",
+        repoId: repo.id,
+        session: firstSessionOf(TASK_ID),
+      }),
+    );
+    await db.updateTable("task").set({ branch: null }).execute();
+
+    await bed.module.get(TaskService).onApplicationBootstrap();
+
+    await expect(branchOnRow()).resolves.toBe("ada/fix-the-login");
+  });
+
+  it("leaves without a branch a task whose worktree failed", async () => {
+    const repo = await bed.addRepo({ root: "/code/platform", userName: "Ada" });
+    bed.git.removeRepository("/code/platform");
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: TASK_ID,
+        prompt: "Fix the login",
+        repoId: repo.id,
+        session: firstSessionOf(TASK_ID),
+      }),
+    );
+
+    await bed.module.get(TaskService).onApplicationBootstrap();
+
+    await expect(branchOnRow()).resolves.toBeNull();
+  });
+
+  it("reads the state of a task, and reads a task the table does not have as on", async () => {
+    const repo = await bed.addRepo({ root: "/code/platform", userName: "Ada" });
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: TASK_ID,
+        prompt: "Fix the login",
+        repoId: repo.id,
+        session: firstSessionOf(TASK_ID),
+      }),
+    );
+    const tasks = bed.module.get(TaskService);
+
+    await expect(tasks.stateOf(TASK_ID)).resolves.toBe("on");
+    await bed.commands.execute(
+      new TurnTaskCommand({ taskId: TASK_ID, state: "off" }),
+    );
+    await expect(tasks.stateOf(TASK_ID)).resolves.toBe("off");
+    await expect(
+      tasks.stateOf("0190a3c2-7b1e-7c00-8000-0000000000ff"),
+    ).resolves.toBe("on");
+  });
+
+  it("reads an archived task as off, whatever it was before", async () => {
+    const repo = await bed.addRepo({ root: "/code/platform", userName: "Ada" });
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: TASK_ID,
+        prompt: "Fix the login",
+        repoId: repo.id,
+        session: firstSessionOf(TASK_ID),
+      }),
+    );
+    const repository = bed.module.get<symbol, TaskRepositoryPort>(
+      TASK_REPOSITORY,
+    );
+    const task = await repository.getById(TASK_ID);
+    task?.archive({ documents: null }, bed.clock.now());
+    if (task !== null) await repository.save(task);
+
+    await expect(bed.module.get(TaskService).stateOf(TASK_ID)).resolves.toBe(
+      "off",
+    );
+  });
+
+  async function created(): Promise<TaskService> {
+    const repo = await bed.addRepo({ root: "/code/platform" });
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: TASK_ID,
+        prompt: "Fix the login",
+        repoId: repo.id,
+        session: firstSessionOf(TASK_ID),
+      }),
+    );
+    return bed.module.get(TaskService);
+  }
+
+  function announced(): TaskStateChangedEvent[] {
+    const seen: TaskStateChangedEvent[] = [];
+    bed.events.pipe(ofType(TaskStateChangedEvent)).subscribe((event) => {
+      seen.push(event);
+    });
+    return seen;
+  }
+
+  async function rowOf(
+    taskId: string,
+  ): Promise<{ position: number; pinned: number | boolean; state: string }> {
+    return db
+      .selectFrom("task")
+      .select(["position", "pinned", "state"])
+      .where("id", "=", taskId)
+      .executeTakeFirstOrThrow();
+  }
+
+  it("sums up every live task, then every archived one", async () => {
+    const OTHER_ID = "0190a3c2-7b1e-7c00-8000-000000000003";
+    const tasks = await created();
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: OTHER_ID,
+        prompt: "Add dark mode",
+        repoId: (await bed.addRepo({ root: "/code/other" })).id,
+        session: firstSessionOf(OTHER_ID),
+      }),
+    );
+    await tasks.archive(TASK_ID, { documents: 2 });
+
+    const summaries = await tasks.summaries();
+
+    expect(
+      summaries.map(({ taskId, archived, title, state, archivedAt }) => ({
+        taskId,
+        archived,
+        title,
+        state,
+        archived_at: archivedAt === null ? null : "set",
+      })),
+    ).toEqual([
+      {
+        taskId: OTHER_ID,
+        archived: false,
+        title: "Add dark mode",
+        state: "on",
+        archived_at: null,
+      },
+      {
+        taskId: TASK_ID,
+        archived: true,
+        title: "Fix the login",
+        state: "off",
+        archived_at: "set",
+      },
+    ]);
+    expect(summaries[0]?.repoName).toBe("other");
+    expect(summaries[0]?.createdAt).toBeInstanceOf(Date);
+  });
+
+  describe("restore", () => {
+    const OTHER_ID = "0190a3c2-7b1e-7c00-8000-000000000002";
+
+    it("puts an archived task back off, above every task, with its pin, and announces nothing", async () => {
+      const tasks = await created();
+      await bed.commands.execute(new PinTaskCommand({ taskId: TASK_ID }));
+      await tasks.archive(TASK_ID, { documents: 2 });
+      await bed.commands.execute(
+        new CreateTaskCommand({
+          id: OTHER_ID,
+          prompt: "Add dark mode",
+          repoId: (await bed.addRepo({ root: "/code/other" })).id,
+          session: firstSessionOf(OTHER_ID),
+        }),
+      );
+      const seen = announced();
+
+      const restored = await tasks.restore(TASK_ID);
+
+      expect([restored.id, restored.state, restored.pinned]).toEqual([
+        TASK_ID,
+        "off",
+        true,
+      ]);
+      await expect(tasks.isArchived(TASK_ID)).resolves.toBe(false);
+      const [row, other] = await Promise.all([rowOf(TASK_ID), rowOf(OTHER_ID)]);
+      expect(row.state).toBe("off");
+      expect(row.position).toBeLessThan(other.position);
+      expect(seen).toEqual([]);
+      const { tasks: listed } = await bed.queries.execute(new ListTasksQuery());
+      expect(listed.map((task) => task.id)).toContain(TASK_ID);
+    });
+
+    it("answers a task that is not archived as it is, without moving it", async () => {
+      const tasks = await created();
+      const before = await rowOf(TASK_ID);
+
+      const restored = await tasks.restore(TASK_ID);
+
+      expect(restored.state).toBe("on");
+      await expect(rowOf(TASK_ID)).resolves.toEqual(before);
+    });
+
+    it("refuses a task the table does not have", async () => {
+      const tasks = await created();
+
+      await expect(
+        tasks.restore("0190a3c2-7b1e-7c00-8000-0000000000ff"),
+      ).rejects.toBeInstanceOf(ArgumentInvalidException);
+    });
+  });
+
+  describe("turnOn", () => {
+    it("says whether it turned the task on, and announces only that turn", async () => {
+      const tasks = await created();
+      await bed.commands.execute(
+        new TurnTaskCommand({ taskId: TASK_ID, state: "off" }),
+      );
+      const seen = announced();
+
+      await expect(tasks.turnOn(TASK_ID)).resolves.toBe(true);
+      await expect(tasks.turnOn(TASK_ID)).resolves.toBe(false);
+
+      expect(seen).toEqual([new TaskStateChangedEvent(TASK_ID, "on")]);
+    });
+  });
+
+  describe("turnOff", () => {
+    it("says whether it turned the task off, and announces only that turn", async () => {
+      const tasks = await created();
+      const seen = announced();
+
+      await expect(tasks.turnOff(TASK_ID)).resolves.toBe(true);
+      await expect(tasks.turnOff(TASK_ID)).resolves.toBe(false);
+
+      expect(seen).toEqual([new TaskStateChangedEvent(TASK_ID, "off")]);
+      await expect(tasks.stateOf(TASK_ID)).resolves.toBe("off");
+    });
+  });
+
+  describe("archive", () => {
+    it("archives a task on once: its sessions go off, it leaves the list and is announced off", async () => {
+      const tasks = await created();
+      const seen = announced();
+
+      await expect(tasks.isArchived(TASK_ID)).resolves.toBe(false);
+      await expect(tasks.archive(TASK_ID, { documents: 3 })).resolves.toBe(
+        true,
+      );
+      await expect(tasks.archive(TASK_ID, { documents: 3 })).resolves.toBe(
+        false,
+      );
+
+      await expect(tasks.isArchived(TASK_ID)).resolves.toBe(true);
+      expect(seen).toEqual([new TaskStateChangedEvent(TASK_ID, "off")]);
+      const { tasks: listed } = await bed.queries.execute(new ListTasksQuery());
+      expect(listed).toEqual([]);
+      const row = await db
+        .selectFrom("task")
+        .select(["archived_documents", "state"])
+        .where("id", "=", TASK_ID)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({ archived_documents: 3, state: "archived" });
+      const sessions = await bed.module.get(SessionService).forTasks([TASK_ID]);
+      expect(sessions.get(TASK_ID)?.map((session) => session.state)).toEqual([
+        "off",
+      ]);
+    });
+
+    it("announces nothing when the task archived was already off", async () => {
+      const tasks = await created();
+      await bed.commands.execute(
+        new TurnTaskCommand({ taskId: TASK_ID, state: "off" }),
+      );
+      const seen = announced();
+
+      await tasks.archive(TASK_ID, { documents: null });
+
+      expect(seen).toEqual([]);
+    });
+
+    it("refuses a task the table does not have", async () => {
+      const tasks = await created();
+
+      await expect(
+        tasks.archive("0190a3c2-7b1e-7c00-8000-0000000000ff", {
+          documents: null,
+        }),
+      ).rejects.toBeInstanceOf(ArgumentInvalidException);
+      await expect(
+        tasks.isArchived("0190a3c2-7b1e-7c00-8000-0000000000ff"),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe("applyRemote", () => {
+    it("writes a pulled task over the one here, and skips a row it cannot read", async () => {
+      const tasks = await created();
+
+      await expect(
+        tasks.applyRemote({
+          orgId: "org",
+          rows: [pulled("Renamed elsewhere"), { id: TASK_ID, title: 4 }],
+        }),
+      ).resolves.toBeUndefined();
+
+      const { tasks: listed } = await bed.queries.execute(new ListTasksQuery());
+      expect(listed.map((task) => [task.title, task.pinned])).toEqual([
+        ["Renamed elsewhere", true],
+      ]);
+    });
+  });
+});
+
+describe("TaskService over the made-up tasks of VERDIKT_FAKE_TASKS", () => {
+  let bed: TaskCreationBed;
+
+  beforeEach(async () => {
+    bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "3" } });
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  it("takes an archived task out of the list once, and refuses one the catalog does not know", async () => {
+    const tasks = bed.module.get(TaskService);
+    const { tasks: before } = await bed.queries.execute(new ListTasksQuery());
+    const archived = before[1]?.id ?? "";
+
+    await expect(tasks.archive(archived, { documents: null })).resolves.toBe(
+      true,
+    );
+    await expect(tasks.archive(archived, { documents: null })).resolves.toBe(
+      false,
+    );
+
+    await expect(tasks.isArchived(archived)).resolves.toBe(true);
+    const { tasks: after } = await bed.queries.execute(new ListTasksQuery());
+    expect(after.map((task) => task.id)).toEqual([
+      before[0]?.id,
+      before[2]?.id,
+    ]);
+    await expect(
+      tasks.archive("0190a3c2-7b1e-7c00-8000-0000000000ff", {
+        documents: null,
+      }),
+    ).rejects.toBeInstanceOf(ArgumentInvalidException);
+  });
+
+  it("puts an archived task back first and off, and says whether a turn changed the state", async () => {
+    const tasks = bed.module.get(TaskService);
+    const { tasks: before } = await bed.queries.execute(new ListTasksQuery());
+    const archived = before[1]?.id ?? "";
+    await tasks.archive(archived, { documents: null });
+
+    const restored = await tasks.restore(archived);
+
+    expect([restored.id, restored.state]).toEqual([archived, "off"]);
+    await expect(tasks.isArchived(archived)).resolves.toBe(false);
+    const { tasks: after } = await bed.queries.execute(new ListTasksQuery());
+    expect(after.map((task) => task.id)).toEqual([
+      archived,
+      before[0]?.id,
+      before[2]?.id,
+    ]);
+    await expect(tasks.turnOn(archived)).resolves.toBe(true);
+    await expect(tasks.turnOn(archived)).resolves.toBe(false);
+    await expect(
+      tasks.restore("0190a3c2-7b1e-7c00-8000-0000000000ff"),
+    ).rejects.toBeInstanceOf(ArgumentInvalidException);
+  });
+
+  it("applies nothing pulled: the made-up tasks are not synced", async () => {
+    await expect(
+      bed.module.get(TaskService).applyRemote({ orgId: "org", rows: [] }),
+    ).resolves.toBeUndefined();
+  });
+});
+
+function pulled(title: string): Record<string, unknown> {
+  return {
+    id: TASK_ID,
+    owner: "someone-else",
+    visibility: "organization",
+    createdAt: "2026-11-14T10:00:00.000Z",
+    updatedAt: "2026-11-30T10:00:00.000Z",
+    deletedAt: null,
+    title,
+    repoName: "platform",
+    branch: null,
+    position: 0,
+    state: "on",
+    pinned: true,
+    archivedAt: null,
+    archivedDocuments: null,
+  };
+}

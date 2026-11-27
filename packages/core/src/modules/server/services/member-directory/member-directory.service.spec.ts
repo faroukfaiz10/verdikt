@@ -1,0 +1,218 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { TestingModule } from "@nestjs/testing";
+import type { FakeServerScriptInput } from "@repo/core/modules/server/adapters/server-api/fake-server-api.schema";
+import { MemberDirectoryChangedEvent } from "@repo/core/modules/server/domain/member-directory/member-directory-changed.event";
+import {
+  type BootedServer,
+  bootServerService,
+  CONNECT_INPUT,
+  SERVER_SCRIPT,
+} from "@repo/core/test-utils/server-service-testing";
+import { StubCipher } from "@repo/core/test-utils/server-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+function member(
+  id: string,
+  name: string,
+): NonNullable<FakeServerScriptInput["members"]> {
+  return [
+    { id, name, email: `${id}@northwind.dev`, role: "member", deviceCount: 1 },
+  ];
+}
+
+const ADA = member("ada", "Ada");
+const ALAN = member("alan", "Alan");
+
+describe("MemberDirectoryService, through ServerService", () => {
+  let directory: string;
+  let scriptFile: string;
+  let cipher: StubCipher;
+  const modules: TestingModule[] = [];
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-directory-"));
+    scriptFile = join(directory, "test-server.json");
+    cipher = new StubCipher();
+    await script({ members: [...ADA, ...ALAN] });
+  });
+
+  afterEach(async () => {
+    await Promise.all(modules.splice(0).map((module) => module.close()));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function script(
+    changes: Partial<FakeServerScriptInput>,
+  ): Promise<void> {
+    await writeFile(
+      scriptFile,
+      JSON.stringify({ ...SERVER_SCRIPT, ...changes }),
+    );
+  }
+
+  async function boot(): Promise<BootedServer> {
+    const booted = await bootServerService({ directory, scriptFile, cipher });
+    modules.push(booted.module);
+    return booted;
+  }
+
+  async function connected(): Promise<BootedServer> {
+    const booted = await boot();
+    const asked = vi.spyOn(booted.server, "listMemberDirectory");
+    await booted.service.connect(CONNECT_INPUT);
+    await vi.waitFor(() => {
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    await vi.waitFor(async () => {
+      await expect(booted.service.members()).resolves.toHaveLength(2);
+    });
+    asked.mockClear();
+    return booted;
+  }
+
+  it("knows no member in solo, and asks the server nothing", async () => {
+    const { service, server } = await boot();
+    const asked = vi.spyOn(server, "listMemberDirectory");
+
+    await expect(service.memberNames()).resolves.toEqual(new Map());
+    await expect(service.members()).resolves.toEqual([]);
+    await service.learnMembers(new Set(["ada"]));
+
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("keeps the directory the server gave at the first connection of the launch, and asks for it only once", async () => {
+    const { service, server } = await connected();
+    const asked = vi.spyOn(server, "listMemberDirectory");
+
+    await service.check();
+    await service.check();
+
+    await expect(service.members()).resolves.toEqual([
+      { id: "ada", name: "Ada" },
+      { id: "alan", name: "Alan" },
+    ]);
+    await expect(service.memberNames()).resolves.toEqual(
+      new Map([
+        ["ada", "Ada"],
+        ["alan", "Alan"],
+      ]),
+    );
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("asks the server again for an owner it does not know, once per owner and per launch", async () => {
+    const { service, server } = await connected();
+    const asked = vi.spyOn(server, "listMemberDirectory");
+    await script({ members: [...ADA, ...ALAN, ...member("grace", "Grace")] });
+
+    await service.learnMembers(new Set(["ada", "alan"]));
+    expect(asked).not.toHaveBeenCalled();
+
+    await service.learnMembers(new Set(["ada", "grace", "ghost"]));
+    await service.learnMembers(new Set(["ghost"]));
+    await service.learnMembers(new Set(["grace", "ghost"]));
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    await expect(service.memberNames()).resolves.toEqual(
+      new Map([
+        ["ada", "Ada"],
+        ["alan", "Alan"],
+        ["grace", "Grace"],
+      ]),
+    );
+  });
+
+  it("keeps the name of a member the server no longer lists, out of the members", async () => {
+    const { service } = await connected();
+    await script({ members: ALAN });
+
+    await service.learnMembers(new Set(["ghost"]));
+
+    await expect(service.members()).resolves.toEqual([
+      { id: "alan", name: "Alan" },
+    ]);
+    await expect(service.memberNames()).resolves.toEqual(
+      new Map([
+        ["alan", "Alan"],
+        ["ada", "Ada"],
+      ]),
+    );
+  });
+
+  it("does not throw when the server cannot be reached, and keeps what it knew", async () => {
+    const { service, server } = await connected();
+    const asked = vi
+      .spyOn(server, "listMemberDirectory")
+      .mockResolvedValue({ ok: false, failure: "unreachable" });
+
+    await expect(
+      service.learnMembers(new Set(["ghost"])),
+    ).resolves.toBeUndefined();
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    await expect(service.members()).resolves.toHaveLength(2);
+  });
+
+  it("asks again for an owner it could not learn while the server was unreachable", async () => {
+    const { service, server } = await connected();
+    const asked = vi
+      .spyOn(server, "listMemberDirectory")
+      .mockResolvedValueOnce({ ok: false, failure: "unreachable" });
+    await script({ members: [...ADA, ...ALAN, ...member("grace", "Grace")] });
+
+    await service.learnMembers(new Set(["grace"]));
+    await service.learnMembers(new Set(["grace"]));
+
+    expect(asked).toHaveBeenCalledTimes(2);
+    await expect(service.memberNames()).resolves.toEqual(
+      new Map([
+        ["ada", "Ada"],
+        ["alan", "Alan"],
+        ["grace", "Grace"],
+      ]),
+    );
+  });
+
+  it("asks again at the next change of the link when the first refresh of the launch got no answer", async () => {
+    const booted = await boot();
+    const asked = vi
+      .spyOn(booted.server, "listMemberDirectory")
+      .mockResolvedValueOnce({ ok: false, failure: "unreachable" });
+    await booted.service.connect(CONNECT_INPUT);
+    await vi.waitFor(() => {
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    await expect(booted.service.members()).resolves.toEqual([]);
+
+    await script({ members: [...ADA, ...ALAN], answers: "unreachable" });
+    await booted.service.check();
+    await script({ members: [...ADA, ...ALAN] });
+    await booted.service.check();
+
+    await vi.waitFor(async () => {
+      await expect(booted.service.members()).resolves.toHaveLength(2);
+    });
+  });
+
+  it("announces a refresh that changed the directory, and only that one", async () => {
+    const { service, events } = await connected();
+    const heard: string[] = [];
+    events.subscribe((event) => {
+      if (event instanceof MemberDirectoryChangedEvent) {
+        heard.push(event.orgId);
+      }
+    });
+
+    await service.learnMembers(new Set(["ghost"]));
+    expect(heard).toEqual([]);
+
+    await script({ members: [...ADA, ...ALAN, ...member("grace", "Grace")] });
+    await service.learnMembers(new Set(["grace"]));
+
+    expect(heard).toHaveLength(1);
+  });
+});

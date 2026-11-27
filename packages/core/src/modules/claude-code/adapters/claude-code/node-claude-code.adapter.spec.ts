@@ -1,0 +1,385 @@
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  PROBE_ARGS,
+  PROBE_OWNER,
+  PROBE_REQUEST_IDS,
+} from "@repo/core/modules/claude-code/adapters/claude-code/claude-control.constants";
+import {
+  PRINT_OWNER,
+  printArgs,
+} from "@repo/core/modules/claude-code/adapters/claude-code/claude-print.constants";
+import { NodeClaudeCodeAdapter } from "@repo/core/modules/claude-code/adapters/claude-code/node-claude-code.adapter";
+import {
+  bootRealProcessService,
+  type RealProcessBed,
+} from "@repo/core/test-utils/process-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const MANAGED_MCP =
+  "You cannot dynamically configure MCP servers when an enterprise MCP config is present";
+
+const LISTED = JSON.stringify({
+  type: "control_response",
+  response: {
+    subtype: "success",
+    request_id: PROBE_REQUEST_IDS.listModels,
+    response: { models: [{ value: "opus", displayName: "Opus" }] },
+  },
+});
+
+const SETTINGS = JSON.stringify({
+  type: "control_response",
+  response: {
+    subtype: "success",
+    request_id: PROBE_REQUEST_IDS.getSettings,
+    response: { applied: { model: "opus" } },
+  },
+});
+
+const ANSWERS = [
+  "while IFS= read -r line; do",
+  '  case "$line" in',
+  `    *'"subtype":"list_models"'*) printf '%s\\n' '${LISTED}' ;;`,
+  `    *'"subtype":"get_settings"'*) printf '%s\\n' '${SETTINGS}' ;;`,
+  "  esac",
+  "done",
+].join("\n");
+
+const OPUS_LISTING = {
+  models: [
+    {
+      value: "opus",
+      displayName: "Opus",
+      description: null,
+      effortLevels: [],
+      supportsFastMode: false,
+      disabled: false,
+      resolvedModel: null,
+    },
+  ],
+  defaultModel: "opus",
+  own: null,
+};
+
+describe("NodeClaudeCodeAdapter's probe, on real processes", () => {
+  let root: string;
+  let bed: RealProcessBed;
+  let adapter: NodeClaudeCodeAdapter;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "verdikt-claude-probe-"));
+    bed = await bootRealProcessService();
+    adapter = new NodeClaudeCodeAdapter(bed.service, bed.logger);
+  });
+
+  afterEach(async () => {
+    await bed.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function claude(...body: string[]): Promise<string> {
+    const path = join(root, "claude");
+    await writeFile(
+      path,
+      [
+        "#!/bin/sh",
+        `printf '%s|' "$@" >> '${join(root, "starts")}'`,
+        `echo >> '${join(root, "starts")}'`,
+        `pwd >> '${join(root, "cwds")}'`,
+        ...body,
+        "",
+      ].join("\n"),
+    );
+    await chmod(path, 0o755);
+    return path;
+  }
+
+  async function starts(): Promise<string[][]> {
+    const text = await readFile(join(root, "starts"), "utf8");
+    return text
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => line.split("|").slice(0, -1));
+  }
+
+  function probe(
+    path: string,
+    timeoutMs = 10_000,
+  ): ReturnType<NodeClaudeCodeAdapter["listedModels"]> {
+    return adapter.listedModels(path, { timeoutMs });
+  }
+
+  async function nothingLeft(): Promise<void> {
+    await vi.waitFor(
+      () => {
+        expect(bed.service.isOwnerLive(PROBE_OWNER)).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+  }
+
+  it("starts claude with the probe's exact arguments, from /, and leaves nothing on record", async () => {
+    const path = await claude(ANSWERS);
+
+    await expect(probe(path)).resolves.toEqual(OPUS_LISTING);
+
+    expect(await starts()).toEqual([[...PROBE_ARGS]]);
+    expect(await readFile(join(root, "cwds"), "utf8")).toBe("/\n");
+    await nothingLeft();
+  });
+
+  it("answers nothing once claude writes more than 1 MiB, without waiting for its time", async () => {
+    const path = await claude(
+      "/usr/bin/head -c 1100000 /dev/zero | /usr/bin/tr '\\0' 'x'",
+      "/bin/sleep 30",
+    );
+    const began = performance.now();
+
+    await expect(probe(path)).resolves.toBeNull();
+
+    expect(performance.now() - began).toBeLessThan(5000);
+    await nothingLeft();
+    const warnings = bed.logger.messages("warn");
+    expect(warnings).toContain("the claude model probe wrote too much output");
+    expect(warnings).not.toContain(
+      "the claude model probe ended without a model list",
+    );
+  });
+
+  it("answers nothing from a claude that never answers in time, and reaps it", async () => {
+    const path = await claude("/bin/sleep 30");
+    const began = performance.now();
+
+    await expect(probe(path, 300)).resolves.toBeNull();
+
+    expect(performance.now() - began).toBeGreaterThanOrEqual(300);
+    await nothingLeft();
+  });
+
+  it("starts again once without --strict-mcp-config when an enterprise MCP config refuses it", async () => {
+    const path = await claude(
+      'case " $* " in',
+      `  *" --strict-mcp-config "*) echo '${MANAGED_MCP}' >&2; exit 1 ;;`,
+      "esac",
+      ANSWERS,
+    );
+
+    await expect(probe(path)).resolves.toEqual(OPUS_LISTING);
+
+    expect(await starts()).toEqual([
+      [...PROBE_ARGS],
+      PROBE_ARGS.filter((arg) => arg !== "--strict-mcp-config"),
+    ]);
+  });
+
+  it("starts only twice when the enterprise MCP config refuses the second start too", async () => {
+    const path = await claude(`echo '${MANAGED_MCP}' >&2`, "exit 1");
+
+    await expect(probe(path)).resolves.toBeNull();
+
+    expect(await starts()).toHaveLength(2);
+  });
+
+  it("does not start again after any other failure", async () => {
+    const path = await claude("echo 'boom' >&2", "exit 1");
+
+    await expect(probe(path)).resolves.toBeNull();
+
+    expect(await starts()).toHaveLength(1);
+  });
+
+  it("answers at once, and reaps a claude still running 2 s after its input closed", async () => {
+    const path = await claude(ANSWERS, "/bin/sleep 30");
+    const began = performance.now();
+
+    await expect(probe(path)).resolves.toEqual(OPUS_LISTING);
+
+    expect(performance.now() - began).toBeLessThan(1500);
+    expect(bed.service.isOwnerLive(PROBE_OWNER)).toBe(true);
+    await nothingLeft();
+    expect(performance.now() - began).toBeGreaterThanOrEqual(2000);
+  });
+});
+
+const REQUEST = {
+  model: "haiku",
+  system: "Write a title of at most six words.",
+  prompt: "Fix the login page\nIt crashes on Safari",
+  timeoutMs: 10_000,
+};
+
+describe("NodeClaudeCodeAdapter's print, on real processes", () => {
+  let root: string;
+  let bed: RealProcessBed;
+  let adapter: NodeClaudeCodeAdapter;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "verdikt-claude-print-"));
+    bed = await bootRealProcessService();
+    adapter = new NodeClaudeCodeAdapter(bed.service, bed.logger);
+  });
+
+  afterEach(async () => {
+    await bed.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function claude(...body: string[]): Promise<string> {
+    const path = join(root, "claude");
+    await writeFile(
+      path,
+      [
+        "#!/bin/sh",
+        `printf '%s|' "$@" >> '${join(root, "starts")}'`,
+        `echo >> '${join(root, "starts")}'`,
+        `pwd >> '${join(root, "cwds")}'`,
+        `printf '%s' "$CLAUDE_CODE_ENTRYPOINT" > '${join(root, "entrypoint")}'`,
+        `printf '%s' "$CLAUDE_CODE_DISABLE_CLAUDE_MDS" > '${join(root, "memory-off")}'`,
+        ...body,
+        "",
+      ].join("\n"),
+    );
+    await chmod(path, 0o755);
+    return path;
+  }
+
+  async function starts(): Promise<string[][]> {
+    const text = await readFile(join(root, "starts"), "utf8");
+    return text
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => line.split("|").slice(0, -1));
+  }
+
+  function print(
+    path: string,
+    timeoutMs = REQUEST.timeoutMs,
+  ): ReturnType<NodeClaudeCodeAdapter["printed"]> {
+    return adapter.printed(path, { ...REQUEST, timeoutMs });
+  }
+
+  async function nothingLeft(): Promise<void> {
+    await vi.waitFor(
+      () => {
+        expect(bed.service.isOwnerLive(PRINT_OWNER)).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+  }
+
+  it("asks claude once, from /, with the exact flags, the prompt on its input, its entrypoint set and the user's memory files left out, and answers what it printed", async () => {
+    const path = await claude(
+      `/bin/cat > '${join(root, "stdin")}'`,
+      "printf 'Login crash on Safari\\n'",
+    );
+
+    await expect(print(path)).resolves.toEqual({
+      kind: "answered",
+      text: "Login crash on Safari",
+    });
+
+    expect(await starts()).toEqual([
+      [
+        "-p",
+        "--model",
+        "haiku",
+        "--output-format",
+        "text",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--settings",
+        '{"disableAllHooks":true}',
+        "--tools",
+        "",
+        "--max-turns",
+        "1",
+        "--system-prompt",
+        "Write a title of at most six words.",
+      ],
+    ]);
+    expect(await readFile(join(root, "stdin"), "utf8")).toBe(REQUEST.prompt);
+    expect(await readFile(join(root, "entrypoint"), "utf8")).toBe("sdk-cli");
+    expect(await readFile(join(root, "memory-off"), "utf8")).toBe("1");
+    expect(await readFile(join(root, "cwds"), "utf8")).toBe("/\n");
+    await nothingLeft();
+  });
+
+  it("asks again once without --strict-mcp-config when an enterprise MCP config refuses it", async () => {
+    const path = await claude(
+      'case " $* " in',
+      `  *" --strict-mcp-config "*) echo '${MANAGED_MCP}' >&2; exit 1 ;;`,
+      "esac",
+      "echo 'Login crash'",
+    );
+
+    await expect(print(path)).resolves.toEqual({
+      kind: "answered",
+      text: "Login crash",
+    });
+
+    expect(await starts()).toEqual([
+      printArgs(REQUEST.model, REQUEST.system),
+      printArgs(REQUEST.model, REQUEST.system).filter(
+        (arg) => arg !== "--strict-mcp-config",
+      ),
+    ]);
+  });
+
+  it("answers nothing when the enterprise MCP config refuses the second ask too", async () => {
+    const path = await claude(`echo '${MANAGED_MCP}' >&2`, "exit 1");
+
+    await expect(print(path)).resolves.toBeNull();
+
+    expect(await starts()).toHaveLength(2);
+  });
+
+  it("answers unsupported when claude does not know one of the flags", async () => {
+    const path = await claude(
+      "echo \"error: unknown option '--max-turns'\" >&2",
+      "exit 1",
+    );
+
+    await expect(print(path)).resolves.toEqual({ kind: "unsupported" });
+
+    expect(await starts()).toHaveLength(1);
+  });
+
+  it("answers nothing when claude prints nothing, or fails for another reason", async () => {
+    const silent = await claude("exit 0");
+    await expect(print(silent)).resolves.toBeNull();
+
+    const failing = await claude("echo 'Not logged in' >&2", "exit 1");
+    await expect(print(failing)).resolves.toBeNull();
+
+    expect(await starts()).toHaveLength(2);
+  });
+
+  it("answers nothing from a claude that never answers in time, and reaps it", async () => {
+    const path = await claude("/bin/sleep 30");
+    const began = performance.now();
+
+    await expect(print(path, 300)).resolves.toBeNull();
+
+    expect(performance.now() - began).toBeGreaterThanOrEqual(300);
+    await nothingLeft();
+  });
+
+  it("answers nothing once claude writes more than 4 KiB, without waiting for its time, and reaps it", async () => {
+    const path = await claude(
+      "/usr/bin/head -c 5000 /dev/zero | /usr/bin/tr '\\0' 'x'",
+      "/bin/sleep 30",
+    );
+    const began = performance.now();
+
+    await expect(print(path)).resolves.toBeNull();
+
+    expect(performance.now() - began).toBeLessThan(5000);
+    await nothingLeft();
+    expect(bed.logger.messages("warn")).toContain(
+      "the claude print wrote too much output",
+    );
+  });
+});

@@ -1,0 +1,197 @@
+import { MessageChannel, type MessagePort } from "node:worker_threads";
+
+import { postMessagePortMessage } from "@orpc/client/message-port";
+import type { SpawnedPty } from "@repo/core/modules/pty/adapters/pty-runtime/pty-runtime.port";
+import {
+  type FakePtyScreen,
+  FakePtyScreenAdapter,
+} from "@repo/core/modules/pty/adapters/pty-screen/fake-pty-screen.adapter";
+import {
+  type FakePty,
+  FakePtyAdapter,
+} from "@repo/core/modules/pty/adapters/pty/fake-pty.adapter";
+import { PtyRunnerService } from "@repo/core/modules/pty/services/pty-runner/pty-runner.service";
+import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const EXIT = { code: 0, signal: null, error: null };
+
+function settle(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+}
+
+describe("PtyRunnerService handing over the last screen of a program", () => {
+  let ptys: FakePtyAdapter;
+  let screens: FakePtyScreenAdapter;
+  let pages: MessagePort[];
+
+  beforeEach(() => {
+    ptys = new FakePtyAdapter();
+    screens = new FakePtyScreenAdapter();
+    pages = [];
+  });
+
+  afterEach(() => {
+    for (const page of pages.splice(0)) {
+      page.close();
+    }
+  });
+
+  function open(onLastScreen?: (screen: string) => void): {
+    pty: FakePty;
+    page: MessagePort;
+    screen: FakePtyScreen;
+    spawned: SpawnedPty;
+  } {
+    const channel = new MessageChannel();
+    pages.push(channel.port1);
+    const spawned = new PtyRunnerService(
+      ptys,
+      screens,
+      new FakeLoggerAdapter(),
+    ).run({
+      terminalId: "terminal-1",
+      terminalPort: channel.port2,
+      command: "claude",
+      args: [],
+      cwd: "/",
+      env: {},
+      size: { cols: 80, rows: 3 },
+      onPortClosed: () => {},
+      onLastScreen,
+    });
+    const pty = ptys.spawned.at(-1);
+    const screen = screens.opened.at(-1);
+    if (pty === undefined || screen === undefined) {
+      throw new Error("no pty was spawned");
+    }
+    return { pty, page: channel.port1, screen, spawned };
+  }
+
+  it("hands over the visible rows once the screen parsed the last output, before it says the program exited", async () => {
+    const events: string[] = [];
+    const { pty, screen, spawned } = open((last) => {
+      events.push(`screen: ${last}`);
+    });
+    void spawned.exited.then(() => {
+      events.push("exited");
+    });
+    screen.parseLater = true;
+
+    pty.emit("one\ntwo\nthree\nlast words");
+    pty.exit(EXIT);
+    await settle();
+
+    expect(events).toEqual([]);
+    screen.parseAll();
+    await vi.waitFor(() => {
+      expect(events).toEqual(["screen: two\nthree\nlast words", "exited"]);
+    });
+  });
+
+  it("keeps the screen until its last screen is handed over, even once the page let go of it", async () => {
+    const { pty, page, screen } = open(() => {});
+    screen.parseLater = true;
+    pty.emit("bye");
+
+    page.close();
+    pty.exit(EXIT);
+    await settle();
+
+    expect(screen.disposed).toBe(false);
+    screen.parseAll();
+    await vi.waitFor(() => {
+      expect(screen.disposed).toBe(true);
+    });
+  });
+
+  it("hands over what the program printed while a snapshot was being taken when it exited", async () => {
+    const screensHanded: string[] = [];
+    const { pty, page, screen, spawned } = open((last) => {
+      screensHanded.push(last);
+    });
+    screen.parseLater = true;
+    postMessagePortMessage(page, { visible: true });
+    await vi.waitFor(() => {
+      expect(screen.unparsed).toHaveLength(1);
+    });
+
+    pty.emit("printed during the snapshot");
+    pty.exit(EXIT);
+    await settle();
+    screen.parseAll();
+
+    await expect(spawned.exited).resolves.toEqual(EXIT);
+    expect(screensHanded).toEqual(["printed during the snapshot"]);
+  });
+
+  it("hands over nothing, and says the exit at once, when no one asked for the last screen", async () => {
+    const { pty, screen, spawned } = open();
+    screen.parseLater = true;
+    pty.emit("unread");
+
+    pty.exit(EXIT);
+
+    await expect(spawned.exited).resolves.toEqual(EXIT);
+    expect(screen.unparsed).toHaveLength(1);
+  });
+});
+
+describe("PtyRunnerService serving the last screen on the host's channel", () => {
+  const opened: MessagePort[] = [];
+
+  afterEach(() => {
+    for (const port of opened.splice(0)) {
+      port.close();
+    }
+  });
+
+  it("posts the last screen of a pty that asks for it before its exit", async () => {
+    const link = new MessageChannel();
+    const page = new MessageChannel();
+    opened.push(link.port1, page.port1);
+    const replies: unknown[] = [];
+    link.port1.on("message", (reply: unknown) => {
+      replies.push(reply);
+    });
+    const ptys = new FakePtyAdapter();
+    void new PtyRunnerService(
+      ptys,
+      new FakePtyScreenAdapter(),
+      new FakeLoggerAdapter(),
+    ).serve(link.port2);
+
+    postMessagePortMessage(
+      link.port1,
+      {
+        type: "spawn",
+        requestId: "request-1",
+        terminalId: "terminal-1",
+        spawn: {
+          command: "claude",
+          args: [],
+          cwd: "/",
+          env: {},
+          size: { cols: 80, rows: 24 },
+          statusReports: false,
+          lastScreen: true,
+        },
+      },
+      [page.port2],
+    );
+    await vi.waitFor(() => {
+      expect(ptys.spawned).toHaveLength(1);
+    });
+    ptys.spawned[0]?.emit("goodbye");
+    ptys.spawned[0]?.exit(EXIT);
+
+    await vi.waitFor(() => {
+      expect(replies.slice(1)).toEqual([
+        { type: "last-screen", terminalId: "terminal-1", screen: "goodbye" },
+        { type: "exited", terminalId: "terminal-1", exit: EXIT },
+      ]);
+    });
+  });
+});

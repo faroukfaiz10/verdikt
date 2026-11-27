@@ -1,0 +1,129 @@
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  expandTree,
+  protectedProcesses,
+  signalTargets,
+  type ExpandedTree,
+  type ProcessSignal,
+  type ProcessTree,
+} from "@repo/core/libs/process/process-tree";
+import {
+  PROCESS_PORT,
+  type ProcessPort,
+} from "@repo/core/modules/process/adapters/process/process.port";
+import {
+  type DEFAULT_PROCESS_TIMINGS,
+  PROCESS_TIMINGS,
+} from "@repo/core/modules/process/services/process-launch/process-launch.config";
+
+export type ReapOutcome = "dead" | "killed" | "unconfirmed";
+
+export interface ReapResult {
+  outcome: ReapOutcome;
+  tree: ProcessTree;
+}
+
+export interface ReapOptions {
+  hangupMs: number | null;
+  graceMs: number;
+  killWaitMs: number;
+  pollMs: number;
+}
+
+@Injectable()
+export class ProcessReaperService {
+  public constructor(
+    @Inject(PROCESS_PORT) private readonly port: ProcessPort,
+    @Inject(PROCESS_TIMINGS)
+    private readonly timings: typeof DEFAULT_PROCESS_TIMINGS,
+  ) {}
+
+  public optionsOf(
+    graceMs: number,
+    hangupMs: number | null = null,
+  ): ReapOptions {
+    return {
+      hangupMs,
+      graceMs,
+      killWaitMs: this.timings.killWaitMs,
+      pollMs: this.timings.pollMs,
+    };
+  }
+
+  public async reap(
+    tree: ProcessTree,
+    options: ReapOptions,
+  ): Promise<ReapResult> {
+    let current = tree;
+    try {
+      const first = await this.expand(current);
+      current = first.tree;
+      if (first.rows.length === 0) {
+        return { outcome: "dead", tree: current };
+      }
+      let beforeTerm = first;
+      if (options.hangupMs !== null) {
+        this.signal(first, "SIGHUP");
+        beforeTerm = await this.waitUntilGone(current, {
+          ...options,
+          timeoutMs: options.hangupMs,
+        });
+        current = beforeTerm.tree;
+        if (beforeTerm.rows.length === 0) {
+          return { outcome: "killed", tree: current };
+        }
+      }
+      this.signal(beforeTerm, "SIGTERM");
+      const afterTerm = await this.waitUntilGone(current, {
+        ...options,
+        timeoutMs: options.graceMs,
+      });
+      current = afterTerm.tree;
+      if (afterTerm.rows.length === 0) {
+        return { outcome: "killed", tree: current };
+      }
+      this.signal(afterTerm, "SIGKILL");
+      const afterKill = await this.waitUntilGone(current, {
+        ...options,
+        timeoutMs: options.killWaitMs,
+      });
+      current = afterKill.tree;
+      return {
+        outcome: afterKill.rows.length === 0 ? "killed" : "unconfirmed",
+        tree: current,
+      };
+    } catch {
+      return { outcome: "unconfirmed", tree: current };
+    }
+  }
+
+  private async expand(tree: ProcessTree): Promise<ExpandedTree> {
+    const rows = await this.port.readTable();
+    return expandTree({
+      rows,
+      tree,
+      protection: protectedProcesses(rows, this.port.selfPid()),
+    });
+  }
+
+  private async waitUntilGone(
+    tree: ProcessTree,
+    { timeoutMs, pollMs }: ReapOptions & { timeoutMs: number },
+  ): Promise<ExpandedTree> {
+    const deadline = performance.now() + timeoutMs;
+    let expanded = await this.expand(tree);
+    while (expanded.rows.length > 0 && performance.now() < deadline) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, pollMs);
+      });
+      expanded = await this.expand(expanded.tree);
+    }
+    return expanded;
+  }
+
+  private signal(expanded: ExpandedTree, signal: ProcessSignal): void {
+    for (const target of signalTargets(expanded)) {
+      this.port.signal(target, signal);
+    }
+  }
+}

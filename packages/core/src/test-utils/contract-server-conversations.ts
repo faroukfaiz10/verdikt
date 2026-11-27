@@ -1,0 +1,38 @@
+import { implement, type Router } from "@orpc/server";
+import type { ServerApiPort } from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import {
+  keyOf,
+  refusedOr,
+  type StubContext,
+} from "@repo/core/test-utils/contract-server-answers";
+import { conversationsContract } from "@repo/server-contract/conversations.contract";
+
+export function conversationsRouterOf(
+  api: ServerApiPort,
+): Router<typeof conversationsContract, StubContext> {
+  const os = implement(conversationsContract).$context<StubContext>();
+  return {
+    appendChunk: os.appendChunk.handler(async ({ context, input, errors }) => {
+      const { query, body } = input;
+      refusedOr(
+        await api.putConversationChunk(keyOf(context), {
+          copyId: query.copy,
+          conversationId: query.conversation,
+          sessionId: query.session,
+          taskId: query.task,
+          seq: query.seq,
+          start: query.start,
+          hash: query.hash,
+          gzip: new Uint8Array(await body.arrayBuffer()),
+        }),
+        {
+          "hash-mismatch": errors["CONVERSATIONS.HASH_MISMATCH"],
+          "too-large": errors["CONVERSATIONS.TOO_LARGE"],
+          conflict: errors["CONVERSATIONS.CONFLICT"],
+          "store-full": errors["CONVERSATIONS.STORE_FULL"],
+        },
+      );
+      return { stored: true };
+    }),
+  };
+}

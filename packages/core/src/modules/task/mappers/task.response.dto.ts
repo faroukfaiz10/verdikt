@@ -1,0 +1,36 @@
+import type {
+  SessionState,
+  SessionStatus,
+} from "@repo/core/modules/session/session.service";
+import type { TaskState } from "@repo/core/modules/task/domain/task/task.types";
+import type {
+  WorktreeFailure,
+  WorktreeStatus,
+} from "@repo/core/modules/worktree/worktree.service";
+
+export interface TaskSessionResponseDto {
+  id: string;
+  title: string;
+  status: SessionStatus;
+  markedUnread: boolean;
+  state: SessionState;
+  lastActiveAt: Date;
+  conversationMissing: boolean;
+}
+
+export interface TaskWorktreeResponseDto {
+  status: WorktreeStatus;
+  path: string | null;
+  failure: WorktreeFailure | null;
+}
+
+export interface TaskResponseDto {
+  id: string;
+  title: string;
+  pinned: boolean;
+  sessions: TaskSessionResponseDto[];
+  repoName: string | null;
+  branch: string | null;
+  worktree: TaskWorktreeResponseDto | null;
+  state: TaskState;
+}

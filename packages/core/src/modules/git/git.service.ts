@@ -1,0 +1,158 @@
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  GitMissingException,
+  GitTooOldException,
+} from "@repo/core/libs/exceptions/exception";
+import {
+  type AddWorktreeInput,
+  GIT_PORT,
+  type GitBranchInput,
+  type GitBranchPlace,
+  type GitFailure,
+  type GitPort,
+  type GitLockInput,
+  type GitRemoval,
+  type GitRemoveInput,
+  type GitRepository,
+  type GitUncommitted,
+  type GitUncommittedInput,
+  type GitWorktreeEntry,
+  type GitWorktreePathInput,
+  type UncommittedFile,
+} from "@repo/core/modules/git/adapters/git/git.port";
+import { ShellEnvironmentService } from "@repo/core/modules/shell-environment/shell-environment.service";
+
+export type {
+  GitBranchPlace,
+  GitFailure,
+  GitRemoval,
+  GitRepository,
+  GitUncommitted,
+  GitWorktreeEntry,
+  UncommittedFile,
+};
+
+export type GitWorktreeInput = Omit<AddWorktreeInput, "git">;
+export type GitWorktreeLockInput = Omit<GitLockInput, "git">;
+export type GitWorktreeUnlockInput = Omit<GitWorktreePathInput, "git">;
+export type GitWorktreeRemoveInput = Omit<GitRemoveInput, "git">;
+export type GitWorktreeUncommittedInput = Omit<GitUncommittedInput, "git">;
+export type GitWorktreeBranchInput = Omit<GitBranchInput, "git">;
+
+const APPLE_SHIM = "/usr/bin/git";
+const LOWEST_VERSION = [2, 38] as const;
+const PRINTED_VERSION = /git version (\d+)\.(\d+)/u;
+
+interface Version {
+  major: number;
+  minor: number;
+}
+
+function readVersion(printed: string): Version | null {
+  const match = PRINTED_VERSION.exec(printed);
+  return match === null
+    ? null
+    : { major: Number(match[1]), minor: Number(match[2]) };
+}
+
+function isTooOld({ major, minor }: Version): boolean {
+  const [lowestMajor, lowestMinor] = LOWEST_VERSION;
+  return major < lowestMajor || (major === lowestMajor && minor < lowestMinor);
+}
+
+@Injectable()
+export class GitService {
+  private probing: Promise<string> | null = null;
+
+  public constructor(
+    @Inject(GIT_PORT) private readonly port: GitPort,
+    private readonly shellEnvironment: ShellEnvironmentService,
+  ) {}
+
+  public async findRepository(folder: string): Promise<GitRepository | null> {
+    return this.port.findRepository({ git: await this.probe(), folder });
+  }
+
+  public async userName(root: string): Promise<string | null> {
+    return this.port.userName({ git: await this.probe(), root });
+  }
+
+  public async defaultBase(root: string): Promise<string | null> {
+    return this.port.defaultBase({ git: await this.probe(), root });
+  }
+
+  public async branches(root: string): Promise<string[]> {
+    return this.port.branches({ git: await this.probe(), root });
+  }
+
+  public async addWorktree(
+    input: GitWorktreeInput,
+  ): Promise<GitFailure | null> {
+    return this.port.addWorktree({ ...input, git: await this.probe() });
+  }
+
+  public async worktrees(root: string): Promise<GitWorktreeEntry[] | null> {
+    return this.port.worktrees({ git: await this.probe(), root });
+  }
+
+  public async lockWorktree(input: GitWorktreeLockInput): Promise<boolean> {
+    return this.port.lockWorktree({ ...input, git: await this.probe() });
+  }
+
+  public async unlockWorktree(input: GitWorktreeUnlockInput): Promise<boolean> {
+    return this.port.unlockWorktree({ ...input, git: await this.probe() });
+  }
+
+  public async removeWorktree(
+    input: GitWorktreeRemoveInput,
+  ): Promise<GitRemoval> {
+    return this.port.removeWorktree({ ...input, git: await this.probe() });
+  }
+
+  public async uncommitted(
+    input: GitWorktreeUncommittedInput,
+  ): Promise<GitUncommitted> {
+    return this.port.uncommitted({ ...input, git: await this.probe() });
+  }
+
+  public async branchPlace(
+    input: GitWorktreeBranchInput,
+  ): Promise<GitBranchPlace | null> {
+    return this.port.branchPlace({ ...input, git: await this.probe() });
+  }
+
+  private probe(): Promise<string> {
+    this.probing ??= this.findGit().catch((error: unknown) => {
+      this.probing = null;
+      throw error;
+    });
+    return this.probing;
+  }
+
+  private async findGit(): Promise<string> {
+    await this.shellEnvironment.whenUsable();
+    const searchPath = this.shellEnvironment.agentEnvironment({}).PATH ?? "";
+    const git = await this.port.locate(searchPath);
+    if (git === null) {
+      throw new GitMissingException("no git on the PATH");
+    }
+    if (git === APPLE_SHIM && !(await this.port.developerToolsInstalled())) {
+      throw new GitMissingException(
+        "/usr/bin/git is a shim and the developer tools are not installed",
+      );
+    }
+    const printed = await this.port.version(git);
+    const version = printed === null ? null : readVersion(printed);
+    if (printed === null || version === null) {
+      throw new GitMissingException(`${git} did not print a version`, {
+        metadata: { printed },
+      });
+    }
+    if (isTooOld(version)) {
+      throw new GitTooOldException(`${git} is too old: ${printed}`, {
+        metadata: { printed },
+      });
+    }
+    return git;
+  }
+}

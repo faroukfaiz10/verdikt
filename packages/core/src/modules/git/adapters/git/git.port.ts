@@ -1,0 +1,101 @@
+export const GIT_PORT = Symbol("GIT_PORT");
+
+export type GitFailure =
+  | "repo-missing"
+  | "base-missing"
+  | "branch-unavailable"
+  | "path-taken"
+  | "timed-out"
+  | "unknown";
+
+export interface GitRepository {
+  root: string;
+}
+
+export interface GitRepositoryInput {
+  git: string;
+  root: string;
+}
+
+export interface FindRepositoryInput {
+  git: string;
+  folder: string;
+}
+
+export interface AddWorktreeInput extends GitRepositoryInput {
+  path: string;
+  branch: string;
+  base: string;
+  lockReason: string;
+  create: boolean;
+  force: boolean;
+}
+
+export interface UncommittedFile {
+  path: string;
+  status: "modified" | "untracked" | "added" | "deleted";
+  added: number | null;
+  removed: number | null;
+}
+
+export type GitUncommitted =
+  | { kind: "listed"; files: UncommittedFile[]; total: number }
+  | { kind: "timed-out" }
+  | { kind: "unreadable" };
+
+export interface GitUncommittedInput {
+  git: string;
+  worktree: string;
+  timeoutMs?: number;
+}
+
+export type GitBranchPlace = "local" | "remote" | "ambiguous";
+
+export interface GitBranchInput extends GitRepositoryInput {
+  branch: string;
+}
+
+export interface GitWorktreeEntry {
+  path: string;
+  branch: string | null;
+  main: boolean;
+  locked: string | null;
+  prunable: boolean;
+}
+
+export type GitRemoval =
+  | "removed"
+  | "dirty"
+  | "locked"
+  | "not-registered"
+  | "timed-out"
+  | "failed";
+
+export interface GitWorktreePathInput extends GitRepositoryInput {
+  path: string;
+}
+
+export interface GitLockInput extends GitWorktreePathInput {
+  reason: string;
+}
+
+export interface GitRemoveInput extends GitWorktreePathInput {
+  force: boolean;
+}
+
+export interface GitPort {
+  locate(searchPath: string): Promise<string | null>;
+  developerToolsInstalled(): Promise<boolean>;
+  version(executable: string): Promise<string | null>;
+  findRepository(input: FindRepositoryInput): Promise<GitRepository | null>;
+  userName(input: GitRepositoryInput): Promise<string | null>;
+  defaultBase(input: GitRepositoryInput): Promise<string | null>;
+  branches(input: GitRepositoryInput): Promise<string[]>;
+  addWorktree(input: AddWorktreeInput): Promise<GitFailure | null>;
+  worktrees(input: GitRepositoryInput): Promise<GitWorktreeEntry[] | null>;
+  lockWorktree(input: GitLockInput): Promise<boolean>;
+  unlockWorktree(input: GitWorktreePathInput): Promise<boolean>;
+  removeWorktree(input: GitRemoveInput): Promise<GitRemoval>;
+  uncommitted(input: GitUncommittedInput): Promise<GitUncommitted>;
+  branchPlace(input: GitBranchInput): Promise<GitBranchPlace | null>;
+}

@@ -1,0 +1,171 @@
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import type {
+  PokeClosure,
+  PokeListener,
+  PokeWatch,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import type { RawData, WebSocket } from "ws";
+
+export interface PokeModules {
+  ws: typeof import("ws");
+  poke: typeof import("@repo/server-contract/sync-poke");
+  contract: typeof import("@repo/server-contract/index");
+}
+
+export interface WsPokeClientOptions {
+  handshakeTimeoutMs: number;
+  logger: Pick<LoggerPort, "warn">;
+  loadModules?: () => Promise<PokeModules>;
+}
+
+export interface PokeKey {
+  origin: string;
+  token: string;
+}
+
+const UNAUTHORIZED = 401;
+
+function loadModules(): Promise<PokeModules> {
+  return Promise.all([
+    import("ws"),
+    import("@repo/server-contract/sync-poke"),
+    import("@repo/server-contract/index"),
+  ]).then(([ws, poke, contract]) => ({ ws, poke, contract }));
+}
+
+function textOf(data: RawData): string {
+  return Buffer.isBuffer(data) ? data.toString("utf8") : "";
+}
+
+class PokeConnection implements PokeWatch {
+  private socket: WebSocket | null = null;
+  private opened = false;
+  private ended = false;
+
+  public constructor(private readonly listener: PokeListener) {}
+
+  public get open(): boolean {
+    return !this.ended;
+  }
+
+  public attach(socket: WebSocket, modules: PokeModules): void {
+    this.socket = socket;
+    socket.on("unexpected-response", (_request, response) => {
+      response.resume();
+      this.end(response.statusCode === UNAUTHORIZED ? "signed-out" : "refused");
+      socket.terminate();
+    });
+    socket.on("open", () => {
+      this.opened = true;
+    });
+    socket.on("message", (data: RawData) => {
+      this.receive(textOf(data), modules);
+    });
+    socket.on("close", (code: number) => {
+      this.closedWith(code, modules);
+    });
+    socket.on("error", () => null);
+  }
+
+  public close(): void {
+    this.ended = true;
+    this.socket?.terminate();
+  }
+
+  public end(why: PokeClosure): void {
+    if (this.ended) {
+      return;
+    }
+    this.ended = true;
+    this.listener.closed(why);
+  }
+
+  private receive(text: string, modules: PokeModules): void {
+    if (this.ended) {
+      return;
+    }
+    try {
+      const frame = modules.poke.pokeFrameSchema.safeParse(JSON.parse(text));
+      if (frame.success) {
+        this.listener.poke(frame.data.seq);
+      }
+    } catch {
+      return;
+    }
+  }
+
+  private closedWith(code: number, modules: PokeModules): void {
+    if (code === modules.poke.POKE_CLOSE_CODES.SIGNED_OUT) {
+      this.end("signed-out");
+      return;
+    }
+    this.end(this.opened ? "lost" : "unreachable");
+  }
+}
+
+export class WsPokeClient {
+  private loading: Promise<PokeModules> | null = null;
+
+  public constructor(private readonly options: WsPokeClientOptions) {}
+
+  public watch(key: PokeKey, listener: PokeListener): PokeWatch {
+    const connection = new PokeConnection(listener);
+    this.load().then(
+      (modules) => {
+        this.connect({ key, connection, modules });
+      },
+      (error: unknown) => {
+        this.options.logger.warn("the poke client could not be loaded", {
+          err: error,
+        });
+        connection.end("unreachable");
+      },
+    );
+    return connection;
+  }
+
+  private connect({
+    key,
+    connection,
+    modules,
+  }: {
+    key: PokeKey;
+    connection: PokeConnection;
+    modules: PokeModules;
+  }): void {
+    if (!connection.open) {
+      return;
+    }
+    try {
+      const url = new URL(
+        `${key.origin}${modules.contract.SERVER_API_PREFIX}${modules.poke.POKE_PATH}`,
+      );
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      connection.attach(
+        new modules.ws.WebSocket(url, {
+          headers: { authorization: `Bearer ${key.token}` },
+          handshakeTimeout: this.options.handshakeTimeoutMs,
+          maxPayload: modules.poke.POKE_MAX_PAYLOAD_BYTES,
+        }),
+        modules,
+      );
+    } catch (error) {
+      this.options.logger.warn("the poke socket could not be made", {
+        err: error,
+      });
+      connection.end("unreachable");
+    }
+  }
+
+  private load(): Promise<PokeModules> {
+    this.loading ??= (this.options.loadModules ?? loadModules)().catch(
+      (error: unknown) => {
+        this.loading = null;
+        throw new Error("The poke client could not be loaded", {
+          cause: error,
+        });
+      },
+    );
+    return this.loading;
+  }
+}

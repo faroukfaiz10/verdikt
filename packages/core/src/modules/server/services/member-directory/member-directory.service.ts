@@ -1,0 +1,154 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { EventBus } from "@nestjs/cqrs";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  SERVER_API_PORT,
+  type ServerApiPort,
+  type SessionKey,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import {
+  MEMBER_DIRECTORY_REPOSITORY,
+  type MemberDirectoryRepositoryPort,
+} from "@repo/core/modules/server/database/member-directory/member-directory.repository.port";
+import { MemberDirectoryChangedEvent } from "@repo/core/modules/server/domain/member-directory/member-directory-changed.event";
+import { MemberDirectoryAggregate } from "@repo/core/modules/server/domain/member-directory/member-directory.aggregate";
+import type { NamedMember } from "@repo/core/modules/server/domain/member-directory/member-directory.types";
+import type {
+  ServerMembership,
+  ServerSession,
+} from "@repo/core/modules/server/domain/server/server.types";
+
+export interface DirectoryAccess {
+  orgId: string;
+  key: SessionKey;
+}
+
+@Injectable()
+export class MemberDirectoryService {
+  readonly #refreshed = new Set<string>();
+  readonly #refreshing = new Map<string, Promise<boolean>>();
+  readonly #asked = new Map<string, Set<string>>();
+
+  public constructor(
+    @Inject(MEMBER_DIRECTORY_REPOSITORY)
+    private readonly directories: MemberDirectoryRepositoryPort,
+    @Inject(SERVER_API_PORT) private readonly api: ServerApiPort,
+    private readonly clock: ClockService,
+    private readonly logger: LoggingService,
+    private readonly events: EventBus,
+  ) {}
+
+  public async names(
+    membership: ServerMembership | null,
+  ): Promise<ReadonlyMap<string, string>> {
+    return membership === null
+      ? new Map()
+      : (await this.load(membership.organisationId)).names;
+  }
+
+  public async members(
+    membership: ServerMembership | null,
+  ): Promise<readonly NamedMember[]> {
+    return membership === null
+      ? []
+      : (await this.load(membership.organisationId)).members;
+  }
+
+  public async refreshFor(
+    session: ServerSession | null,
+    compatible: boolean,
+  ): Promise<void> {
+    const access = this.accessOf(session, compatible);
+    if (access !== null && !this.#refreshed.has(access.orgId)) {
+      await this.refresh(access);
+    }
+  }
+
+  public accessOf(
+    session: ServerSession | null,
+    compatible: boolean,
+  ): DirectoryAccess | null {
+    const orgId = session?.organisationId ?? null;
+    if (session === null || orgId === null || !compatible) {
+      return null;
+    }
+    const { origin, token } = session;
+    return { orgId, key: { origin, token } };
+  }
+
+  public async learn(
+    access: DirectoryAccess,
+    owners: ReadonlySet<string>,
+  ): Promise<void> {
+    const directory = await this.load(access.orgId);
+    const asked = this.askedIn(access.orgId);
+    const unknown = [...owners].filter(
+      (owner) => !directory.knows(owner) && !asked.has(owner),
+    );
+    if (unknown.length === 0) {
+      return;
+    }
+    for (const owner of unknown) {
+      asked.add(owner);
+    }
+    if (!(await this.refresh(access))) {
+      for (const owner of unknown) {
+        asked.delete(owner);
+      }
+    }
+  }
+
+  private refresh(access: DirectoryAccess): Promise<boolean> {
+    const running = this.#refreshing.get(access.orgId);
+    if (running !== undefined) {
+      return running;
+    }
+    const refreshing = this.fetchAndSave(access).finally(() => {
+      this.#refreshing.delete(access.orgId);
+    });
+    this.#refreshing.set(access.orgId, refreshing);
+    return refreshing;
+  }
+
+  private async fetchAndSave({
+    orgId,
+    key,
+  }: DirectoryAccess): Promise<boolean> {
+    try {
+      const answer = await this.api.listMemberDirectory(key);
+      if (!answer.ok) {
+        this.logger.info("the server did not give the member directory", {
+          failure: answer.failure,
+        });
+        return false;
+      }
+      const directory = await this.load(orgId);
+      const changed = directory.refreshed(answer.value, this.clock.now());
+      await this.directories.save(directory);
+      this.#refreshed.add(orgId);
+      if (changed) {
+        this.events.publish(new MemberDirectoryChangedEvent(orgId));
+      }
+      return true;
+    } catch (error) {
+      this.logger.warn("the member directory could not be refreshed", {
+        err: error,
+      });
+      return false;
+    }
+  }
+
+  private async load(orgId: string): Promise<MemberDirectoryAggregate> {
+    return (
+      (await this.directories.getById(orgId)) ??
+      MemberDirectoryAggregate.empty(orgId, this.clock.now())
+    );
+  }
+
+  private askedIn(orgId: string): Set<string> {
+    const asked = this.#asked.get(orgId) ?? new Set<string>();
+    this.#asked.set(orgId, asked);
+    return asked;
+  }
+}

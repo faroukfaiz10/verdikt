@@ -1,0 +1,27 @@
+import { Command } from "@nestjs/cqrs";
+import type {
+  SessionEffort,
+  SessionPermissionMode,
+} from "@repo/core/modules/session/session.service";
+import type { CreateTaskResponseDto } from "@repo/core/modules/task/commands/create-task/create-task.response.dto";
+
+export interface CreateTaskSession {
+  id: string;
+  model: string;
+  effort: SessionEffort;
+  permissionMode: SessionPermissionMode;
+  fastMode: boolean;
+}
+
+export interface CreateTaskProps {
+  id: string;
+  prompt: string;
+  repoId: string;
+  session: CreateTaskSession;
+}
+
+export class CreateTaskCommand extends Command<CreateTaskResponseDto> {
+  public constructor(public readonly props: CreateTaskProps) {
+    super();
+  }
+}

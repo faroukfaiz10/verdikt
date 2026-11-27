@@ -1,0 +1,130 @@
+import { spawnSync } from "node:child_process";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { WorktreeService } from "@repo/core/modules/worktree/worktree.service";
+import {
+  bootRealArchives,
+  type RealArchiveBed,
+} from "@repo/core/test-utils/archive-run-testing";
+import {
+  bootRealProcessService,
+  type RealProcessBed,
+} from "@repo/core/test-utils/process-testing";
+import { scriptTaskId } from "@repo/core/test-utils/script-testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const TASK = scriptTaskId(1);
+const SLUG = "fix-the-login";
+const OUTSIDE = "docs/rate-limits.md";
+
+const SETUP_ENV = {
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  HOME: process.env.HOME ?? tmpdir(),
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync("git", args, { cwd, env: SETUP_ENV });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr)}`);
+  }
+  return String(result.stdout);
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("ArchiveRunService on this Mac's git and disk", () => {
+  let processes: RealProcessBed;
+  let bed: RealArchiveBed;
+  let top: string;
+
+  afterEach(async () => {
+    await bed.module.close();
+    await processes.close();
+    await rm(top, { recursive: true, force: true });
+  });
+
+  async function made(input: {
+    repoId: string;
+    index: number;
+    title: string;
+  }): Promise<string> {
+    await bed.createTask(input);
+    let path = "";
+    await vi.waitFor(async () => {
+      const place = await bed.module
+        .get(WorktreeService)
+        .placeOf(scriptTaskId(input.index));
+      expect(place).not.toBeNull();
+      path = place?.path ?? "";
+    });
+    return path;
+  }
+
+  it("deletes the worktree with its uncommitted file, keeps the documents and the branch, and leaves the other task's worktree", async () => {
+    top = await realpath(await mkdtemp(join(tmpdir(), "verdikt-archive-")));
+    const root = join(top, "platform");
+    git(top, "init", "--quiet", "--initial-branch=main", root);
+    git(root, "config", "user.name", "Ada Lovelace");
+    await writeFile(join(root, "README.md"), "platform\n");
+    git(root, "add", "README.md");
+    git(root, "commit", "--quiet", "-m", "first");
+    processes = await bootRealProcessService();
+    const kept = join(top, "archived-documents");
+    bed = await bootRealArchives({
+      processes: processes.service,
+      path: SETUP_ENV.PATH,
+      keptDocuments: kept,
+    });
+    const repoId = await bed.seedRepo(root);
+    const archived = await made({ repoId, index: 1, title: "Fix the login" });
+    const other = await made({ repoId, index: 2, title: "Add billing" });
+    const taskFolder = join(archived, ".verdikt", "tasks", SLUG);
+    await mkdir(taskFolder, { recursive: true });
+    await writeFile(join(taskFolder, "plan.md"), "# Plan\n");
+    await mkdir(join(archived, "docs"));
+    await writeFile(join(archived, OUTSIDE), "# Rate limits\n");
+    await writeFile(join(archived, "notes.txt"), "uncommitted\n");
+    await bed.addDocument({ index: 1, path: OUTSIDE });
+
+    await bed.archive(1);
+
+    await expect(bed.settled(1)).resolves.toEqual({ outcome: "done" });
+    const worktrees = git(root, "worktree", "list", "--porcelain");
+    expect(worktrees).not.toContain(archived);
+    expect(worktrees).toContain(other);
+    expect(git(root, "branch", "--list")).toContain("ada/fix-the-login");
+    expect(await exists(join(archived, "notes.txt"))).toBe(false);
+    expect(await exists(archived)).toBe(false);
+    expect(await exists(other)).toBe(true);
+    expect(await exists(join(kept, TASK))).toBe(true);
+    await expect(
+      bed.module.get(WorktreeService).keptDocuments(TASK),
+    ).resolves.toEqual([
+      `.verdikt/tasks/${SLUG}/plan.md`,
+      `.verdikt/tasks/${SLUG}/task.md`,
+      OUTSIDE,
+    ]);
+  });
+});

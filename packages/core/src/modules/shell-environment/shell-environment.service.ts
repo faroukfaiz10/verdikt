@@ -1,0 +1,152 @@
+import {
+  Inject,
+  Injectable,
+  type OnApplicationBootstrap,
+} from "@nestjs/common";
+import {
+  knownPaths,
+  mergePaths,
+  withoutAgentSession,
+} from "@repo/core/libs/process/shell-environment";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  SHELL_ENVIRONMENT_PORT,
+  type ShellEnvironmentPort,
+  type ShellReadFailureReason,
+  type ShellReadMode,
+} from "@repo/core/modules/shell-environment/adapters/shell-environment/shell-environment.port";
+
+export interface ShellReadAttempt {
+  mode: ShellReadMode;
+  reason: ShellReadFailureReason;
+  detail: string;
+  stderr: string;
+}
+
+export interface ShellEnvironmentState {
+  status: "skipped" | "reading" | "ready" | "failed";
+  source: "launch" | "shell";
+  attempts: ShellReadAttempt[];
+}
+
+const READ_MODES: ShellReadMode[] = ["interactive", "login"];
+const READ_TIMEOUT_MS = 30_000;
+
+@Injectable()
+export class ShellEnvironmentService implements OnApplicationBootstrap {
+  private snapshot: Record<string, string> | null = null;
+  private current: ShellEnvironmentState = {
+    status: "reading",
+    source: "launch",
+    attempts: [],
+  };
+  private started = false;
+  private stopped = false;
+  private reading: Promise<void> | null = null;
+  private readonly abort = new AbortController();
+
+  public constructor(
+    @Inject(SHELL_ENVIRONMENT_PORT)
+    private readonly port: ShellEnvironmentPort,
+    private readonly config: CoreConfigService,
+    private readonly logger: LoggingService,
+  ) {}
+
+  public onApplicationBootstrap(): void {
+    this.begin();
+  }
+
+  public state(): ShellEnvironmentState {
+    this.begin();
+    return this.current;
+  }
+
+  public async whenUsable(): Promise<void> {
+    this.begin();
+    if (this.snapshot === null) {
+      await this.reading;
+    }
+  }
+
+  public async retry(): Promise<ShellEnvironmentState> {
+    this.begin();
+    if (this.current.status !== "skipped" && !this.stopped) {
+      await this.read();
+    }
+    return this.current;
+  }
+
+  public async stop(): Promise<void> {
+    this.stopped = true;
+    this.abort.abort();
+    await this.reading;
+  }
+
+  public agentEnvironment(
+    extra: Record<string, string>,
+  ): Record<string, string> {
+    this.begin();
+    const { launchEnv, home } = this.port.context();
+    if (this.current.status === "skipped") {
+      return { ...withoutAgentSession(launchEnv), ...extra };
+    }
+    const shell = this.snapshot ?? {};
+    return {
+      ...withoutAgentSession({ ...launchEnv, ...shell }),
+      PATH: mergePaths(shell.PATH, launchEnv.PATH, knownPaths(home)),
+      ...extra,
+    };
+  }
+
+  private begin(): void {
+    if (this.started) {
+      return;
+    }
+    this.started = true;
+    if (this.config.getShellEnvironmentMode() === "skip") {
+      this.current = { status: "skipped", source: "launch", attempts: [] };
+      return;
+    }
+    void this.read();
+  }
+
+  private read(): Promise<void> {
+    this.reading ??= this.runAttempts().finally(() => {
+      this.reading = null;
+    });
+    return this.reading;
+  }
+
+  private async runAttempts(): Promise<void> {
+    this.current = { ...this.current, status: "reading" };
+    const attempts: ShellReadAttempt[] = [];
+    for (const mode of READ_MODES) {
+      const result = await this.port.read({
+        mode,
+        timeoutMs: READ_TIMEOUT_MS,
+        signal: this.abort.signal,
+      });
+      if (result.ok) {
+        this.snapshot = result.env;
+        this.current = { status: "ready", source: "shell", attempts };
+        this.logger.info("shell environment read", {
+          mode,
+          variables: Object.keys(result.env).length,
+        });
+        return;
+      }
+      const { reason, detail, stderr } = result;
+      attempts.push({ mode, reason, detail, stderr });
+      this.logger.warn("shell environment read failed", {
+        mode,
+        reason,
+        detail,
+      });
+      if (reason === "stopped") {
+        break;
+      }
+    }
+    this.current = { ...this.current, status: "failed", attempts };
+  }
+}

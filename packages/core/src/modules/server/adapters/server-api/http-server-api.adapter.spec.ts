@@ -1,0 +1,578 @@
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { CqrsModule } from "@nestjs/cqrs";
+import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
+import { FakeServerApiAdapter } from "@repo/core/modules/server/adapters/server-api/fake-server-api.adapter";
+import { HttpServerApiAdapter } from "@repo/core/modules/server/adapters/server-api/http-server-api.adapter";
+import { SERVER_API_PORT } from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { CoreServerModule } from "@repo/core/modules/server/server.module";
+import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
+import { InMemoryDatabaseDialectAdapter } from "@repo/core/test-utils/fake-adapters";
+import { withoutComputerName } from "@repo/core/test-utils/server-testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const TOKEN = "s3cr3t-session-token";
+
+const SESSION_PATH = "/api/v1/account";
+
+const LINK_TOKEN = "k7Qm2x9RtVbA4nLpk7Qm2x9RtVbA4nLpk7Qm2x9RtVb";
+
+type Answer = (request: IncomingMessage, response: ServerResponse) => void;
+
+const OPEN = {
+  encrypt: (plain: string) => Promise.resolve(plain),
+  decrypt: (cipher: string) => Promise.resolve(cipher),
+};
+
+function json(status: number, body: unknown): Answer {
+  return (_request, response) => {
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify(body));
+  };
+}
+
+const ACCOUNT = {
+  member: {
+    id: "m1",
+    name: "alex",
+    email: "alex@northwind.dev",
+    role: "owner",
+  },
+  organization: { id: "o1", name: "Northwind" },
+  server: { url: "http://127.0.0.1" },
+  deviceId: "d1",
+};
+
+class Warnings {
+  public readonly lines: { message: string; fields: unknown }[] = [];
+
+  public warn(message: string, fields?: unknown): void {
+    this.lines.push({ message, fields: fields ?? null });
+  }
+}
+
+describe("HttpServerApiAdapter on the wire", () => {
+  let server: Server;
+  let origin: string;
+  let answer: Answer;
+  let seen: IncomingMessage[];
+  let warnings: Warnings;
+  let api: HttpServerApiAdapter;
+
+  beforeEach(async () => {
+    seen = [];
+    answer = json(200, {});
+    server = createServer((request, response) => {
+      seen.push(request);
+      answer(request, response);
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+    warnings = new Warnings();
+    api = new HttpServerApiAdapter({ logger: warnings, timeoutMs: 300 });
+  });
+
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it("calls the session's server with its token as a bearer", async () => {
+    answer = json(200, ACCOUNT);
+
+    await expect(api.me({ origin, token: TOKEN })).resolves.toEqual({
+      ok: true,
+      value: {
+        organisation: "Northwind",
+        organisationId: "o1",
+        memberId: "m1",
+        email: "alex@northwind.dev",
+        role: "owner",
+      },
+    });
+    expect(seen[0]?.url).toBe(SESSION_PATH);
+    expect(seen[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("says the organisation id is unknown when the server does not send it", async () => {
+    answer = json(200, { ...ACCOUNT, organization: { name: "Northwind" } });
+
+    await expect(api.me({ origin, token: TOKEN })).resolves.toMatchObject({
+      ok: true,
+      value: { organisationId: null, memberId: "m1" },
+    });
+  });
+
+  it("says unreachable when nothing listens on the port", async () => {
+    const gone = createServer();
+    await new Promise<void>((resolve) => {
+      gone.listen(0, "127.0.0.1", resolve);
+    });
+    const closed = `http://127.0.0.1:${String((gone.address() as AddressInfo).port)}`;
+    await new Promise((resolve) => gone.close(resolve));
+
+    await expect(api.compatibility(closed)).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+    expect(warnings.lines).toEqual([]);
+  });
+
+  it("gives up after its time limit and says unreachable", async () => {
+    answer = () => undefined;
+
+    await expect(api.compatibility(origin)).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+  });
+
+  it("says unreachable, without a warning, while the server migrates", async () => {
+    answer = json(503, {
+      defined: true,
+      code: "SERVER.MIGRATING",
+      status: 503,
+      message: "migrating",
+      data: { retryAfterSeconds: 2 },
+    });
+
+    await expect(api.me({ origin, token: TOKEN })).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+    expect(warnings.lines).toEqual([]);
+  });
+
+  it("says unreachable, with a warning, on another server error", async () => {
+    answer = json(500, { code: "INTERNAL_SERVER_ERROR", status: 500 });
+
+    await expect(api.listDevices({ origin, token: TOKEN })).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+    expect(warnings.lines).toHaveLength(1);
+  });
+
+  it("says unreachable, with a warning, on a body it cannot read", async () => {
+    answer = (_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end("{ half");
+    };
+
+    await expect(api.compatibility(origin)).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+    expect(warnings.lines).toHaveLength(1);
+  });
+
+  it("says unreachable, with a warning, on an answer outside the contract", async () => {
+    answer = json(200, { server: { version: 3 } });
+
+    await expect(api.compatibility(origin)).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+    expect(warnings.lines).toHaveLength(1);
+  });
+
+  it("says unreachable, with a warning, on a status the contract does not declare", async () => {
+    answer = (_request, response) => {
+      response.writeHead(404, { "content-type": "text/html" });
+      response.end("<p>no</p>");
+    };
+
+    await expect(api.listDevices({ origin, token: TOKEN })).resolves.toEqual({
+      ok: false,
+      failure: "unreachable",
+    });
+    expect(warnings.lines).toHaveLength(1);
+  });
+
+  it("says unauthorized when the server no longer knows the session", async () => {
+    answer = json(401, {
+      defined: true,
+      code: "AUTH.UNAUTHORIZED",
+      status: 401,
+      message: "Sign in",
+    });
+
+    await expect(api.me({ origin, token: TOKEN })).resolves.toEqual({
+      ok: false,
+      failure: "unauthorized",
+    });
+  });
+
+  it("sends the device to the sign-in, and reads its token", async () => {
+    answer = json(200, {
+      token: TOKEN,
+      user: { id: "m1", name: "alex", email: "alex@northwind.dev" },
+    });
+
+    await expect(
+      api.signIn(origin, {
+        email: "alex@northwind.dev",
+        password: "correct-horse-battery",
+        deviceName: "Alex’s MacBook",
+        appVersion: "0.1.0",
+      }),
+    ).resolves.toEqual({ ok: true, value: { token: TOKEN } });
+    expect(seen[0]?.url).toBe("/api/auth/sign-in/email");
+    expect(seen[0]?.headers["x-verdikt-device-name"]).toBe(
+      encodeURIComponent("Alex’s MacBook"),
+    );
+    expect(seen[0]?.headers["x-verdikt-app-version"]).toBe("0.1.0");
+  });
+
+  it.each([
+    {
+      refused: "a wrong password",
+      status: 401,
+      body: { code: "INVALID_EMAIL_OR_PASSWORD" },
+      reason: "credentials",
+    },
+    {
+      refused: "too many sign-ins",
+      status: 429,
+      body: { message: "Too many requests" },
+      reason: "busy",
+    },
+  ])("refuses $refused with its reason", async ({ status, body, reason }) => {
+    answer = json(status, body);
+
+    await expect(
+      api.signIn(origin, {
+        email: "alex@northwind.dev",
+        password: "wrong",
+        deviceName: "Mac",
+        appVersion: "0.1.0",
+      }),
+    ).resolves.toEqual({ ok: false, failure: "refused", reason });
+  });
+
+  it("refuses any call as busy when the server limits its rate", async () => {
+    answer = json(429, {
+      defined: true,
+      code: "SERVER.RATE_LIMITED",
+      status: 429,
+      message: "Too many attempts",
+      data: { retryAfterSeconds: 2 },
+    });
+
+    await expect(api.listDevices({ origin, token: TOKEN })).resolves.toEqual({
+      ok: false,
+      failure: "refused",
+      reason: "busy",
+    });
+    await expect(api.compatibility(origin)).resolves.toEqual({
+      ok: false,
+      failure: "refused",
+      reason: "busy",
+    });
+    expect(warnings.lines).toEqual([]);
+  });
+
+  it("signs another device out, and says when it is already gone", async () => {
+    answer = json(200, ACCOUNT);
+    const signOut = api.signOutDevice({ origin, token: TOKEN }, "d2");
+    await expect(signOut).resolves.toEqual({ ok: true, value: null });
+
+    answer = json(404, {
+      defined: true,
+      code: "DEVICE.NOT_FOUND",
+      status: 404,
+      message: "gone",
+    });
+    await expect(
+      api.signOutDevice({ origin, token: TOKEN }, "d2"),
+    ).resolves.toEqual({
+      ok: false,
+      failure: "refused",
+      reason: "device-gone",
+    });
+  });
+
+  it("signs its own device out through the account's device", async () => {
+    answer = (request, response) => {
+      json(200, request.url === SESSION_PATH ? ACCOUNT : {})(request, response);
+    };
+
+    await expect(api.signOut({ origin, token: TOKEN })).resolves.toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(seen.map(({ url }) => url)).toEqual([
+      SESSION_PATH,
+      "/api/v1/devices/sign-out",
+    ]);
+  });
+
+  it.each([
+    {
+      when: "its device is already gone",
+      status: 404,
+      code: "DEVICE.NOT_FOUND",
+      expected: { ok: true, value: null },
+    },
+    {
+      when: "the server is busy",
+      status: 429,
+      code: "SERVER.RATE_LIMITED",
+      expected: { ok: false, failure: "refused", reason: "busy" },
+    },
+  ])(
+    "signs its own device out only as far as the server says when $when",
+    async ({ status, code, expected }) => {
+      answer = (request, response) => {
+        json(
+          request.url === SESSION_PATH ? 200 : status,
+          request.url === SESSION_PATH
+            ? ACCOUNT
+            : { defined: true, code, status, message: code },
+        )(request, response);
+      };
+
+      await expect(api.signOut({ origin, token: TOKEN })).resolves.toEqual(
+        expected,
+      );
+    },
+  );
+
+  it("says a link the contract refuses is unknown", async () => {
+    answer = json(400, {
+      defined: false,
+      code: "BAD_REQUEST",
+      status: 400,
+      message: "Input validation failed",
+    });
+
+    await expect(api.inspectAccessLink(origin, "short")).resolves.toEqual({
+      ok: false,
+      failure: "refused",
+      reason: "link-unknown",
+    });
+    expect(warnings.lines).toEqual([]);
+  });
+
+  it("accepts a link without an email it was not given, and reads the session token", async () => {
+    const bodies: unknown[] = [];
+    answer = (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        json(200, {
+          sessionToken: TOKEN,
+          expiresAt: "2027-02-13T09:00:00.000Z",
+          member: ACCOUNT.member,
+        })(request, response);
+      });
+    };
+
+    await expect(
+      api.acceptAccessLink(origin, {
+        token: LINK_TOKEN,
+        email: null,
+        password: "correct-horse-battery",
+        deviceName: "Mac",
+        appVersion: "0.1.0",
+      }),
+    ).resolves.toEqual({ ok: true, value: { token: TOKEN } });
+    expect(seen[0]?.url).toBe("/api/v1/links/accept");
+    expect(bodies).toEqual([
+      {
+        token: LINK_TOKEN,
+        password: "correct-horse-battery",
+        deviceName: "Mac",
+        appVersion: "0.1.0",
+      },
+    ]);
+  });
+
+  it.each([
+    { code: "LINK.USED", status: 409, reason: "link-used" },
+    { code: "LINK.EXPIRED", status: 410, reason: "link-expired" },
+    { code: "MEMBER.EMAIL_TAKEN", status: 409, reason: "email-taken" },
+    { code: "MEMBER.EMAIL_REQUIRED", status: 400, reason: "email-required" },
+    { code: "BAD_REQUEST", status: 400, reason: "email-required" },
+  ])(
+    "refuses to accept a link on $code with its reason",
+    async ({ code, status, reason }) => {
+      answer = json(status, { defined: true, code, status, message: code });
+
+      await expect(
+        api.acceptAccessLink(origin, {
+          token: LINK_TOKEN,
+          email: "not-an-email",
+          password: "correct-horse-battery",
+          deviceName: "Mac",
+          appVersion: "0.1.0",
+        }),
+      ).resolves.toEqual({ ok: false, failure: "refused", reason });
+    },
+  );
+
+  it.each([
+    {
+      call: "lists the members",
+      send: () => api.listMembers({ origin, token: TOKEN }),
+      code: "AUTH.FORBIDDEN",
+      status: 403,
+      reason: "forbidden",
+    },
+    {
+      call: "issues an invitation",
+      send: () => api.createInvitationLink({ origin, token: TOKEN }),
+      code: "AUTH.FORBIDDEN",
+      status: 403,
+      reason: "forbidden",
+    },
+    {
+      call: "removes a member",
+      send: () => api.removeMember({ origin, token: TOKEN }, "m2"),
+      code: "MEMBER.PROTECTED",
+      status: 403,
+      reason: "forbidden",
+    },
+    {
+      call: "removes a member",
+      send: () => api.removeMember({ origin, token: TOKEN }, "m2"),
+      code: "MEMBER.NOT_FOUND",
+      status: 404,
+      reason: "member-gone",
+    },
+    {
+      call: "resets a member's password",
+      send: () => api.resetMemberPassword({ origin, token: TOKEN }, "m2"),
+      code: "AUTH.FORBIDDEN",
+      status: 403,
+      reason: "forbidden",
+    },
+    {
+      call: "issues a reset link",
+      send: () => api.createResetLink({ origin, token: TOKEN }, "m2"),
+      code: "MEMBER.NOT_FOUND",
+      status: 404,
+      reason: "member-gone",
+    },
+    {
+      call: "revokes a link",
+      send: () => api.revokeAccessLink({ origin, token: TOKEN }, "l1"),
+      code: "LINK.NOT_FOUND",
+      status: 404,
+      reason: "link-unknown",
+    },
+    {
+      call: "revokes a link",
+      send: () => api.revokeAccessLink({ origin, token: TOKEN }, "l1"),
+      code: "AUTH.FORBIDDEN",
+      status: 403,
+      reason: "forbidden",
+    },
+  ])(
+    "refuses when it $call on $code, with its reason and no warning",
+    async ({ send, code, status, reason }) => {
+      answer = json(status, { defined: true, code, status, message: code });
+
+      await expect(send()).resolves.toEqual({
+        ok: false,
+        failure: "refused",
+        reason,
+      });
+      expect(warnings.lines).toEqual([]);
+    },
+  );
+
+  it("fails every call as an unexpected error when its client cannot be loaded, and loads it again next time", async () => {
+    const attempts: number[] = [];
+    const broken = new HttpServerApiAdapter({
+      logger: warnings,
+      loadClient: () => {
+        attempts.push(attempts.length);
+        return Promise.reject(new Error("chunk missing"));
+      },
+    });
+    const session = { origin, token: TOKEN };
+    const unloaded = "The server client could not be loaded";
+
+    await expect(broken.compatibility(origin)).rejects.toThrow(unloaded);
+    await expect(
+      broken.signIn(origin, {
+        email: "alex@northwind.dev",
+        password: "correct-horse-battery",
+        deviceName: "Mac",
+        appVersion: "0.1.0",
+      }),
+    ).rejects.toThrow(unloaded);
+    await expect(broken.signOut(session)).rejects.toThrow(unloaded);
+    expect(attempts).toHaveLength(3);
+    expect(seen).toEqual([]);
+  });
+
+  it("never writes a token in its warnings", async () => {
+    answer = json(500, { code: "INTERNAL_SERVER_ERROR", status: 500 });
+    await api.me({ origin, token: TOKEN });
+    answer = json(200, { token: TOKEN });
+    await api.signIn(origin, {
+      email: "alex@northwind.dev",
+      password: "correct-horse-battery",
+      deviceName: "Mac",
+      appVersion: "0.1.0",
+    });
+
+    expect(warnings.lines).toHaveLength(2);
+    expect(JSON.stringify(warnings.lines)).not.toContain(TOKEN);
+  });
+});
+
+async function adapterIn(
+  env: Record<string, string>,
+  scriptFile: string | null,
+) {
+  const { module } = await createCoreTestingModule({
+    dialect: new InMemoryDatabaseDialectAdapter(),
+    env: {
+      VERDIKT_DB_PATH: join(tmpdir(), "verdikt-unused", "app.db"),
+      ...env,
+    },
+    imports: [
+      CqrsModule.forRoot(),
+      CoreSecretStoreModule.forRoot({ cipher: OPEN }),
+      CoreServerModule.forRoot({ scriptFile }),
+    ],
+    overrides: withoutComputerName(),
+  });
+  const adapter: unknown = module.get(SERVER_API_PORT);
+  await module.close();
+  return adapter;
+}
+
+describe("CoreServerModule chooses the server API adapter", () => {
+  it("calls the real server in native mode without a test script", async () => {
+    await expect(
+      adapterIn({ VERDIKT_HOST_ADAPTERS: "native" }, null),
+    ).resolves.toBeInstanceOf(HttpServerApiAdapter);
+  });
+
+  it("keeps the fake in fake mode", async () => {
+    await expect(
+      adapterIn({ VERDIKT_HOST_ADAPTERS: "fake" }, null),
+    ).resolves.toBeInstanceOf(FakeServerApiAdapter);
+  });
+
+  it("keeps the fake when a test script drives it", async () => {
+    await expect(
+      adapterIn({ VERDIKT_HOST_ADAPTERS: "native" }, "/tmp/test-server.json"),
+    ).resolves.toBeInstanceOf(FakeServerApiAdapter);
+  });
+});

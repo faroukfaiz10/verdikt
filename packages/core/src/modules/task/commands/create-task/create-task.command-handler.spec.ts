@@ -1,0 +1,506 @@
+import { ofType } from "@nestjs/cqrs";
+import {
+  ArgumentInvalidException,
+  GitMissingException,
+  GitTooOldException,
+} from "@repo/core/libs/exceptions/exception";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+import { RepoGoneException } from "@repo/core/modules/repo/domain/repo/repo.exceptions";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { CreateTaskCommand } from "@repo/core/modules/task/commands/create-task/create-task.command";
+import {
+  TASK_DB,
+  type TaskDb,
+} from "@repo/core/modules/task/database/task.tables";
+import {
+  TASK_REPOSITORY,
+  type TaskRepositoryPort,
+} from "@repo/core/modules/task/database/task/task.repository.port";
+import { ListTasksQuery } from "@repo/core/modules/task/queries/list-tasks/list-tasks.query";
+import { WorktreeReadyEvent } from "@repo/core/modules/worktree/domain/worktree/worktree-ready.event";
+import { WorktreeService } from "@repo/core/modules/worktree/worktree.service";
+import {
+  bootTaskCreation,
+  FAKE_CLAUDE,
+  FAKE_GIT,
+  firstSessionIdOf,
+  firstSessionOf,
+  type TaskCreationBed,
+} from "@repo/core/test-utils/task-creation-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ROOT = "/code/platform";
+const WORKTREES = "/fake/home/Verdikt/worktrees/platform";
+const TASK_ID = "0190a3c2-7b1e-7c00-8000-000000000001";
+const OTHER_ID = "0190a3c2-7b1e-7c00-8000-000000000002";
+const PROMPT = "Rate limit the public API\n\nUse a token bucket.";
+
+describe("CreateTaskCommandHandler", () => {
+  let bed: TaskCreationBed;
+  let repoId: string;
+  let ready: WorktreeReadyEvent[];
+
+  beforeEach(async () => {
+    bed = await bootTaskCreation();
+    const repo = await bed.addRepo({
+      root: ROOT,
+      userName: "Ada Lovelace",
+      originHead: "origin/main",
+      branches: ["main"],
+    });
+    repoId = repo.id;
+    ready = [];
+    bed.events.pipe(ofType(WorktreeReadyEvent)).subscribe((event) => {
+      ready.push(event);
+    });
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  function create(id = TASK_ID, prompt = PROMPT) {
+    return bed.commands.execute(
+      new CreateTaskCommand({
+        id,
+        prompt,
+        repoId,
+        session: firstSessionOf(id),
+      }),
+    );
+  }
+
+  async function failedWith(): Promise<unknown> {
+    const task = await create();
+    expect(task.branch).toBeNull();
+    expect(ready).toEqual([]);
+    const { tasks } = await bed.queries.execute(new ListTasksQuery());
+    expect(tasks.map((listed) => listed.id)).toEqual([TASK_ID]);
+    return task.worktree;
+  }
+
+  it("creates the task with its worktree on a branch of the user's first name, locked for the task", async () => {
+    const task = await create();
+
+    expect(task).toEqual({
+      id: TASK_ID,
+      title: "Rate limit the public API",
+      pinned: false,
+      sessions: [
+        {
+          id: firstSessionIdOf(TASK_ID),
+          title: "Rate limit the public API",
+          status: "idle",
+          markedUnread: false,
+          state: "on",
+          lastActiveAt: bed.clock.now(),
+          conversationMissing: false,
+        },
+      ],
+      repoName: "platform",
+      branch: "ada/rate-limit-the-public-api",
+      worktree: {
+        status: "ready",
+        path: `${WORKTREES}/rate-limit-the-public-api`,
+        failure: null,
+      },
+      state: "on",
+    });
+    expect(bed.git.worktreesOf(ROOT)).toEqual([
+      {
+        path: `${WORKTREES}/rate-limit-the-public-api`,
+        branch: "ada/rate-limit-the-public-api",
+        lockReason: `verdikt:${TASK_ID}`,
+      },
+    ]);
+  });
+
+  it("keeps the first session with the prompt and the choices it was given, before the worktree is made", async () => {
+    const sessions: string[][] = [];
+    vi.spyOn(bed.git, "worktrees").mockImplementation(async () => {
+      const found = await bed.module.get(SessionService).forTasks([TASK_ID]);
+      sessions.push((found.get(TASK_ID) ?? []).map((session) => session.id));
+      return [];
+    });
+
+    await bed.commands.execute(
+      new CreateTaskCommand({
+        id: TASK_ID,
+        prompt: PROMPT,
+        repoId,
+        session: firstSessionOf(TASK_ID, {
+          model: "sonnet",
+          effort: "max",
+          permissionMode: "ask",
+          fastMode: true,
+        }),
+      }),
+    );
+
+    expect(sessions).toEqual([[firstSessionIdOf(TASK_ID)]]);
+    const start = await bed.module
+      .get(SessionService)
+      .startOf(firstSessionIdOf(TASK_ID));
+    expect(start).toEqual({
+      taskId: TASK_ID,
+      command: FAKE_CLAUDE.path,
+      args: [
+        "--session-id",
+        expect.any(String),
+        "--permission-mode",
+        "default",
+        "--model",
+        "sonnet",
+        "--effort",
+        "max",
+        "--settings",
+        expect.stringContaining('"hooks":'),
+        "--append-system-prompt",
+        expect.stringMatching(/^You are running inside Verdikt/u),
+        "--",
+        PROMPT,
+      ],
+      env: { VERDIKT_HOOK_TOKEN: expect.any(String) },
+    });
+  });
+
+  it("refuses a first session whose id is taken, and keeps no task", async () => {
+    await create();
+
+    await expect(
+      bed.commands.execute(
+        new CreateTaskCommand({
+          id: OTHER_ID,
+          prompt: PROMPT,
+          repoId,
+          session: firstSessionOf(TASK_ID),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ArgumentInvalidException);
+    const { tasks } = await bed.queries.execute(new ListTasksQuery());
+    expect(tasks.map((task) => task.id)).toEqual([TASK_ID]);
+  });
+
+  it("branches off origin/HEAD", async () => {
+    const add = vi.spyOn(bed.git, "addWorktree");
+
+    await create();
+
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ base: "origin/main", git: FAKE_GIT }),
+    );
+  });
+
+  it("writes the prompt as it is in task.md, in the task folder, and hides that folder from git", async () => {
+    await create();
+
+    const tasks = `${WORKTREES}/rate-limit-the-public-api/.verdikt/tasks`;
+    expect(
+      bed.disk.files.get(`${tasks}/rate-limit-the-public-api/task.md`),
+    ).toBe(PROMPT);
+    expect(bed.disk.files.get(`${tasks}/.gitignore`)).toBe("*\n");
+  });
+
+  it("announces the ready worktree once, with the task, the repo's root and the worktree's path", async () => {
+    await create();
+
+    expect(ready).toEqual([
+      new WorktreeReadyEvent(
+        TASK_ID,
+        ROOT,
+        `${WORKTREES}/rate-limit-the-public-api`,
+      ),
+    ]);
+  });
+
+  it("keeps the task before git is called", async () => {
+    const db = bed.module.get<symbol, TaskDb>(TASK_DB);
+    const seen: string[][] = [];
+    vi.spyOn(bed.git, "worktrees").mockImplementation(async () => {
+      const rows = await db.selectFrom("task").select("title").execute();
+      seen.push(rows.map((row) => row.title));
+      return [];
+    });
+
+    await create();
+
+    expect(seen).toEqual([["Rate limit the public API"]]);
+  });
+
+  it("puts a new task at the top, and names its branch apart from one taken", async () => {
+    await create(TASK_ID, "Fix the login");
+    const second = await create(OTHER_ID, "Fix the login");
+
+    expect(second.branch).toBe("ada/fix-the-login-2");
+    const { tasks } = await bed.queries.execute(new ListTasksQuery());
+    expect(tasks.map((task) => task.id)).toEqual([OTHER_ID, TASK_ID]);
+  });
+
+  it("mints the local identity once, and writes every task under it", async () => {
+    await create();
+    await create(OTHER_ID, "Another");
+
+    const identity = await bed.module
+      .get(PreferenceService)
+      .get("localIdentity");
+    const rows = await bed.module
+      .get<symbol, TaskDb>(TASK_DB)
+      .selectFrom("task")
+      .select(["org_id", "owner"])
+      .execute();
+    expect(identity).not.toBeNull();
+    expect(rows).toEqual([
+      { org_id: identity?.orgId, owner: identity?.owner },
+      { org_id: identity?.orgId, owner: identity?.owner },
+    ]);
+  });
+
+  it("writes a task under the organisation's identity once one is attached", async () => {
+    const organisation = {
+      orgId: "0193f5a0-7c1e-7a00-8000-000000000001",
+      owner: "0193f5a0-7c1e-7a00-8000-000000000002",
+    };
+    await bed.module.get(PreferenceService).attachOrganisation(organisation);
+
+    await create();
+
+    const rows = await bed.module
+      .get<symbol, TaskDb>(TASK_DB)
+      .selectFrom("task")
+      .select(["org_id", "owner"])
+      .execute();
+    expect(rows).toEqual([
+      { org_id: organisation.orgId, owner: organisation.owner },
+    ]);
+  });
+
+  it("lists the task as having its worktree made while git works", async () => {
+    const listed = Promise.withResolvers<[]>();
+    vi.spyOn(bed.git, "worktrees").mockReturnValueOnce(listed.promise);
+
+    const creating = create();
+    await vi.waitFor(async () => {
+      const { tasks } = await bed.queries.execute(new ListTasksQuery());
+      expect(tasks[0]?.worktree).toEqual({
+        status: "creating",
+        path: null,
+        failure: null,
+      });
+    });
+    listed.resolve([]);
+
+    await expect(creating).resolves.toHaveProperty("worktree.status", "ready");
+  });
+
+  it("lets go of the worktree it was about to make when the task cannot be kept", async () => {
+    const tasks = bed.module.get<symbol, TaskRepositoryPort>(TASK_REPOSITORY);
+    vi.spyOn(tasks, "save").mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(create()).rejects.toThrow("disk full");
+
+    const states = await bed.module.get(WorktreeService).forTasks([TASK_ID]);
+    expect(states.get(TASK_ID)?.status).toBe("failed");
+    expect(bed.git.worktreesOf(ROOT)).toEqual([]);
+  });
+
+  it("keeps the task and its branch when the branch cannot be saved, and logs it", async () => {
+    const tasks = bed.module.get<symbol, TaskRepositoryPort>(TASK_REPOSITORY);
+    const save = tasks.save.bind(tasks);
+    vi.spyOn(tasks, "save")
+      .mockImplementationOnce(save)
+      .mockRejectedValueOnce(new Error("disk full"));
+
+    const task = await create();
+
+    expect(task.branch).toBe("ada/rate-limit-the-public-api");
+    const { tasks: listed } = await bed.queries.execute(new ListTasksQuery());
+    expect(listed.map(({ id, branch }) => ({ id, branch }))).toEqual([
+      { id: TASK_ID, branch: "ada/rate-limit-the-public-api" },
+    ]);
+    expect(bed.logger.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: "the branch of a new task could not be kept",
+        }),
+      ]),
+    );
+  });
+
+  it("refuses a repo that is gone, before writing anything", async () => {
+    await expect(
+      bed.commands.execute(
+        new CreateTaskCommand({
+          id: TASK_ID,
+          prompt: PROMPT,
+          repoId: "0190a3c2-7b1e-7c00-8000-0000000000ff",
+          session: firstSessionOf(TASK_ID),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(RepoGoneException);
+    await expect(bed.queries.execute(new ListTasksQuery())).resolves.toEqual({
+      tasks: [],
+    });
+  });
+
+  it("refuses a task id already taken", async () => {
+    await create();
+
+    await expect(create()).rejects.toBeInstanceOf(ArgumentInvalidException);
+  });
+
+  async function archive(id: string): Promise<void> {
+    const tasks = bed.module.get<symbol, TaskRepositoryPort>(TASK_REPOSITORY);
+    const task = await tasks.getById(id);
+    task?.archive({ documents: null }, bed.clock.now());
+    if (task !== null) await tasks.save(task);
+  }
+
+  it("refuses a task id an archived task holds, and leaves that task archived", async () => {
+    await create();
+    await archive(TASK_ID);
+
+    await expect(
+      bed.commands.execute(
+        new CreateTaskCommand({
+          id: TASK_ID,
+          prompt: "Another",
+          repoId,
+          session: firstSessionOf(OTHER_ID),
+        }),
+      ),
+    ).rejects.toThrow("a task already has this id");
+    const tasks = bed.module.get<symbol, TaskRepositoryPort>(TASK_REPOSITORY);
+    expect((await tasks.getById(TASK_ID))?.isArchived()).toBe(true);
+  });
+
+  it("places a new task above the live tasks only", async () => {
+    await create();
+    await archive(TASK_ID);
+
+    await create(OTHER_ID, "Another");
+
+    const tasks = bed.module.get<symbol, TaskRepositoryPort>(TASK_REPOSITORY);
+    expect((await tasks.getById(OTHER_ID))?.position).toBe(0);
+  });
+
+  describe("when the worktree cannot be made", () => {
+    it("keeps the task, with the repo gone", async () => {
+      bed.git.removeRepository(ROOT);
+
+      await expect(failedWith()).resolves.toEqual({
+        status: "failed",
+        path: null,
+        failure: "repo-missing",
+      });
+    });
+
+    it("keeps the task, with no base to branch off", async () => {
+      bed.git.addRepository({ root: ROOT, current: null, branches: [] });
+
+      await expect(failedWith()).resolves.toHaveProperty(
+        "failure",
+        "base-missing",
+      );
+    });
+
+    it("keeps the task, with the path taken", async () => {
+      bed.git.takenPaths.add(`${WORKTREES}/rate-limit-the-public-api`);
+
+      await expect(failedWith()).resolves.toHaveProperty(
+        "failure",
+        "path-taken",
+      );
+    });
+
+    it("keeps the task, with every branch name blocked", async () => {
+      bed.git.addRepository({
+        root: ROOT,
+        userName: "Ada",
+        current: "ada",
+        branches: ["ada"],
+      });
+
+      await expect(failedWith()).resolves.toHaveProperty(
+        "failure",
+        "branch-unavailable",
+      );
+    });
+
+    it("keeps the task, when git took too long", async () => {
+      vi.spyOn(bed.git, "addWorktree").mockResolvedValue("timed-out");
+
+      await expect(failedWith()).resolves.toHaveProperty(
+        "failure",
+        "timed-out",
+      );
+    });
+
+    it("keeps the task, when git is missing", async () => {
+      vi.spyOn(bed.git, "worktrees").mockRejectedValue(
+        new GitMissingException("no git on the PATH"),
+      );
+
+      await expect(failedWith()).resolves.toHaveProperty(
+        "failure",
+        "git-missing",
+      );
+    });
+
+    it("keeps the task, when git is too old", async () => {
+      vi.spyOn(bed.git, "worktrees").mockRejectedValue(
+        new GitTooOldException("git version 2.30.1"),
+      );
+
+      await expect(failedWith()).resolves.toHaveProperty(
+        "failure",
+        "git-too-old",
+      );
+    });
+
+    it("keeps the task, when git fails in a way it cannot name, and logs it", async () => {
+      vi.spyOn(bed.git, "addWorktree").mockRejectedValue(new Error("boom"));
+
+      await expect(failedWith()).resolves.toHaveProperty("failure", "unknown");
+      expect(bed.logger.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: "git failed while creating a worktree",
+          }),
+        ]),
+      );
+    });
+
+    it("keeps the task, when the worktree cannot be written down", async () => {
+      const worktrees = bed.worktreeRows;
+      vi.spyOn(worktrees, "save").mockRejectedValue(new Error("disk full"));
+
+      await expect(failedWith()).resolves.toEqual({
+        status: "failed",
+        path: null,
+        failure: "unknown",
+      });
+    });
+
+    it("keeps the task, failed rather than made forever, when the made worktree cannot be written down", async () => {
+      const worktrees = bed.worktreeRows;
+      const save = worktrees.save.bind(worktrees);
+      vi.spyOn(worktrees, "save")
+        .mockImplementationOnce(save)
+        .mockRejectedValueOnce(new Error("disk full"));
+
+      await expect(failedWith()).resolves.toHaveProperty("failure", "unknown");
+      const { tasks } = await bed.queries.execute(new ListTasksQuery());
+      expect(tasks[0]?.worktree).toEqual({
+        status: "failed",
+        path: null,
+        failure: "unknown",
+      });
+    });
+
+    it("keeps the task, when task.md cannot be written", async () => {
+      bed.disk.failWrites = true;
+
+      await expect(failedWith()).resolves.toHaveProperty("failure", "unknown");
+    });
+  });
+});

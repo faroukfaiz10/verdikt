@@ -1,0 +1,401 @@
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { FakeShellEnvironmentAdapter } from "@repo/core/modules/shell-environment/adapters/shell-environment/fake-shell-environment.adapter";
+import { NodeShellEnvironmentAdapter } from "@repo/core/modules/shell-environment/adapters/shell-environment/node-shell-environment.adapter";
+import type {
+  ShellEnvironmentPort,
+  ShellReadResult,
+} from "@repo/core/modules/shell-environment/adapters/shell-environment/shell-environment.port";
+import { ShellEnvironmentService } from "@repo/core/modules/shell-environment/shell-environment.service";
+import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const TIMED_OUT: ShellReadResult = {
+  ok: false,
+  reason: "timed-out",
+  detail: "no answer",
+  stderr: "",
+};
+const NO_OUTPUT: ShellReadResult = {
+  ok: false,
+  reason: "exited-without-output",
+  detail: "exit code 0",
+  stderr: "fish: oops",
+};
+
+function deferred(): PromiseWithResolvers<ShellReadResult> {
+  return Promise.withResolvers<ShellReadResult>();
+}
+
+describe("ShellEnvironmentService", () => {
+  let port: FakeShellEnvironmentAdapter;
+  let logger: FakeLoggerAdapter;
+
+  beforeEach(() => {
+    port = new FakeShellEnvironmentAdapter();
+    logger = new FakeLoggerAdapter();
+  });
+
+  function service({
+    mode = "read",
+    target = port,
+  }: {
+    mode?: "read" | "skip";
+    target?: ShellEnvironmentPort;
+  } = {}): ShellEnvironmentService {
+    return new ShellEnvironmentService(
+      target,
+      new CoreConfigService({ VERDIKT_SHELL_ENV: mode }),
+      new LoggingService(logger),
+    );
+  }
+
+  it("starts at once with the known paths after the launch PATH", () => {
+    port.results.push(deferred().promise);
+
+    const path = service().agentEnvironment({}).PATH?.split(":") ?? [];
+
+    expect(path[0]).toBe("/usr/bin");
+    expect(path).toContain("/opt/homebrew/bin");
+    expect(path).toContain("/home/fake/.local/bin");
+  });
+
+  it("makes agents wait for the first read", async () => {
+    const answer = deferred();
+    port.results.push(answer.promise);
+    const target = service();
+    let usable = false;
+
+    const waiting = (async () => {
+      await target.whenUsable();
+      usable = true;
+    })();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(usable).toBe(false);
+    expect(target.state().status).toBe("reading");
+
+    answer.resolve({ ok: true, env: { PATH: "/shell/bin" } });
+    await waiting;
+
+    expect(target.state()).toEqual({
+      status: "ready",
+      source: "shell",
+      attempts: [],
+    });
+  });
+
+  it("gives agents the whole environment, the shell's PATH first", async () => {
+    port.launchEnv = {
+      PATH: "/usr/bin",
+      FROM_LAUNCH: "yes",
+    };
+    port.results.push({
+      ok: true,
+      env: { PATH: "/shell/bin:/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "token" },
+    });
+    const target = service();
+
+    await target.whenUsable();
+    const env = target.agentEnvironment({ MARKER: "id" });
+
+    expect(env).toMatchObject({
+      FROM_LAUNCH: "yes",
+      CLAUDE_CODE_OAUTH_TOKEN: "token",
+      MARKER: "id",
+    });
+    expect(env.PATH?.startsWith("/shell/bin:/usr/bin:/opt/homebrew/bin")).toBe(
+      true,
+    );
+  });
+
+  it("tries again without -i when the first read fails", async () => {
+    port.results.push(NO_OUTPUT, { ok: true, env: { PATH: "/login/bin" } });
+    const target = service();
+
+    await target.whenUsable();
+
+    expect(port.reads.map((read) => read.mode)).toEqual([
+      "interactive",
+      "login",
+    ]);
+    expect(port.reads.every((read) => read.timeoutMs === 30_000)).toBe(true);
+    expect(target.state().status).toBe("ready");
+    expect(target.agentEnvironment({}).PATH).toContain("/login/bin");
+  });
+
+  it("keeps the real reasons when both reads fail, and agents still leave", async () => {
+    port.results.push(TIMED_OUT, NO_OUTPUT);
+    const target = service();
+
+    await target.whenUsable();
+
+    expect(target.state()).toEqual({
+      status: "failed",
+      source: "launch",
+      attempts: [
+        {
+          mode: "interactive",
+          reason: "timed-out",
+          detail: "no answer",
+          stderr: "",
+        },
+        {
+          mode: "login",
+          reason: "exited-without-output",
+          detail: "exit code 0",
+          stderr: "fish: oops",
+        },
+      ],
+    });
+    expect(target.agentEnvironment({}).PATH).toContain("/opt/homebrew/bin");
+  });
+
+  it("never logs what the shell wrote to stderr", async () => {
+    port.results.push(NO_OUTPUT, NO_OUTPUT);
+
+    await service().whenUsable();
+
+    expect(JSON.stringify(logger)).not.toContain("fish: oops");
+  });
+
+  it("recovers through a retry, and shares a retry already running", async () => {
+    port.results.push(TIMED_OUT, TIMED_OUT);
+    const target = service();
+    await target.whenUsable();
+    const answer = deferred();
+    port.results.push(answer.promise);
+
+    const retries = [target.retry(), target.retry()];
+    expect(target.state().status).toBe("reading");
+    answer.resolve({ ok: true, env: { PATH: "/fixed/bin" } });
+    const [state] = await Promise.all(retries);
+
+    expect(state?.status).toBe("ready");
+    expect(state?.attempts).toEqual([]);
+    expect(port.reads).toHaveLength(3);
+    expect(target.agentEnvironment({}).PATH).toContain("/fixed/bin");
+  });
+
+  it("makes agents wait during a retry when nothing is known yet", async () => {
+    port.results.push(TIMED_OUT, TIMED_OUT);
+    const target = service();
+    await target.whenUsable();
+    const answer = deferred();
+    port.results.push(answer.promise);
+    let usable = false;
+
+    const retrying = target.retry();
+    const waiting = (async () => {
+      await target.whenUsable();
+      usable = true;
+    })();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(usable).toBe(false);
+    answer.resolve({ ok: true, env: { PATH: "/fixed/bin" } });
+    await Promise.all([retrying, waiting]);
+  });
+
+  it("keeps the last answer when a retry fails, and reports the failure", async () => {
+    port.results.push(
+      Promise.resolve({ ok: true, env: { PATH: "/first/bin" } }),
+    );
+    const target = service();
+    await target.whenUsable();
+    port.results.push(TIMED_OUT, TIMED_OUT);
+
+    await target.retry();
+
+    expect(target.state()).toMatchObject({ status: "failed", source: "shell" });
+    expect(target.agentEnvironment({}).PATH).toContain("/first/bin");
+  });
+
+  describe("when the shell is not to be read", () => {
+    it("keeps the launch PATH untouched and reads nothing", async () => {
+      const target = service({ mode: "skip" });
+
+      await target.whenUsable();
+      await target.retry();
+
+      expect(port.reads).toEqual([]);
+      expect(target.state()).toEqual({
+        status: "skipped",
+        source: "launch",
+        attempts: [],
+      });
+      expect(target.agentEnvironment({}).PATH).toBe("/usr/bin");
+    });
+  });
+
+  describe("stopping", () => {
+    it("cancels the read, frees waiting agents and does not read again", async () => {
+      port.results.push(deferred().promise);
+      const target = service();
+      const waiting = target.whenUsable();
+
+      await target.stop();
+      await waiting;
+      await target.retry();
+
+      expect(port.reads).toHaveLength(1);
+      expect(target.state().attempts).toEqual([
+        { mode: "interactive", reason: "stopped", detail: "", stderr: "" },
+      ]);
+    });
+  });
+
+  describe("with a real adapter and a fake shell", () => {
+    let directory: string;
+
+    beforeEach(() => {
+      directory = mkdtempSync(join(tmpdir(), "verdikt-shell-service-"));
+    });
+
+    afterEach(() => {
+      rmSync(directory, { recursive: true, force: true });
+    });
+
+    it("gets through an exec fish", async () => {
+      const shell = join(directory, "fake-shell");
+      writeFileSync(
+        shell,
+        `#!/bin/sh
+echo run >> ${join(directory, "runs")}
+if [ "$1" = "-i" ]; then exec /bin/sh -c 'exit 0'; fi
+export CLAUDE_CODE_OAUTH_TOKEN=from-rc
+export PATH=/from/rc:$PATH
+for last; do :; done
+eval "$last"
+`,
+      );
+      chmodSync(shell, 0o755);
+      const real = new NodeShellEnvironmentAdapter({
+        launchEnv: { HOME: directory, SHELL: shell, PATH: "/usr/bin:/bin" },
+        fallbackShells: [],
+      });
+
+      const first = service({ target: real });
+      await first.whenUsable();
+
+      expect(first.state()).toMatchObject({
+        status: "ready",
+        attempts: [{ mode: "interactive", reason: "exited-without-output" }],
+      });
+      expect(first.agentEnvironment({}).CLAUDE_CODE_OAUTH_TOKEN).toBe(
+        "from-rc",
+      );
+      expect(readFileSync(join(directory, "runs"), "utf8")).toBe("run\nrun\n");
+    });
+
+    describe("an agent's environment", () => {
+      const LAUNCH = {
+        CLAUDECODE: "1",
+        CLAUDE_CODE_OAUTH_TOKEN: "x",
+        HTTPS_PROXY: "x",
+        GIT_DIR: "/inherited",
+        NODE_ENV: "production",
+        ELECTRON_RUN_AS_NODE: "1",
+        VERDIKT_DB_PATH: "/inherited.db",
+        npm_config_user_agent: "pnpm",
+        PNPM_SCRIPT_SRC_DIR: "/inherited",
+        VSCODE_PID: "1",
+      };
+
+      function realAdapter(body: string): NodeShellEnvironmentAdapter {
+        const shell = join(directory, "fake-shell");
+        writeFileSync(
+          shell,
+          `#!/bin/sh\n${body}\nfor last; do :; done\neval "$last"\n`,
+        );
+        chmodSync(shell, 0o755);
+        return new NodeShellEnvironmentAdapter({
+          launchEnv: {
+            ...LAUNCH,
+            HOME: directory,
+            SHELL: shell,
+            PATH: "/usr/bin:/bin",
+          },
+          fallbackShells: [],
+        });
+      }
+
+      const MODES = [
+        { name: "the read is skipped", mode: "skip", body: "" },
+        { name: "the read succeeds", mode: "read", body: "" },
+        { name: "the read fails", mode: "read", body: "exit 9" },
+      ] as const;
+
+      for (const { name, mode, body } of MODES) {
+        it(`drops the inherited session and keeps the login when ${name}`, async () => {
+          const target = service({ mode, target: realAdapter(body) });
+          await target.whenUsable();
+
+          const env = target.agentEnvironment({});
+
+          expect(env).toMatchObject({
+            CLAUDE_CODE_OAUTH_TOKEN: "x",
+            HTTPS_PROXY: "x",
+          });
+          expect(
+            [
+              "CLAUDECODE",
+              "GIT_DIR",
+              "NODE_ENV",
+              "ELECTRON_RUN_AS_NODE",
+              "VERDIKT_DB_PATH",
+              "npm_config_user_agent",
+              "PNPM_SCRIPT_SRC_DIR",
+              "VSCODE_PID",
+            ].filter((key) => env[key] !== undefined),
+          ).toEqual([]);
+        });
+      }
+
+      it("lets a .zshrc set a polluting variable again, but never a session marker", async () => {
+        const seen = join(directory, "seen");
+        const target = service({
+          target: realAdapter(
+            `echo "\${GIT_DIR-unset} \${NODE_ENV-unset}" > ${seen}
+export GIT_DIR=/from/zshrc
+export CLAUDECODE=rc`,
+          ),
+        });
+        await target.whenUsable();
+
+        const env = target.agentEnvironment({});
+
+        expect(readFileSync(seen, "utf8").trim()).toBe("unset unset");
+        expect(env.GIT_DIR).toBe("/from/zshrc");
+        expect(env.CLAUDECODE).toBeUndefined();
+      });
+
+      it("lets the caller set any variable on purpose", async () => {
+        const target = service({
+          target: realAdapter("export GIT_DIR=/from/zshrc"),
+        });
+        await target.whenUsable();
+
+        expect(
+          target.agentEnvironment({
+            CLAUDECODE: "wanted",
+            GIT_DIR: "/wanted",
+            VERDIKT_PROCESS_ID: "id",
+          }),
+        ).toMatchObject({
+          CLAUDECODE: "wanted",
+          GIT_DIR: "/wanted",
+          VERDIKT_PROCESS_ID: "id",
+        });
+      });
+    });
+  });
+});

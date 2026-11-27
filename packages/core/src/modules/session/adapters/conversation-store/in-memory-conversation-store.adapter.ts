@@ -1,0 +1,204 @@
+import {
+  CONVERSATION_STORE_LIMITS,
+  type ConversationStoreLimits,
+  isUnchanged,
+  toolResultsFit,
+  toolResultsOf,
+} from "@repo/core/modules/session/adapters/conversation-store/conversation-store.constants";
+import type {
+  ConversationCopy,
+  ConversationPlace,
+  ConversationStorePort,
+  KeptConversation,
+  PutBackConversation,
+} from "@repo/core/modules/session/adapters/conversation-store/conversation-store.port";
+
+interface MemoryFile {
+  content: string;
+  mtimeMs: number;
+  link: boolean;
+}
+
+interface MemoryCopy {
+  conversationId: string;
+  file: string;
+  size: number;
+  mtimeMs: number;
+  conversation: string;
+  toolResults: Map<string, string>;
+  copiedAt: number;
+  order: number;
+  bytes: number;
+}
+
+function sizeOf(content: string): number {
+  return Buffer.byteLength(content);
+}
+
+export class InMemoryConversationStoreAdapter implements ConversationStorePort {
+  public readonly kept: string[] = [];
+  public readonly putBacks: string[] = [];
+  private readonly files = new Map<string, MemoryFile>();
+  private readonly copies = new Map<string, MemoryCopy>();
+  private lastModified = 0;
+  private copiedCount = 0;
+
+  public constructor(
+    private readonly limits: ConversationStoreLimits = CONVERSATION_STORE_LIMITS,
+  ) {}
+
+  public write(path: string, content: string): void {
+    this.files.set(path, { content, mtimeMs: this.now(), link: false });
+  }
+
+  public link(path: string): void {
+    this.files.set(path, { content: "", mtimeMs: this.now(), link: true });
+  }
+
+  public remove(path: string): void {
+    for (const key of this.files.keys()) {
+      if (key === path || key.startsWith(`${path}/`)) {
+        this.files.delete(key);
+      }
+    }
+  }
+
+  public read(path: string): string | null {
+    return this.files.get(path)?.content ?? null;
+  }
+
+  public modifiedAt(path: string): number | null {
+    return this.files.get(path)?.mtimeMs ?? null;
+  }
+
+  public forget(sessionId: string): void {
+    this.copies.delete(sessionId);
+  }
+
+  public keep(
+    sessionId: string,
+    copy: ConversationCopy,
+  ): Promise<KeptConversation> {
+    this.kept.push(sessionId);
+    return Promise.resolve(this.keepNow(sessionId, copy));
+  }
+
+  public putBack(
+    sessionId: string,
+    place: ConversationPlace,
+  ): Promise<PutBackConversation> {
+    this.putBacks.push(sessionId);
+    const found = this.copies.get(sessionId) ?? null;
+    const copy = found?.conversationId === place.conversationId ? found : null;
+    if (this.files.has(place.file)) {
+      if (copy !== null) {
+        this.putToolResultsBack(copy, place);
+      }
+      return Promise.resolve("present");
+    }
+    if (copy === null) {
+      return Promise.resolve("no-copy");
+    }
+    this.write(place.file, copy.conversation);
+    this.putToolResultsBack(copy, place);
+    return Promise.resolve("put-back");
+  }
+
+  public realPath(path: string): Promise<string | null> {
+    return Promise.resolve(path);
+  }
+
+  private keepNow(
+    sessionId: string,
+    { place, at }: ConversationCopy,
+  ): KeptConversation {
+    const source = this.files.get(place.file) ?? null;
+    if (source === null || source.link) {
+      return "absent";
+    }
+    const size = sizeOf(source.content);
+    if (size > this.limits.conversationBytes) {
+      return "too-large";
+    }
+    if (
+      isUnchanged(this.copies.get(sessionId) ?? null, {
+        ...place,
+        size,
+        mtimeMs: source.mtimeMs,
+      })
+    ) {
+      return "unchanged";
+    }
+    const toolResults = this.toolResultsToCopy(place);
+    this.copiedCount += 1;
+    this.copies.set(sessionId, {
+      conversationId: place.conversationId,
+      file: place.file,
+      size,
+      mtimeMs: source.mtimeMs,
+      conversation: source.content,
+      toolResults,
+      copiedAt: at.getTime(),
+      order: this.copiedCount,
+      bytes:
+        size +
+        [...toolResults.values()].reduce(
+          (total, content) => total + sizeOf(content),
+          0,
+        ),
+    });
+    this.evict(sessionId);
+    return "kept";
+  }
+
+  private toolResultsToCopy(place: ConversationPlace): Map<string, string> {
+    const folder = `${toolResultsOf(place)}/`;
+    const found = new Map<string, string>();
+    for (const [path, file] of this.files) {
+      if (path.startsWith(folder) && !file.link) {
+        found.set(path.slice(folder.length), file.content);
+      }
+    }
+    return toolResultsFit([...found.values()].map(sizeOf), this.limits)
+      ? found
+      : new Map<string, string>();
+  }
+
+  private putToolResultsBack(copy: MemoryCopy, place: ConversationPlace): void {
+    const folder = toolResultsOf(place);
+    const present = [...this.files.keys()].some((path) =>
+      path.startsWith(`${folder}/`),
+    );
+    if (present) {
+      return;
+    }
+    for (const [relativePath, content] of copy.toolResults) {
+      this.write(`${folder}/${relativePath}`, content);
+    }
+  }
+
+  private evict(sessionId: string): void {
+    let bytes = [...this.copies.values()].reduce(
+      (total, copy) => total + copy.bytes,
+      0,
+    );
+    const oldestFirst = [...this.copies.entries()]
+      .filter(([id]) => id !== sessionId)
+      .toSorted(
+        ([, one], [, other]) =>
+          one.copiedAt - other.copiedAt || one.order - other.order,
+      );
+    for (const [id, copy] of oldestFirst) {
+      if (bytes <= this.limits.storeBytes) {
+        return;
+      }
+      this.copies.delete(id);
+      bytes -= copy.bytes;
+    }
+  }
+
+  private now(): number {
+    this.lastModified = Math.max(Date.now(), this.lastModified + 1);
+    return this.lastModified;
+  }
+}

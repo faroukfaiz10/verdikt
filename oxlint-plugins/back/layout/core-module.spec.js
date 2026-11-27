@@ -23,11 +23,9 @@ const exceptionLists = [
   },
 ];
 
-const skip = existsSync(modules) ? false : "packages/core is not in the tree";
-
 describe("the exceptions of the core layout rules", () => {
   for (const { name, entries, matches } of exceptionLists) {
-    it(`${name} names only files and modules of the repo`, { skip }, () => {
+    it(`${name} names only files and modules of the repo`, () => {
       const unmatched = entries.filter((entry) => !matches(entry));
 
       assert.deepEqual(

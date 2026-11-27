@@ -1,0 +1,83 @@
+import {
+  DOCUMENT_DB,
+  type DocumentDb,
+} from "@repo/core/modules/document/database/document.tables";
+import {
+  bootDocuments,
+  type DocumentBed,
+  documentTaskId,
+} from "@repo/core/test-utils/document-testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const ORG = "0193f5a0-7c1e-7a00-8000-000000000001";
+const OWNER = "0190a3c2-7b1e-7c00-8000-0000000000e1";
+const FIRST = new Date("2026-11-20T09:00:00.000Z");
+const LATER = new Date("2026-11-22T09:00:00.000Z");
+
+describe("DocumentService.updatedAts", () => {
+  let bed: DocumentBed;
+
+  beforeEach(async () => {
+    bed = await bootDocuments();
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  async function row({
+    index,
+    taskId,
+    updatedAt,
+    deletedAt = null,
+  }: {
+    index: number;
+    taskId: string;
+    updatedAt: Date;
+    deletedAt?: Date | null;
+  }): Promise<void> {
+    await bed.module
+      .get<symbol, DocumentDb>(DOCUMENT_DB)
+      .insertInto("document")
+      .values({
+        id: documentTaskId(100 + index),
+        org_id: ORG,
+        owner: OWNER,
+        task_id: taskId,
+        path: `.verdikt/tasks/a/${String(index)}.md`,
+        content_hash: "hash",
+        size: 10,
+        created_at: FIRST,
+        updated_at: updatedAt,
+        deleted_at: deletedAt,
+      })
+      .execute();
+  }
+
+  it("gives when each live document of each task was last written", async () => {
+    const first = documentTaskId(1);
+    const second = documentTaskId(2);
+    const empty = documentTaskId(3);
+    await row({ index: 1, taskId: first, updatedAt: LATER });
+    await row({ index: 2, taskId: first, updatedAt: FIRST });
+    await row({ index: 5, taskId: first, updatedAt: LATER });
+    await row({ index: 3, taskId: second, updatedAt: FIRST });
+    await row({ index: 4, taskId: second, updatedAt: LATER, deletedAt: LATER });
+
+    const dates = await bed.documents.updatedAts([first, second, empty]);
+
+    expect(
+      [...dates].map(([taskId, updatedAts]) => [
+        taskId,
+        updatedAts
+          .map((date) => date.getTime())
+          .toSorted((left, right) => left - right),
+      ]),
+    ).toEqual([
+      [first, [FIRST.getTime(), LATER.getTime(), LATER.getTime()]],
+      [second, [FIRST.getTime()]],
+      [empty, []],
+    ]);
+    await expect(bed.documents.updatedAts([])).resolves.toEqual(new Map());
+  });
+});

@@ -1,0 +1,673 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { CommandBus } from "@nestjs/cqrs";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
+import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
+import type {
+  PokeClosure,
+  PokeListener,
+  PullResult,
+  PullWindow,
+  PushBatch,
+  SyncChange,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { CoreServerModule } from "@repo/core/modules/server/server.module";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import { WakeSyncCommand } from "@repo/core/modules/sync/commands/wake-sync/wake-sync.command";
+import {
+  SYNC_ORGANISATION_REPOSITORY,
+  type SyncOrganisationRepositoryPort,
+} from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
+import { SyncEngineService } from "@repo/core/modules/sync/services/sync-engine/sync-engine.service";
+import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
+import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
+import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
+import { TeamService } from "@repo/core/modules/team/team.service";
+import {
+  bootDocuments,
+  type DocumentBed,
+  documentTaskId,
+  documentTaskTitle,
+} from "@repo/core/test-utils/document-testing";
+import {
+  serverApiOf,
+  withoutComputerName,
+} from "@repo/core/test-utils/server-testing";
+import {
+  breakMemberTaskReads,
+  mirroredDocumentIds,
+  mirroredTaskIds,
+} from "@repo/core/test-utils/team-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const OPEN = {
+  encrypt: (plain: string) => Promise.resolve(plain),
+  decrypt: (cipher: string) => Promise.resolve(cipher),
+};
+
+const EMAIL = "alex@northwind.dev";
+
+const SCRIPT = {
+  answers: "ok",
+  organisation: "Northwind",
+  organisationId: "0193f5a0-7c1e-7a00-8000-000000000001",
+  release: "0.1.0",
+  protocol: 1,
+  appFloor: { protocol: 1, release: "0.1.0" },
+  accounts: [{ email: EMAIL, password: "pw", role: "member" }],
+};
+
+const ELSEWHERE = "2027-01-01T10:00:00.000Z";
+
+const WAIT_MS = 5_000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const GRACE = "grace";
+
+const THEIR_TASK = "0193f5a0-7c1e-7a00-8000-0000000000a1";
+
+async function until(found: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + WAIT_MS;
+  while (!(await found())) {
+    if (Date.now() > deadline) {
+      throw new Error("the condition never held");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+describe("SyncPullService, run by the sync engine", () => {
+  let directory: string;
+  let bed: DocumentBed;
+  let engine: SyncEngineService;
+  let server: ServerService;
+  let organisations: SyncOrganisationRepositoryPort;
+  let pushed: PushBatch[];
+  let windows: PullWindow[];
+  let pullAll: (window: PullWindow) => Promise<PullResult>;
+  let sockets: PokeListener[];
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-sync-pull-"));
+    const scriptFile = join(directory, "test-server.json");
+    await writeFile(scriptFile, JSON.stringify(SCRIPT));
+    bed = await bootDocuments({
+      env: { VERDIKT_APP_VERSION: "0.1.0" },
+      imports: [
+        CoreSecretStoreModule.forRoot({ cipher: OPEN }),
+        CoreServerModule.forRoot({ scriptFile }),
+        CoreSyncModule.forRoot({ scriptFile: null }),
+      ],
+      overrides: withoutComputerName(),
+    });
+    engine = bed.module.get(SyncEngineService);
+    server = bed.module.get(ServerService);
+    organisations = bed.module.get<symbol, SyncOrganisationRepositoryPort>(
+      SYNC_ORGANISATION_REPOSITORY,
+    );
+    pushed = [];
+    windows = [];
+    const push = server.pushMutations.bind(server);
+    vi.spyOn(server, "pushMutations").mockImplementation((batch) => {
+      pushed.push(batch);
+      return push(batch);
+    });
+    pullAll = server.pullChanges.bind(server);
+    vi.spyOn(server, "pullChanges").mockImplementation((window) => {
+      windows.push(window);
+      return pullAll(window);
+    });
+    sockets = [];
+    const watchPokes = server.watchPokes.bind(server);
+    vi.spyOn(server, "watchPokes").mockImplementation((listener) => {
+      sockets.push(listener);
+      return watchPokes(listener);
+    });
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function connectWithTask(): Promise<void> {
+    await bed.createTask({ index: 1, title: "Fix the login" });
+    await server.connect({
+      server: "https://verdikt.northwind.dev",
+      email: EMAIL,
+      password: "pw",
+    });
+    await engine.wake();
+    await until(async () => (await cursor()) > 0);
+  }
+
+  async function cursor(): Promise<number> {
+    return (await organisations.findAttached())?.cursor ?? 0;
+  }
+
+  function title(): Promise<string | null> {
+    return documentTaskTitle(bed, 1);
+  }
+
+  function renamedElsewhere(name: string): Promise<unknown> {
+    const sent = pushed
+      .flatMap(({ mutations }) => mutations)
+      .find(({ args }) => args.id === documentTaskId(1));
+    return server.pushMutations({
+      clientId: "0193f5a0-7c1e-7a00-8000-0000000000ee",
+      mutations: [
+        {
+          id: 1,
+          name: "task.save",
+          args: { ...sent?.args, title: name, updatedAt: ELSEWHERE },
+        },
+      ],
+    });
+  }
+
+  it("pulls its own echo after the upload and leaves the task as it was", async () => {
+    await connectWithTask();
+
+    expect(await title()).toBe("Fix the login");
+    expect(windows[0]).toEqual({ after: 0, limit: 500 });
+  });
+
+  it("pulls the echo of its documents and leaves them to the files on disk", async () => {
+    await connectWithTask();
+
+    const { changes } = await pullAll({ after: 0, limit: 500 });
+
+    expect(changes.map(({ table }) => table)).toContain("document");
+    expect(await title()).toBe("Fix the login");
+    expect(bed.logger.messages("error")).toEqual([]);
+  });
+
+  it("pulls at each poke and shows a rename another Mac of the same member pushed", async () => {
+    await connectWithTask();
+
+    await renamedElsewhere("Renamed elsewhere");
+
+    await until(async () => (await title()) === "Renamed elsewhere");
+    expect(await title()).toBe("Renamed elsewhere");
+  });
+
+  it("pulls page after page while the server says there is more", async () => {
+    vi.mocked(server.pullChanges).mockImplementation(async (window) => {
+      windows.push(window);
+      return pageOfOne(await pullAll(window));
+    });
+
+    await connectWithTask();
+    await renamedElsewhere("Renamed elsewhere");
+
+    await until(async () => (await title()) === "Renamed elsewhere");
+    expect(windows.length).toBeGreaterThan(1);
+  });
+
+  async function nextPull(page: PullResult): Promise<void> {
+    vi.mocked(server.pullChanges).mockResolvedValueOnce(page);
+    sockets.at(-1)?.poke(page.cursor);
+    await until(async () => (await cursor()) === page.cursor);
+  }
+
+  it("keeps the task of another member in its mirror and the thread they opened on its own document, in a page that also brings its own rename", async () => {
+    await connectWithTask();
+    const before = await cursor();
+    const { changes } = await pullAll({ after: 0, limit: 500 });
+    const echo = changes.find(({ table }) => table === "task");
+
+    await nextPull(
+      pageOf(before, [
+        {
+          table: "task",
+          row: { ...echo?.row, title: "Renamed here", updatedAt: ELSEWHERE },
+        },
+        { table: "task", row: theirTask() },
+        { table: "comment_thread", row: theirThread() },
+      ]),
+    );
+
+    expect(await title()).toBe("Renamed here");
+    await expect(mirroredTaskIds(bed.module)).resolves.toEqual([THEIR_TASK]);
+    const threads = await bed.module
+      .get(CommentService)
+      .threadsOf(documentTaskId(1));
+    expect(threads.map(({ id }) => id)).toEqual([THEIR_THREAD]);
+  });
+
+  it("tells the board which tasks a pulled page touched: the tasks and documents of another member, and the tasks their threads are on", async () => {
+    await connectWithTask();
+    const touched = vi.spyOn(bed.module.get(TeamService), "touched");
+
+    await nextPull(
+      pageOf(await cursor(), [
+        { table: "task", row: theirTask() },
+        { table: "document", row: theirDocument() },
+        { table: "comment_thread", row: theirThread() },
+      ]),
+    );
+
+    expect(touched).toHaveBeenCalledWith([THEIR_TASK, documentTaskId(1)]);
+  });
+
+  it("applies a pulled page even when a member task a viewer watches cannot be read again", async () => {
+    await connectWithTask();
+    const controller = new AbortController();
+    const stream = bed.module
+      .get(TeamService)
+      .watchTask(
+        { taskId: THEIR_TASK, after: 0 },
+        { signal: controller.signal },
+      );
+    await stream.next();
+    breakMemberTaskReads(bed.module);
+
+    await nextPull(
+      pageOf(await cursor(), [{ table: "task", row: theirTask() }]),
+    );
+    controller.abort();
+
+    await expect(mirroredTaskIds(bed.module)).resolves.toEqual([THEIR_TASK]);
+    await vi.waitFor(() => {
+      expect(bed.logger.messages("warn")).toContain(
+        "a member task could not be read again",
+      );
+    });
+  });
+
+  it("keeps the rows of another member from a page that holds nothing of its own, without counting a pull for its lists", async () => {
+    await connectWithTask();
+    const statuses = bed.module.get(SyncStatusService);
+    const pulled = (await statuses.current()).pulled;
+
+    await nextPull(
+      pageOf(await cursor(), [{ table: "task", row: theirTask() }]),
+    );
+
+    await expect(mirroredTaskIds(bed.module)).resolves.toEqual([THEIR_TASK]);
+    expect((await statuses.current()).pulled).toBe(pulled);
+  });
+
+  it("asks the server once for the directory when an owner it does not know shows up", async () => {
+    await connectWithTask();
+    const asked = vi.spyOn(serverApiOf(bed.module), "listMemberDirectory");
+
+    await nextPull(
+      pageOf(await cursor(), [{ table: "task", row: theirTask() }]),
+    );
+    await nextPull(
+      pageOf(await cursor(), [
+        { table: "task", row: theirTask({ updatedAt: ELSEWHERE }) },
+      ]),
+    );
+
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on with the pull when the directory cannot be read", async () => {
+    await connectWithTask();
+    vi.spyOn(serverApiOf(bed.module), "listMemberDirectory").mockResolvedValue({
+      ok: false,
+      failure: "unreachable",
+    });
+
+    await nextPull(
+      pageOf(await cursor(), [{ table: "task", row: theirTask() }]),
+    );
+
+    await expect(mirroredTaskIds(bed.module)).resolves.toEqual([THEIR_TASK]);
+  });
+
+  it("pulls again from the start once a task of another member comes back into its window, and ends at the server's cursor", async () => {
+    await connectWithTask();
+    const before = await cursor();
+    const now = bed.module.get(ClockService).now();
+    const longAgo = new Date(now.getTime() - 40 * DAY_MS).toISOString();
+    const pulls = vi.mocked(server.pullChanges);
+    pulls
+      .mockResolvedValueOnce({
+        ...pageOf(before, [
+          { table: "task", row: theirTask({ archivedAt: longAgo }) },
+        ]),
+        more: true,
+      })
+      .mockResolvedValueOnce(
+        pageOf(before + 1, [
+          { table: "task", row: theirTask({ updatedAt: ELSEWHERE }) },
+        ]),
+      );
+    const asked = pulls.mock.calls.length;
+    const { cursor: reached } = await pullAll({ after: 0, limit: 500 });
+
+    sockets.at(-1)?.poke(before + 2);
+
+    await until(async () => pulls.mock.calls.length >= asked + 3);
+    await until(async () => (await cursor()) === reached);
+    expect(pulls.mock.calls.slice(asked).map(([{ after }]) => after)).toEqual([
+      before,
+      before + 1,
+      0,
+    ]);
+    await expect(mirroredTaskIds(bed.module)).resolves.toEqual([THEIR_TASK]);
+  });
+
+  it("asks for a replay from the start at most once in a pass, even when the replay brings a task back again", async () => {
+    await connectWithTask();
+    const before = await cursor();
+    const now = bed.module.get(ClockService).now();
+    const longAgo = new Date(now.getTime() - 40 * DAY_MS).toISOString();
+    const outside = {
+      table: "task" as const,
+      row: theirTask({ archivedAt: longAgo }),
+    };
+    const back = {
+      table: "task" as const,
+      row: theirTask({ updatedAt: ELSEWHERE }),
+    };
+    const { cursor: reached } = await pullAll({ after: 0, limit: 500 });
+    const pulls = vi.mocked(server.pullChanges);
+    pulls
+      .mockResolvedValueOnce({ ...pageOf(before, [outside]), more: true })
+      .mockResolvedValueOnce(pageOf(before + 1, [back]))
+      .mockResolvedValueOnce({ ...pageOf(0, [outside]), more: true })
+      .mockResolvedValueOnce({ ...pageOf(1, [back]), cursor: reached });
+    const asked = pulls.mock.calls.length;
+
+    sockets.at(-1)?.poke(before + 2);
+
+    await until(async () => pulls.mock.calls.length >= asked + 4);
+    await until(async () => (await cursor()) === reached);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pulls.mock.calls.slice(asked).map(([{ after }]) => after)).toEqual([
+      before,
+      before + 1,
+      0,
+      1,
+    ]);
+    expect(await cursor()).toBe(reached);
+    await expect(mirroredTaskIds(bed.module)).resolves.toEqual([THEIR_TASK]);
+  });
+
+  it("keeps a document and a thread of another member pulled in a page before their task", async () => {
+    await connectWithTask();
+    const before = await cursor();
+    const pulls = vi.mocked(server.pullChanges);
+    pulls
+      .mockResolvedValueOnce({
+        ...pageOf(before, [
+          { table: "document", row: theirDocument() },
+          { table: "comment_thread", row: theirThread(THEIR_TASK) },
+        ]),
+        more: true,
+      })
+      .mockResolvedValueOnce(
+        pageOf(before + 2, [
+          { table: "task", row: theirTask({ updatedAt: ELSEWHERE }) },
+        ]),
+      );
+
+    sockets.at(-1)?.poke(before + 3);
+
+    await until(async () => (await cursor()) === before + 3);
+    await expect(mirroredDocumentIds(bed.module)).resolves.toEqual([
+      THEIR_DOCUMENT,
+    ]);
+    const threads = await bed.module.get(CommentService).threadsOf(THEIR_TASK);
+    expect(threads.map(({ id }) => id)).toEqual([THEIR_THREAD]);
+  });
+
+  it("counts a pull that brought only documents of its member, and not one that brought only the tasks and documents of another", async () => {
+    await connectWithTask();
+    const statuses = bed.module.get(SyncStatusService);
+    const { changes } = await pullAll({ after: 0, limit: 500 });
+    const echo = changes.find(({ table }) => table === "document");
+    const first = (await statuses.current()).pulled;
+
+    await nextPull(
+      pageOf(await cursor(), [{ table: "document", row: { ...echo?.row } }]),
+    );
+    const mine = (await statuses.current()).pulled;
+    await nextPull(
+      pageOf(await cursor(), [
+        { table: "task", row: theirTask() },
+        { table: "document", row: theirDocument() },
+      ]),
+    );
+
+    expect(mine).toBe(first + 1);
+    expect((await statuses.current()).pulled).toBe(mine);
+  });
+
+  it("keeps a row of another member out of its own task with the same id, and still moves its cursor past it", async () => {
+    await connectWithTask();
+    const before = await cursor();
+    vi.mocked(server.pullChanges).mockResolvedValueOnce({
+      changes: [
+        {
+          seq: before + 5,
+          table: "task",
+          row: {
+            id: documentTaskId(1),
+            owner: "someone-else",
+            title: "Not mine",
+          },
+        },
+      ],
+      cursor: before + 5,
+      reached: before + 5,
+      more: false,
+    });
+
+    await renamedElsewhere("Renamed elsewhere");
+
+    await until(async () => (await cursor()) === before + 5);
+    expect(await title()).toBe("Fix the login");
+  });
+
+  it("skips a task of its member that is not on this Mac, and says so in the log", async () => {
+    await connectWithTask();
+    const before = await cursor();
+    const { changes } = await pullAll({ after: 0, limit: 500 });
+    const echo = changes.find(({ table }) => table === "task");
+    vi.mocked(server.pullChanges).mockResolvedValueOnce({
+      changes: [
+        {
+          seq: before + 1,
+          table: "task",
+          row: { ...echo?.row, id: documentTaskId(9) },
+        },
+      ],
+      cursor: before + 1,
+      reached: before + 1,
+      more: false,
+    });
+
+    await renamedElsewhere("Renamed elsewhere");
+
+    await until(async () => (await cursor()) === before + 1);
+    expect(bed.logger.messages("info")).toContain(
+      "a pulled task is not on this Mac, it is skipped",
+    );
+  });
+
+  it("applies the same rows again without change when its cursor was lost after applying them", async () => {
+    await connectWithTask();
+    const save = organisations.save.bind(organisations);
+    vi.spyOn(organisations, "save").mockRejectedValueOnce(
+      new Error("the host stopped"),
+    );
+    const before = await cursor();
+
+    await renamedElsewhere("Renamed elsewhere");
+    await until(async () => (await title()) === "Renamed elsewhere");
+    vi.mocked(organisations.save).mockImplementation(save);
+    await engine.wake();
+
+    expect(await title()).toBe("Renamed elsewhere");
+    expect(await cursor()).toBeGreaterThan(before);
+  });
+
+  it("pulls once after it opens its socket again on a wake, with no poke past its cursor", async () => {
+    await connectWithTask();
+    bed.module.get(SyncPokeService).close();
+    await renamedElsewhere("Renamed while asleep");
+    vi.mocked(server.watchPokes).mockImplementation((listener) => {
+      sockets.push(listener);
+      return Promise.resolve({ close: () => undefined });
+    });
+
+    await bed.module.get(CommandBus).execute(new WakeSyncCommand());
+
+    await until(async () => (await title()) === "Renamed while asleep");
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("counts in the sync status each pull that brought rows of its member, for the page to read its lists again", async () => {
+    await connectWithTask();
+    const statuses = bed.module.get(SyncStatusService);
+    const before = (await statuses.current()).pulled;
+
+    await renamedElsewhere("Renamed elsewhere");
+
+    await until(async () => (await statuses.current()).pulled > before);
+    expect((await statuses.current()).pulled).toBe(before + 1);
+  });
+
+  it.each(["signed-out", "lost"] as const)(
+    "opens its socket again through the check a socket closed as %s asks for",
+    async (why: PokeClosure) => {
+      await connectWithTask();
+      const check = vi.spyOn(server, "check");
+
+      sockets.at(-1)?.closed(why);
+
+      await until(() => Promise.resolve(sockets.length === 2));
+      expect(check).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["refused", "unreachable"] as const)(
+    "leaves a socket closed as %s closed until the next trigger",
+    async (why: PokeClosure) => {
+      await connectWithTask();
+      const check = vi.spyOn(server, "check");
+
+      sockets.at(-1)?.closed(why);
+      const before = sockets.length;
+      await engine.wake();
+
+      expect([check.mock.calls.length, before, sockets.length]).toEqual([
+        0, 1, 2,
+      ]);
+    },
+  );
+
+  it("leaves a socket its check reopened closed when it drops again before a change, until the next trigger", async () => {
+    await connectWithTask();
+    const check = vi.spyOn(server, "check");
+    sockets.at(-1)?.closed("lost");
+    await until(() => Promise.resolve(sockets.length === 2));
+
+    sockets.at(-1)?.closed("lost");
+    const before = sockets.length;
+    await engine.wake();
+
+    expect([check.mock.calls.length, before, sockets.length]).toEqual([
+      1, 2, 3,
+    ]);
+  });
+
+  it("closes its poke socket once the app is solo again", async () => {
+    await connectWithTask();
+    const close = vi.spyOn(bed.module.get(SyncPokeService), "close");
+
+    await server.disconnect();
+    await engine.wake();
+
+    expect(close).toHaveBeenCalled();
+  });
+});
+
+const THEIR_THREAD = "0193f5a0-7c1e-7a00-8000-0000000000b1";
+
+function pageOf(
+  after: number,
+  rows: readonly Omit<SyncChange, "seq">[],
+): PullResult {
+  const changes = rows.map((change, index) => ({
+    ...change,
+    seq: after + index + 1,
+  }));
+  const last = after + rows.length;
+  return { changes, cursor: last, reached: last, more: false };
+}
+
+function theirTask(
+  change: Partial<Record<string, unknown>> = {},
+): Record<string, unknown> {
+  return {
+    id: THEIR_TASK,
+    owner: GRACE,
+    visibility: "organization",
+    createdAt: "2026-11-01T09:00:00.000Z",
+    updatedAt: "2026-11-02T09:00:00.000Z",
+    deletedAt: null,
+    title: "Their task",
+    repoName: "verdikt",
+    branch: "feat/theirs",
+    archivedAt: null,
+    ...change,
+  };
+}
+
+function theirThread(
+  taskId: string = documentTaskId(1),
+): Record<string, unknown> {
+  return {
+    id: THEIR_THREAD,
+    owner: GRACE,
+    visibility: "organization",
+    createdAt: "2026-11-02T09:00:00.000Z",
+    updatedAt: "2026-11-02T09:00:00.000Z",
+    deletedAt: null,
+    taskId,
+    path: "plan.md",
+    anchor: { unit: "block", exact: "the plan", prefix: null, suffix: null },
+    resolvedAt: null,
+    resolvedBy: null,
+  };
+}
+
+const THEIR_DOCUMENT = "0193f5a0-7c1e-7a00-8000-0000000000c1";
+
+function theirDocument(): Record<string, unknown> {
+  return {
+    id: THEIR_DOCUMENT,
+    owner: GRACE,
+    visibility: "organization",
+    createdAt: "2026-11-02T09:00:00.000Z",
+    updatedAt: "2026-11-02T09:00:00.000Z",
+    deletedAt: null,
+    taskId: THEIR_TASK,
+    path: "plan.md",
+    contentHash: "hash-plan",
+    size: 12,
+  };
+}
+
+function pageOfOne(all: PullResult): PullResult {
+  const [first] = all.changes;
+  if (first === undefined) {
+    return all;
+  }
+  return {
+    changes: [first],
+    cursor: first.seq,
+    reached: all.reached,
+    more: all.changes.length > 1,
+  };
+}

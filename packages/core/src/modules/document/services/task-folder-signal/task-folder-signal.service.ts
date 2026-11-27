@@ -1,0 +1,86 @@
+import { Injectable } from "@nestjs/common";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  type TaskState,
+  TaskService,
+} from "@repo/core/modules/task/task.service";
+
+export interface TaskFolderSignalHandler {
+  rescan(taskId: string): Promise<void>;
+  turnOff(taskId: string): Promise<void>;
+}
+
+interface StateCheck {
+  turnedOff: boolean;
+}
+
+@Injectable()
+export class TaskFolderSignalService {
+  private readonly handlers: TaskFolderSignalHandler[] = [];
+  private readonly checks = new Map<string, Set<StateCheck>>();
+  private readonly logger: LoggerPort;
+
+  public constructor(
+    private readonly tasks: TaskService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "document" });
+  }
+
+  public handle(handler: TaskFolderSignalHandler): void {
+    this.handlers.push(handler);
+  }
+
+  public async whenOn(
+    taskId: string,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    const check = this.checking(taskId);
+    const state = await this.stateOf(taskId);
+    this.checked(taskId, check);
+    if (state === "on" && !check.turnedOff) {
+      await work();
+    }
+  }
+
+  public rescan(taskId: string): Promise<void> {
+    return this.whenOn(taskId, async () => {
+      await Promise.all(this.handlers.map((handler) => handler.rescan(taskId)));
+    });
+  }
+
+  public async turnOff(taskId: string): Promise<void> {
+    for (const check of this.checks.get(taskId) ?? []) {
+      check.turnedOff = true;
+    }
+    await Promise.all(this.handlers.map((handler) => handler.turnOff(taskId)));
+  }
+
+  private checking(taskId: string): StateCheck {
+    const check: StateCheck = { turnedOff: false };
+    const checks = this.checks.get(taskId) ?? new Set<StateCheck>();
+    checks.add(check);
+    this.checks.set(taskId, checks);
+    return check;
+  }
+
+  private checked(taskId: string, check: StateCheck): void {
+    const checks = this.checks.get(taskId) ?? null;
+    checks?.delete(check);
+    if (checks?.size === 0) {
+      this.checks.delete(taskId);
+    }
+  }
+
+  private async stateOf(taskId: string): Promise<TaskState | null> {
+    try {
+      return await this.tasks.stateOf(taskId);
+    } catch (error) {
+      this.logger.error("the state of a task could not be read", {
+        err: error,
+      });
+      return null;
+    }
+  }
+}

@@ -1,0 +1,23 @@
+import type { DatabaseDialectPort } from "@repo/core/modules/database/adapters/database-dialect/database-dialect.port";
+import { SqliteDatabaseDialectAdapter } from "@repo/core/modules/database/adapters/database-dialect/sqlite-database-dialect.adapter";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import type { DatabaseKind } from "@repo/db/table-columns/table-columns";
+import type { Dialect } from "kysely";
+
+export class InMemoryDatabaseDialectAdapter implements DatabaseDialectPort {
+  public readonly kind: DatabaseKind = "sqlite";
+
+  readonly #sqlite = new SqliteDatabaseDialectAdapter({ filename: ":memory:" });
+
+  public createDialect(logger: LoggerPort): Dialect {
+    return this.#sqlite.createDialect(logger);
+  }
+
+  public backUpBeforeMigrating(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
+
+  public assertRoomToMigrate(): Promise<void> {
+    return Promise.resolve();
+  }
+}

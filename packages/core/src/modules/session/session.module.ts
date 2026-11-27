@@ -1,0 +1,115 @@
+import { dirname, join } from "node:path";
+
+import { Module } from "@nestjs/common";
+import { CoreClaudeCodeModule } from "@repo/core/modules/claude-code/claude-code.module";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import {
+  CONVERSATION_STORE_PORT,
+  type ConversationStorePort,
+} from "@repo/core/modules/session/adapters/conversation-store/conversation-store.port";
+import { FileConversationStoreAdapter } from "@repo/core/modules/session/adapters/conversation-store/file-conversation-store.adapter";
+import { InMemoryConversationStoreAdapter } from "@repo/core/modules/session/adapters/conversation-store/in-memory-conversation-store.adapter";
+import { FakeHookReceiverAdapter } from "@repo/core/modules/session/adapters/hook-receiver/fake-hook-receiver.adapter";
+import {
+  HOOK_RECEIVER_PORT,
+  type HookReceiverPort,
+} from "@repo/core/modules/session/adapters/hook-receiver/hook-receiver.port";
+import { NodeHttpHookReceiverAdapter } from "@repo/core/modules/session/adapters/hook-receiver/node-http-hook-receiver.adapter";
+import { ArchiveSessionCommandHandler } from "@repo/core/modules/session/commands/archive-session/archive-session.command-handler";
+import { CreateSessionCommandHandler } from "@repo/core/modules/session/commands/create-session/create-session.command-handler";
+import { MarkSessionUnreadCommandHandler } from "@repo/core/modules/session/commands/mark-session-unread/mark-session-unread.command-handler";
+import { RenameSessionCommandHandler } from "@repo/core/modules/session/commands/rename-session/rename-session.command-handler";
+import { TurnSessionCommandHandler } from "@repo/core/modules/session/commands/turn-session/turn-session.command-handler";
+import { ViewSessionCommandHandler } from "@repo/core/modules/session/commands/view-session/view-session.command-handler";
+import { SessionEventRepository } from "@repo/core/modules/session/database/session-event/session-event.repository";
+import { SESSION_EVENT_REPOSITORY } from "@repo/core/modules/session/database/session-event/session-event.repository.port";
+import { SessionScreenRepository } from "@repo/core/modules/session/database/session-screen/session-screen.repository";
+import { SESSION_SCREEN_REPOSITORY } from "@repo/core/modules/session/database/session-screen/session-screen.repository.port";
+import { SESSION_DB } from "@repo/core/modules/session/database/session.tables";
+import { SessionRepository } from "@repo/core/modules/session/database/session/session.repository";
+import { SESSION_REPOSITORY } from "@repo/core/modules/session/database/session/session.repository.port";
+import { ConversationFileDomainService } from "@repo/core/modules/session/domain/services/conversation-file/conversation-file.domain-service";
+import { SessionEventPayloadDomainService } from "@repo/core/modules/session/domain/services/session-event-payload/session-event-payload.domain-service";
+import { SessionStartDomainService } from "@repo/core/modules/session/domain/services/session-start/session-start.domain-service";
+import { SessionStatusDomainService } from "@repo/core/modules/session/domain/services/session-status/session-status.domain-service";
+import { GetAgentInstructionQueryHandler } from "@repo/core/modules/session/queries/get-agent-instruction/get-agent-instruction.query-handler";
+import { GetSessionScreenQueryHandler } from "@repo/core/modules/session/queries/get-session-screen/get-session-screen.query-handler";
+import { SessionConversationService } from "@repo/core/modules/session/services/session-conversation/session-conversation.service";
+import {
+  DEFAULT_SESSION_EVENT_LOG_LIMITS,
+  SESSION_EVENT_LOG_LIMITS,
+} from "@repo/core/modules/session/services/session-event-log/session-event-log.config";
+import { SessionEventLogService } from "@repo/core/modules/session/services/session-event-log/session-event-log.service";
+import { SessionHooksService } from "@repo/core/modules/session/services/session-hooks/session-hooks.service";
+import { SessionPromptService } from "@repo/core/modules/session/services/session-prompt/session-prompt.service";
+import { SessionScreenService } from "@repo/core/modules/session/services/session-screen/session-screen.service";
+import {
+  DEFAULT_STATUS_REPORT_TIMINGS,
+  STATUS_REPORT_TIMINGS,
+} from "@repo/core/modules/session/services/session-status-report/session-status-report.config";
+import { SessionStatusReportService } from "@repo/core/modules/session/services/session-status-report/session-status-report.service";
+import { SessionStatusService } from "@repo/core/modules/session/services/session-status/session-status.service";
+import { SessionTitleService } from "@repo/core/modules/session/services/session-title/session-title.service";
+import { SessionWriteService } from "@repo/core/modules/session/services/session-write/session-write.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+
+@Module({
+  imports: [CoreClaudeCodeModule],
+  providers: [
+    CoreDatabaseModule.provideTables(SESSION_DB),
+    { provide: SESSION_REPOSITORY, useClass: SessionRepository },
+    { provide: SESSION_EVENT_REPOSITORY, useClass: SessionEventRepository },
+    { provide: SESSION_SCREEN_REPOSITORY, useClass: SessionScreenRepository },
+    {
+      provide: SESSION_EVENT_LOG_LIMITS,
+      useValue: DEFAULT_SESSION_EVENT_LOG_LIMITS,
+    },
+    {
+      provide: STATUS_REPORT_TIMINGS,
+      useValue: DEFAULT_STATUS_REPORT_TIMINGS,
+    },
+    {
+      provide: HOOK_RECEIVER_PORT,
+      useFactory: (config: CoreConfigService): HookReceiverPort =>
+        config.getAdapterMode() === "fake"
+          ? new FakeHookReceiverAdapter()
+          : new NodeHttpHookReceiverAdapter(),
+      inject: [CoreConfigService],
+    },
+    {
+      provide: CONVERSATION_STORE_PORT,
+      useFactory: (config: CoreConfigService): ConversationStorePort =>
+        config.getAdapterMode() === "fake"
+          ? new InMemoryConversationStoreAdapter()
+          : new FileConversationStoreAdapter({
+              root: join(dirname(config.getSqlitePath()), "conversations"),
+            }),
+      inject: [CoreConfigService],
+    },
+    ConversationFileDomainService,
+    SessionStartDomainService,
+    SessionStatusDomainService,
+    SessionEventPayloadDomainService,
+    SessionWriteService,
+    SessionEventLogService,
+    SessionStatusService,
+    SessionConversationService,
+    SessionTitleService,
+    SessionPromptService,
+    SessionStatusReportService,
+    SessionHooksService,
+    SessionScreenService,
+    SessionService,
+    CreateSessionCommandHandler,
+    RenameSessionCommandHandler,
+    TurnSessionCommandHandler,
+    ViewSessionCommandHandler,
+    GetAgentInstructionQueryHandler,
+    GetSessionScreenQueryHandler,
+    MarkSessionUnreadCommandHandler,
+    ArchiveSessionCommandHandler,
+  ],
+  exports: [SessionService],
+})
+export class CoreSessionModule {}

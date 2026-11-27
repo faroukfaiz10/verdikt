@@ -1,0 +1,259 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { Inject, Injectable } from "@nestjs/common";
+import { EventBus } from "@nestjs/cqrs";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  CONVERSATION_STORE_PORT,
+  type ConversationPlace,
+  type ConversationStorePort,
+  type PutBackConversation,
+} from "@repo/core/modules/session/adapters/conversation-store/conversation-store.port";
+import { ConversationFileDomainService } from "@repo/core/modules/session/domain/services/conversation-file/conversation-file.domain-service";
+import { ConversationKeptEvent } from "@repo/core/modules/session/domain/session/conversation-kept.event";
+import type { SessionAggregate } from "@repo/core/modules/session/domain/session/session.aggregate";
+import {
+  type QueuedSession,
+  SessionWriteService,
+} from "@repo/core/modules/session/services/session-write/session-write.service";
+import { ShellEnvironmentService } from "@repo/core/modules/shell-environment/shell-environment.service";
+
+const COPY_EVERY_MS = 5 * 60 * 1000;
+const CLAUDE_FOLDER = ".claude";
+const PROJECTS_FOLDER = "projects";
+
+interface Followed {
+  taskId: string;
+  place: ConversationPlace;
+}
+
+interface Copying {
+  done: Promise<void>;
+  again: Followed | null;
+}
+
+function takeAgain(copying: Copying): Followed | null {
+  const { again } = copying;
+  copying.again = null;
+  return again;
+}
+
+@Injectable()
+export class SessionConversationService {
+  private readonly logger: LoggerPort;
+  private readonly places = new Map<string, Followed>();
+  private readonly copiedAt = new Map<string, number>();
+  private readonly copying = new Map<string, Copying>();
+  private readonly missing = new Set<string>();
+  private quitting = false;
+
+  public constructor(
+    @Inject(CONVERSATION_STORE_PORT)
+    private readonly store: ConversationStorePort,
+    private readonly files: ConversationFileDomainService,
+    private readonly writer: SessionWriteService,
+    private readonly shellEnvironment: ShellEnvironmentService,
+    private readonly clock: ClockService,
+    private readonly events: EventBus,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "session-conversation" });
+  }
+
+  public async located(
+    queued: QueuedSession,
+    { taskId, place }: Followed,
+  ): Promise<void> {
+    const { sessionId } = queued;
+    const known = this.places.get(sessionId)?.place ?? null;
+    if (
+      known?.file === place.file &&
+      known.conversationId === place.conversationId
+    ) {
+      return;
+    }
+    try {
+      if (!(await this.isAccepted(place))) {
+        this.logger.warn(
+          "a conversation file outside Claude Code's projects was ignored",
+          {
+            sessionId,
+            file: place.file,
+          },
+        );
+        return;
+      }
+      this.places.set(sessionId, { taskId, place });
+      await this.writer.write(queued, (session, at) =>
+        session.locate(place.file, at),
+      );
+    } catch (error) {
+      this.logger.warn("the conversation file of a session was not kept", {
+        sessionId,
+        err: error,
+      });
+    }
+  }
+
+  public replied(sessionId: string): void {
+    const followed = this.places.get(sessionId) ?? null;
+    const copiedAt = this.copiedAt.get(sessionId) ?? null;
+    if (
+      followed !== null &&
+      (copiedAt === null ||
+        this.clock.now().getTime() - copiedAt >= COPY_EVERY_MS)
+    ) {
+      this.copy(sessionId, followed);
+    }
+  }
+
+  public stopped(sessionId: string): void {
+    const followed = this.places.get(sessionId) ?? null;
+    if (followed === null) {
+      return;
+    }
+    this.places.delete(sessionId);
+    this.copy(sessionId, followed);
+  }
+
+  public async ready(session: SessionAggregate): Promise<boolean> {
+    const file = session.conversationFile;
+    if (file === null) {
+      return true;
+    }
+    await this.copying.get(session.id)?.done;
+    const verdict = await this.putBack(session, {
+      conversationId: session.conversationId,
+      file,
+    });
+    if (verdict === "no-copy") {
+      this.missing.add(session.id);
+      return false;
+    }
+    this.missing.delete(session.id);
+    return true;
+  }
+
+  public isMissing(sessionId: string): boolean {
+    return this.missing.has(sessionId);
+  }
+
+  public async quit(timeoutMs: number): Promise<void> {
+    this.quitting = true;
+    for (const [sessionId, followed] of this.places) {
+      this.copy(sessionId, followed);
+    }
+    const copies = [...this.copying.values()].map((copying) => copying.done);
+    if (copies.length === 0) {
+      return;
+    }
+    const { promise: late, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, timeoutMs);
+    try {
+      await Promise.race([Promise.all(copies), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async putBack(
+    session: SessionAggregate,
+    place: ConversationPlace,
+  ): Promise<PutBackConversation> {
+    try {
+      const verdict = await this.store.putBack(session.id, place);
+      if (verdict === "put-back") {
+        this.logger.info(
+          "a conversation Claude Code had cleared was put back",
+          {
+            sessionId: session.id,
+          },
+        );
+      }
+      return verdict;
+    } catch (error) {
+      this.logger.error("a conversation could not be put back", {
+        sessionId: session.id,
+        err: error,
+      });
+      return "no-copy";
+    }
+  }
+
+  private copy(sessionId: string, followed: Followed): void {
+    const running = this.copying.get(sessionId) ?? null;
+    if (running !== null) {
+      running.again = followed;
+      return;
+    }
+    const copying: Copying = { done: Promise.resolve(), again: null };
+    this.copying.set(sessionId, copying);
+    copying.done = this.copyInTurn(sessionId, { followed, copying });
+  }
+
+  private async copyInTurn(
+    sessionId: string,
+    { followed, copying }: { followed: Followed; copying: Copying },
+  ): Promise<void> {
+    let next: Followed | null = followed;
+    while (next !== null) {
+      await this.keep(sessionId, next);
+      next = takeAgain(copying);
+    }
+    this.copying.delete(sessionId);
+  }
+
+  private async keep(
+    sessionId: string,
+    { taskId, place }: Followed,
+  ): Promise<void> {
+    const at = this.clock.now();
+    try {
+      const kept = await this.store.keep(sessionId, { place, at });
+      if (kept === "kept" || kept === "unchanged") {
+        this.copiedAt.set(sessionId, at.getTime());
+        if (kept === "kept" && !this.quitting) {
+          this.events.publish(
+            new ConversationKeptEvent(
+              taskId,
+              sessionId,
+              place.conversationId,
+              place.file,
+            ),
+          );
+        }
+      } else {
+        this.logger.warn("the conversation of a session was not copied", {
+          sessionId,
+          reason: kept,
+        });
+      }
+    } catch (error) {
+      this.logger.error("the conversation of a session could not be copied", {
+        sessionId,
+        err: error,
+      });
+    }
+  }
+
+  private async isAccepted(place: ConversationPlace): Promise<boolean> {
+    const projects = join(this.configFolder(), PROJECTS_FOLDER);
+    const real = await this.store.realPath(projects);
+    return this.files.accepts(place.file, {
+      conversationId: place.conversationId,
+      projectsFolders:
+        real === null || real === projects ? [projects] : [projects, real],
+    });
+  }
+
+  private configFolder(): string {
+    const env = this.shellEnvironment.agentEnvironment({});
+    const configured = env.CLAUDE_CONFIG_DIR ?? "";
+    return configured === ""
+      ? join(env.HOME ?? homedir(), CLAUDE_FOLDER)
+      : configured;
+  }
+}

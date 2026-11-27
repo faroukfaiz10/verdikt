@@ -1,0 +1,268 @@
+import { SessionStartDomainService } from "@repo/core/modules/session/domain/services/session-start/session-start.domain-service";
+import { AGENT_INSTRUCTION } from "@repo/core/modules/session/domain/session/agent-instruction.catalog";
+import {
+  SessionAggregate,
+  type SessionChoices,
+} from "@repo/core/modules/session/domain/session/session.aggregate";
+import { describe, expect, it } from "vitest";
+
+const CONVERSATION = "4b1f6c1e-2c4d-4e5f-8a9b-0c1d2e3f4a5b";
+const AT = new Date("2026-11-16T10:00:00.000Z");
+const HOOKS = "http://127.0.0.1:53124";
+const EVENTS = [
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PermissionRequest",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Notification",
+  "Elicitation",
+  "Stop",
+  "StopFailure",
+  "SessionEnd",
+];
+
+function session(
+  choices: Partial<SessionChoices> = {},
+  prompt = "Fix the login",
+): SessionAggregate {
+  return SessionAggregate.create({
+    id: "0190a3c2-7b1e-7c00-9000-000000000001",
+    taskId: "0190a3c2-7b1e-7c00-8000-000000000001",
+    conversationId: CONVERSATION,
+    prompt,
+    model: "opus",
+    effort: "high",
+    permissionMode: "own",
+    fastMode: false,
+    at: AT,
+    ...choices,
+  });
+}
+
+const builder = new SessionStartDomainService();
+
+describe("SessionStartDomainService", () => {
+  it("imposes the conversation's id on a first start, and gives the prompt last, after --", () => {
+    expect(
+      builder.argumentsOf(session(), {
+        effort: "high",
+        fastMode: false,
+        hooksUrl: null,
+        theme: null,
+      }),
+    ).toEqual([
+      "--session-id",
+      CONVERSATION,
+      "--model",
+      "opus",
+      "--effort",
+      "high",
+      "--append-system-prompt",
+      AGENT_INSTRUCTION,
+      "--",
+      "Fix the login",
+    ]);
+  });
+
+  it("resumes the conversation once a start went through, with the same choices and no prompt", () => {
+    const started = session({ permissionMode: "ask" });
+    started.start(AT);
+
+    expect(
+      builder.argumentsOf(started, {
+        effort: "max",
+        fastMode: true,
+        hooksUrl: null,
+        theme: null,
+      }),
+    ).toEqual([
+      "--resume",
+      CONVERSATION,
+      "--permission-mode",
+      "default",
+      "--model",
+      "opus",
+      "--effort",
+      "max",
+      "--settings",
+      '{"fastMode":true}',
+      "--append-system-prompt",
+      AGENT_INSTRUCTION,
+    ]);
+  });
+
+  it.each([
+    ["own", []],
+    ["ask", ["--permission-mode", "default"]],
+    ["accept-edits", ["--permission-mode", "acceptEdits"]],
+    ["auto", ["--permission-mode", "auto"]],
+    ["full-access", ["--permission-mode", "bypassPermissions"]],
+  ] as const)(
+    "passes the permission mode %s as %j",
+    (permissionMode, flags) => {
+      const args = builder.argumentsOf(session({ permissionMode }), {
+        effort: null,
+        fastMode: false,
+        hooksUrl: null,
+        theme: null,
+      });
+
+      expect(args.slice(2, -6)).toEqual(flags);
+    },
+  );
+
+  it("leaves --effort out when the installation accepts no effort", () => {
+    const args = builder.argumentsOf(session({ model: "haiku" }), {
+      effort: null,
+      fastMode: false,
+      hooksUrl: null,
+      theme: null,
+    });
+
+    expect(args).not.toContain("--effort");
+    expect(args).toEqual([
+      "--session-id",
+      CONVERSATION,
+      "--model",
+      "haiku",
+      "--append-system-prompt",
+      AGENT_INSTRUCTION,
+      "--",
+      "Fix the login",
+    ]);
+  });
+
+  it("passes one --settings for the fast mode only when it is accepted", () => {
+    const fast = builder.argumentsOf(session({ fastMode: true }), {
+      effort: "high",
+      fastMode: true,
+      hooksUrl: null,
+      theme: null,
+    });
+    const refused = builder.argumentsOf(session({ fastMode: true }), {
+      effort: "high",
+      fastMode: false,
+      hooksUrl: null,
+      theme: null,
+    });
+
+    expect(fast.filter((arg) => arg === "--settings")).toHaveLength(1);
+    expect(fast[fast.indexOf("--settings") + 1]).toBe('{"fastMode":true}');
+    expect(refused).not.toContain("--settings");
+  });
+
+  it("passes the theme it is given in the one --settings, and none when it is given none", () => {
+    const themed = builder.argumentsOf(session(), {
+      effort: "high",
+      fastMode: true,
+      hooksUrl: null,
+      theme: "auto",
+    });
+    const plain = builder.argumentsOf(session(), {
+      effort: "high",
+      fastMode: false,
+      hooksUrl: null,
+      theme: null,
+    });
+
+    expect(themed.filter((arg) => arg === "--settings")).toHaveLength(1);
+    expect(themed[themed.indexOf("--settings") + 1]).toBe(
+      '{"fastMode":true,"theme":"auto"}',
+    );
+    expect(plain).not.toContain("--settings");
+  });
+
+  it("declares the ten hooks in the one --settings, each posting to its own path with the token read from the environment", () => {
+    const args = builder.argumentsOf(session(), {
+      effort: "high",
+      fastMode: true,
+      hooksUrl: HOOKS,
+      theme: null,
+    });
+
+    expect(args.filter((arg) => arg === "--settings")).toHaveLength(1);
+    const settings: unknown = JSON.parse(
+      args[args.indexOf("--settings") + 1] ?? "",
+    );
+    expect(settings).toEqual({
+      fastMode: true,
+      hooks: Object.fromEntries(
+        EVENTS.map((event) => [
+          event,
+          [
+            {
+              hooks: [
+                {
+                  type: "http",
+                  url: `${HOOKS}/hook/${event}`,
+                  headers: { Authorization: "Bearer $VERDIKT_HOOK_TOKEN" },
+                  allowedEnvVars: ["VERDIKT_HOOK_TOKEN"],
+                  timeout: 2,
+                },
+              ],
+            },
+          ],
+        ]),
+      ),
+    });
+  });
+
+  it("leaves the fast mode out of the hooks' --settings when it is not accepted", () => {
+    const args = builder.argumentsOf(session({ fastMode: true }), {
+      effort: "high",
+      fastMode: false,
+      hooksUrl: HOOKS,
+      theme: null,
+    });
+
+    const settings: unknown = JSON.parse(
+      args[args.indexOf("--settings") + 1] ?? "",
+    );
+    expect(settings).not.toHaveProperty("fastMode");
+    expect(settings).toHaveProperty("hooks.Stop");
+  });
+
+  it("appends the agent instruction after the one --settings, before --, on a first start and on a resume", () => {
+    const options = {
+      effort: "high",
+      fastMode: true,
+      hooksUrl: HOOKS,
+      theme: null,
+    } as const;
+    const first = builder.argumentsOf(session(), options);
+    const started = session();
+    started.start(AT);
+    const resumed = builder.argumentsOf(started, options);
+
+    expect(first.slice(-5, -2)).toEqual([
+      first[first.indexOf("--settings") + 1],
+      "--append-system-prompt",
+      AGENT_INSTRUCTION,
+    ]);
+    expect(first.slice(-2)).toEqual(["--", "Fix the login"]);
+    expect(resumed.slice(-3)).toEqual([
+      resumed[resumed.indexOf("--settings") + 1],
+      "--append-system-prompt",
+      AGENT_INSTRUCTION,
+    ]);
+    expect(
+      [first, resumed].map(
+        (args) => args.filter((arg) => arg === "--append-system-prompt").length,
+      ),
+    ).toEqual([1, 1]);
+  });
+
+  it("keeps a prompt that starts with a dash after --, whole", () => {
+    const prompt = "--help me\n\n- first\n- second";
+
+    const args = builder.argumentsOf(session({}, prompt), {
+      effort: "high",
+      fastMode: false,
+      hooksUrl: null,
+      theme: null,
+    });
+
+    expect(args.slice(-2)).toEqual(["--", prompt]);
+  });
+});

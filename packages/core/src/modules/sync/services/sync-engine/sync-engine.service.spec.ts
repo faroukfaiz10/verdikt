@@ -1,0 +1,997 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { CommentService } from "@repo/core/modules/comment/comment.service";
+import {
+  PreferenceService,
+  type WriteIdentity,
+} from "@repo/core/modules/preference/preference.service";
+import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
+import type {
+  PushAnswer,
+  PushBatch,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import {
+  ServerSessionEndedException,
+  ServerTooManyAttemptsException,
+  ServerUnreachableException,
+} from "@repo/core/modules/server/domain/server/server.exceptions";
+import { CoreServerModule } from "@repo/core/modules/server/server.module";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import {
+  SYNC_ORGANISATION_REPOSITORY,
+  type SyncOrganisationRepositoryPort,
+} from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
+import type { SyncOrganisationAggregate } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.aggregate";
+import { SyncEngineService } from "@repo/core/modules/sync/services/sync-engine/sync-engine.service";
+import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
+import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
+import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import {
+  resolveTheirThread,
+  writeCommentThread,
+} from "@repo/core/test-utils/comment-testing";
+import {
+  bootDocuments,
+  type DocumentBed,
+  documentTaskId,
+} from "@repo/core/test-utils/document-testing";
+import { withoutComputerName } from "@repo/core/test-utils/server-testing";
+import {
+  retitleTask,
+  seedArchivedTasks,
+} from "@repo/core/test-utils/sync-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const OPEN = {
+  encrypt: (plain: string) => Promise.resolve(plain),
+  decrypt: (cipher: string) => Promise.resolve(cipher),
+};
+
+const EMAIL = "alex@northwind.dev";
+const NORTHWIND_ID = "0193f5a0-7c1e-7a00-8000-000000000001";
+const CONTOSO_ID = "0193f5a0-7c1e-7a00-8000-000000000002";
+
+function scriptOf(organisationId: string | null): string {
+  return JSON.stringify({
+    answers: "ok",
+    organisation: "Northwind",
+    organisationId,
+    release: "0.1.0",
+    protocol: 1,
+    appFloor: { protocol: 1, release: "0.1.0" },
+    accounts: [{ email: EMAIL, password: "pw", role: "member" }],
+  });
+}
+
+function identityOf(
+  organisation: SyncOrganisationAggregate | null,
+): WriteIdentity | null {
+  return organisation === null
+    ? null
+    : { orgId: organisation.orgId, owner: organisation.owner };
+}
+
+type Pusher = (
+  batch: PushBatch,
+  server: (batch: PushBatch) => Promise<PushAnswer>,
+) => Promise<PushAnswer>;
+
+const MIB = 1024 * 1024;
+
+function seededTaskId(index: number): string {
+  return `0190a3c2-7b1e-7c00-8000-00000a${String(index).padStart(6, "0")}`;
+}
+
+function rowsOf(batches: readonly PushBatch[], name: string): string[] {
+  return batches.flatMap(({ mutations }) =>
+    mutations
+      .filter((mutation) => mutation.name === name)
+      .map(({ args }) => String(args.id)),
+  );
+}
+
+function idsOf(batches: readonly PushBatch[]): number[][] {
+  return batches.map(({ mutations }) => mutations.map(({ id }) => id));
+}
+
+function answeredEach(
+  outcomeOf: (index: number) => "applied" | "already-applied" | "refused",
+): Pusher {
+  return ({ mutations }) =>
+    Promise.resolve({
+      kind: "pushed",
+      lastMutationId: mutations.at(-1)?.id ?? 0,
+      results: mutations.map(({ id }, index) => ({
+        id,
+        outcome: outcomeOf(index),
+        code: outcomeOf(index) === "refused" ? "SYNC.INVALID_ARGUMENTS" : null,
+      })),
+    });
+}
+
+function commentId(index: number): string {
+  return `0190a3c2-7b1e-7c00-8000-0000000c${String(index).padStart(4, "0")}`;
+}
+
+describe("SyncEngineService", () => {
+  let directory: string;
+  let scriptFile: string;
+  let bed: DocumentBed;
+  let engine: SyncEngineService;
+  let server: ServerService;
+  let tasks: TaskService;
+  let comments: CommentService;
+  let preferences: PreferenceService;
+  let organisations: SyncOrganisationRepositoryPort;
+  let statuses: SyncStatusService;
+  let member: WriteIdentity = { orgId: "", owner: "" };
+  let pusher: Pusher | null;
+  let attempts: PushBatch[];
+  let applied: PushBatch[];
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-sync-engine-"));
+    scriptFile = join(directory, "test-server.json");
+    await writeFile(scriptFile, scriptOf(NORTHWIND_ID));
+    bed = await bootDocuments({
+      env: { VERDIKT_APP_VERSION: "0.1.0" },
+      imports: [
+        CoreSecretStoreModule.forRoot({ cipher: OPEN }),
+        CoreServerModule.forRoot({ scriptFile }),
+        CoreSyncModule.forRoot({ scriptFile: null }),
+      ],
+      overrides: withoutComputerName(),
+    });
+    engine = bed.module.get(SyncEngineService);
+    server = bed.module.get(ServerService);
+    tasks = bed.module.get(TaskService);
+    comments = bed.module.get(CommentService);
+    preferences = bed.module.get(PreferenceService);
+    organisations = bed.module.get<symbol, SyncOrganisationRepositoryPort>(
+      SYNC_ORGANISATION_REPOSITORY,
+    );
+    statuses = bed.module.get(SyncStatusService);
+    pusher = null;
+    attempts = [];
+    applied = [];
+    const toServer = server.pushMutations.bind(server);
+    const recorded = async (batch: PushBatch): Promise<PushAnswer> => {
+      const answer = await toServer(batch);
+      if (answer.kind === "pushed") {
+        applied.push(batch);
+      }
+      return answer;
+    };
+    vi.spyOn(server, "pushMutations").mockImplementation((batch) => {
+      attempts.push(batch);
+      return pusher === null ? recorded(batch) : pusher(batch, recorded);
+    });
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function connect(): Promise<void> {
+    await server.connect({
+      server: "https://verdikt.northwind.dev",
+      email: EMAIL,
+      password: "pw",
+    });
+    const membership = await server.membership();
+    member = {
+      orgId: membership?.organisationId ?? "",
+      owner: membership?.memberId ?? "",
+    };
+    await engine.wake();
+  }
+
+  async function seedTasks(
+    count: number,
+    titleOf: (index: number) => string = (index) => `Task ${index}`,
+  ): Promise<string[]> {
+    const { orgId, owner } = await preferences.writeIdentity(bed.clock.now());
+    const start = bed.clock.now().getTime() - count;
+    const ids = Array.from({ length: count }, (_id, index) =>
+      seededTaskId(index),
+    );
+    await seedArchivedTasks(
+      bed.module,
+      ids.map((id, index) => ({
+        id,
+        orgId,
+        owner,
+        title: titleOf(index),
+        at: new Date(start + index),
+      })),
+    );
+    return ids;
+  }
+
+  async function shownState(): Promise<string> {
+    await statuses.refresh();
+    const { status } = await statuses.current();
+    return status.state;
+  }
+
+  async function disconnect(): Promise<void> {
+    await server.disconnect();
+    await engine.wake();
+  }
+
+  it("attaches to the organisation once connected, restamps what was written solo and uploads it in order: tasks, threads, comments, documents", async () => {
+    await bed.createTask({ index: 1, title: "Fix the login" });
+    await bed.createTask({ index: 2, title: "Ship the export" });
+    await writeCommentThread(bed.commands, {
+      threadId: commentId(10),
+      taskId: documentTaskId(1),
+      path: ".verdikt/tasks/fix-the-login/plan.md",
+      commentIds: [commentId(11), commentId(12)],
+    });
+
+    await connect();
+
+    const attached = await organisations.findAttached();
+    expect(identityOf(attached)).toEqual(member);
+    expect(attached?.stage).toBe("live");
+    expect(attached?.lastMutationId).toBe(7);
+    await expect(preferences.writeIdentity(bed.clock.now())).resolves.toEqual(
+      member,
+    );
+    await expect(tasks.restamp(member, 1)).resolves.toBe(false);
+    await expect(comments.restamp(member, 1)).resolves.toBe(false);
+    expect(
+      applied.flatMap(({ mutations }) =>
+        mutations.map(({ id, name, args }) => [id, name, args.id]),
+      ),
+    ).toEqual([
+      [1, "task.save", documentTaskId(1)],
+      [2, "task.save", documentTaskId(2)],
+      [3, "commentThread.save", commentId(10)],
+      [4, "comment.save", commentId(11)],
+      [5, "comment.save", commentId(12)],
+      [6, "document.save", expect.any(String)],
+      [7, "document.save", expect.any(String)],
+    ]);
+    await expect(shownState()).resolves.toBe("synced");
+  });
+
+  it("sends each write once attached, and empties the outboxes on the server's answer", async () => {
+    await bed.createTask({ index: 1, title: "Fix the login" });
+    await bed.createTask({ index: 2, title: "Ship the export" });
+    await connect();
+    applied = [];
+
+    await bed.turnTask({ index: 1, state: "off" });
+    await writeCommentThread(bed.commands, {
+      threadId: commentId(20),
+      taskId: documentTaskId(2),
+      path: ".verdikt/tasks/ship-the-export/plan.md",
+      commentIds: [commentId(21)],
+    });
+    await engine.wake();
+
+    expect(rowsOf(applied, "task.save")).toContain(documentTaskId(1));
+    expect(rowsOf(applied, "commentThread.save")).toEqual([commentId(20)]);
+    expect(rowsOf(applied, "comment.save")).toEqual([commentId(21)]);
+    await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+    await expect(comments.waiting(member.orgId)).resolves.toBe(0);
+  });
+
+  it("closes the outboxes on Disconnect, and keeps what waits and the organisation's row", async () => {
+    await bed.createTask({ index: 1, title: "Fix the login" });
+    await bed.createTask({ index: 2, title: "Ship the export" });
+    await connect();
+    pusher = () => Promise.reject(new ServerUnreachableException("down"));
+    await bed.turnTask({ index: 1, state: "off" });
+    await engine.wake();
+
+    await disconnect();
+    await bed.turnTask({ index: 2, state: "off" });
+
+    await expect(organisations.findAttached()).resolves.toBeNull();
+    const kept = await organisations.find(member);
+    expect(kept?.attached).toBe(false);
+    expect(kept?.detachedAt).toEqual(bed.clock.now());
+    await expect(tasks.waiting(member.orgId)).resolves.toBe(1);
+    await expect(
+      preferences.writeIdentity(bed.clock.now()),
+    ).resolves.not.toEqual(member);
+  });
+
+  it("takes the same row back when it connects again to the same organisation", async () => {
+    await connect();
+    const first = await organisations.findAttached();
+    await disconnect();
+
+    await connect();
+
+    const again = await organisations.findAttached();
+    expect(again?.clientId).toBe(first?.clientId);
+    expect(again?.attached).toBe(true);
+    await expect(organisations.findAll()).resolves.toHaveLength(1);
+  });
+
+  it("makes a new row for another organisation", async () => {
+    await connect();
+    const first = await organisations.findAttached();
+    await disconnect();
+    await writeFile(scriptFile, scriptOf(CONTOSO_ID));
+
+    await connect();
+
+    const other = await organisations.findAttached();
+    expect(identityOf(other)).toEqual({
+      orgId: CONTOSO_ID,
+      owner: member.owner,
+    });
+    expect(other?.clientId).not.toBe(first?.clientId);
+    await expect(organisations.findAll()).resolves.toHaveLength(2);
+  });
+
+  it("detaches from one organisation before it attaches to the one the server now names", async () => {
+    await connect();
+    const first = member;
+    await writeFile(scriptFile, scriptOf(CONTOSO_ID));
+
+    await server.check();
+    await engine.wake();
+
+    const attached = await organisations.findAttached();
+    expect(identityOf(attached)).toEqual({
+      orgId: CONTOSO_ID,
+      owner: first.owner,
+    });
+    const left = await organisations.find(first);
+    expect(left?.attached).toBe(false);
+    await expect(preferences.writeIdentity(bed.clock.now())).resolves.toEqual({
+      orgId: CONTOSO_ID,
+      owner: first.owner,
+    });
+  });
+
+  it("logs a run that fails, and runs again at the next trigger", async () => {
+    const failing = vi
+      .spyOn(organisations, "findAttached")
+      .mockRejectedValue(new Error("the disk is full"));
+
+    await engine.wake();
+
+    expect(bed.logger.messages("warn")).toContain(
+      "the sync engine could not run",
+    );
+    failing.mockRestore();
+    await connect();
+    await expect(organisations.findAttached()).resolves.not.toBeNull();
+  });
+
+  it("attaches nothing and says why while the server names no organisation id", async () => {
+    await writeFile(scriptFile, scriptOf(null));
+
+    await connect();
+
+    await expect(organisations.findAttached()).resolves.toBeNull();
+    expect(bed.logger.messages("warn")).toContain(
+      "the server named no organisation or member id, so nothing is shared",
+    );
+  });
+
+  it("stays solo while no server is connected", async () => {
+    await engine.wake();
+
+    await expect(organisations.findAll()).resolves.toEqual([]);
+  });
+
+  describe("upload and drain", () => {
+    it("uploads by pages of 100 mutations, and resumes after a stop at the page it reached", async () => {
+      const seeded = await seedTasks(150);
+      pusher = (batch, toServer) =>
+        attempts.length > 1
+          ? Promise.reject(new ServerUnreachableException("down"))
+          : toServer(batch);
+
+      await connect();
+
+      const stopped = await organisations.findAttached();
+      expect(stopped?.stage).toBe("uploading");
+      expect(stopped?.upload).toMatchObject({
+        phase: "tasks",
+        after: { id: seeded[99] },
+        tasks: { sent: 100, total: 150 },
+      });
+      bed.clock.advance(250);
+      await statuses.refresh();
+      await expect(statuses.current()).resolves.toMatchObject({
+        status: { state: "uploading", percent: 66 },
+      });
+
+      pusher = null;
+      await engine.wake();
+
+      expect(applied.map(({ mutations }) => mutations.length)).toEqual([
+        100, 50,
+      ]);
+      expect(rowsOf(applied, "task.save")).toEqual(seeded);
+      expect(idsOf(applied).flat()).toEqual(
+        Array.from({ length: 150 }, (_id, index) => index + 1),
+      );
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        stage: "live",
+        upload: null,
+        lastSyncedAt: bed.clock.now(),
+      });
+      await expect(shownState()).resolves.toBe("synced");
+    });
+
+    it("takes a page the server had already applied as sent once its answer was lost, a row written since waiting in the outbox", async () => {
+      const seeded = await seedTasks(2);
+      pusher = async (batch, toServer) => {
+        const answer = await toServer(batch);
+        if (attempts.length === 1) {
+          throw new ServerUnreachableException("the answer was lost");
+        }
+        return answer;
+      };
+
+      await connect();
+
+      expect(idsOf(attempts)).toEqual([
+        [1, 2],
+        [1, 2],
+      ]);
+      expect(rowsOf(attempts.slice(1), "task.save")).toEqual(seeded);
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        stage: "live",
+        lastMutationId: 2,
+      });
+    });
+
+    it("keeps a push under 4 MiB, and sends a row larger than that alone", async () => {
+      const titles = ["x".repeat(1.5 * MIB), "y".repeat(1.5 * MIB)];
+      await seedTasks(4, (index) => titles[index] ?? "z".repeat(index * MIB));
+
+      await connect();
+
+      expect(applied.map(({ mutations }) => mutations.length)).toEqual([
+        2, 1, 1,
+      ]);
+    });
+
+    it("sends nothing while solo", async () => {
+      await seedTasks(2);
+
+      await engine.wake();
+
+      expect(attempts).toEqual([]);
+    });
+
+    it("sends only what changed since it left when it comes back to the same organisation", async () => {
+      await seedTasks(3);
+      await connect();
+      await disconnect();
+      bed.clock.advance(1_000);
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      applied = [];
+
+      await connect();
+
+      expect(rowsOf(applied, "task.save")).toEqual([documentTaskId(1)]);
+    });
+
+    it("sends what changed in solo when it comes back to the same organisation before its first upload was finished", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await writeCommentThread(bed.commands, {
+        threadId: commentId(10),
+        taskId: documentTaskId(1),
+        path: ".verdikt/tasks/fix-the-login/plan.md",
+        commentIds: [commentId(11)],
+      });
+      pusher = (batch, toServer) =>
+        batch.mutations.some(({ name }) => name === "comment.save")
+          ? Promise.reject(new ServerUnreachableException("down"))
+          : toServer(batch);
+      await connect();
+      const stopped = await organisations.findAttached();
+      expect(stopped?.upload?.phase).toBe("threads");
+      await disconnect();
+      bed.clock.advance(1_000);
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      pusher = null;
+      applied = [];
+
+      await connect();
+
+      expect(rowsOf(applied, "task.save")).toContain(documentTaskId(2));
+      expect(rowsOf(applied, "comment.save")).toEqual([commentId(11)]);
+    });
+
+    it("sends everything again to another organisation", async () => {
+      const seeded = await seedTasks(3);
+      await connect();
+      await disconnect();
+      await writeFile(scriptFile, scriptOf(CONTOSO_ID));
+      applied = [];
+
+      await connect();
+
+      expect(rowsOf(applied, "task.save")).toEqual(seeded);
+    });
+
+    it.each([
+      ["unreachable", new ServerUnreachableException("down")],
+      ["busy", new ServerTooManyAttemptsException("slow down")],
+      ["unauthorized", new ServerSessionEndedException("ended")],
+    ])(
+      "keeps every write in the outbox and stops when the server is %s, until the next trigger",
+      async (_failure, error) => {
+        await bed.createTask({ index: 1, title: "Fix the login" });
+        await connect();
+        pusher = () => Promise.reject(error);
+        attempts = [];
+
+        await bed.turnTask({ index: 1, state: "off" });
+        await engine.wake();
+
+        expect(attempts).toHaveLength(2);
+        await expect(tasks.waiting(member.orgId)).resolves.toBe(1);
+
+        pusher = null;
+        await engine.wake();
+
+        await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      },
+    );
+
+    it("drops a write the server refuses, says why in the log, and goes on", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      await connect();
+      pusher = ({ mutations }) =>
+        Promise.resolve({
+          kind: "pushed",
+          lastMutationId: mutations.at(-1)?.id ?? 0,
+          results: mutations.map(({ id }, index) => ({
+            id,
+            outcome: index === 0 ? "refused" : "applied",
+            code: index === 0 ? "SYNC.INVALID_ARGUMENTS" : null,
+          })),
+        });
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await bed.turnTask({ index: 2, state: "off" });
+      await engine.wake();
+
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      expect(bed.logger.messages("warn")).toContain(
+        "the server refused a change",
+      );
+    });
+
+    it.each([
+      ["applied", false],
+      ["refused", true],
+    ] as const)(
+      "sends the resolution of another member's thread apart, and forgets it once the server answers %s",
+      async (outcome, warned) => {
+        await bed.createTask({ index: 1, title: "Fix the login" });
+        await connect();
+        const threadId = commentId(90);
+        await resolveTheirThread(bed.module, {
+          ...member,
+          threadId,
+          taskId: documentTaskId(1),
+        });
+        pusher = answeredEach(() => outcome);
+        attempts = [];
+
+        await engine.wake();
+
+        expect(rowsOf(attempts, "commentThread.resolve")).toEqual([threadId]);
+        await expect(comments.resolutionPage(member.orgId, 9)).resolves.toEqual(
+          [],
+        );
+        expect(
+          bed.logger.messages("warn").includes("the server refused a change"),
+        ).toBe(warned);
+      },
+    );
+
+    it("realigns on the number the server gives back after a gap, and tries once more", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+      const ahead = await organisations.findAttached();
+      ahead?.realign(10);
+      if (ahead !== null) {
+        await organisations.save(ahead);
+      }
+      attempts = [];
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+
+      expect(idsOf(attempts)).toEqual([[11], [3]]);
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+    });
+
+    it("stops after one realignment when the server still finds a gap", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+      pusher = () =>
+        Promise.resolve({ kind: "out-of-order", lastMutationId: 0 });
+      attempts = [];
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+
+      expect(attempts).toHaveLength(4);
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(1);
+    });
+
+    it("sends again with the same numbers after a lost answer, and acknowledges what the server had already applied", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+      pusher = async (batch, toServer) => {
+        await toServer(batch);
+        throw new ServerUnreachableException("the answer was lost");
+      };
+      attempts = [];
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+      pusher = null;
+
+      await engine.wake();
+
+      expect(idsOf(attempts)).toEqual([[3], [3], [3]]);
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+    });
+
+    it("sends again a write made while its push was in flight, with one push in flight at a time", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+      let inFlight = 0;
+      let most = 0;
+      pusher = async (batch, toServer) => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        if (attempts.length === 1) {
+          await bed.turnTask({ index: 1, state: "on" });
+          void engine.wake();
+        }
+        const answer = await toServer(batch);
+        inFlight -= 1;
+        return answer;
+      };
+      attempts = [];
+      applied = [];
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+
+      expect(most).toBe(1);
+      expect(
+        applied.flatMap(({ mutations }) =>
+          mutations.map(({ args }) => args.state),
+        ),
+      ).toEqual(["off", "on"]);
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+    });
+
+    it("acknowledges each write on its own answer in a batch where some were already applied", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      await connect();
+      pusher = answeredEach((index) =>
+        index === 0 ? "already-applied" : "applied",
+      );
+      attempts = [];
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await bed.turnTask({ index: 2, state: "off" });
+      await engine.wake();
+
+      expect(rowsOf(attempts, "task.save")).toHaveLength(2);
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+    });
+
+    it("marks no sync when the server had already applied everything it was sent", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+      const syncedAt = bed.clock.now();
+      bed.clock.advance(60_000);
+      pusher = answeredEach(() => "already-applied");
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        lastMutationId: 3,
+        lastSyncedAt: syncedAt,
+      });
+    });
+
+    it("stops without acknowledging anything when the server leaves a write unanswered", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      await connect();
+      pusher = ({ mutations }) =>
+        Promise.resolve({
+          kind: "pushed",
+          lastMutationId: mutations.at(-1)?.id ?? 0,
+          results: [],
+        });
+      attempts = [];
+
+      await bed.turnTask({ index: 1, state: "off" });
+      await bed.turnTask({ index: 2, state: "off" });
+      await engine.wake();
+
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(2);
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        lastMutationId: 4,
+      });
+      expect(bed.logger.messages("warn")).toContain(
+        "the server did not answer every change, so the sync engine waits for the next trigger",
+      );
+    });
+
+    it("puts the content of a document on the server before its row", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      const steps: string[] = [];
+      const put = server.putDocument.bind(server);
+      vi.spyOn(server, "putDocument").mockImplementation((upload) => {
+        steps.push("content");
+        return put(upload);
+      });
+      pusher = (batch, toServer) => {
+        steps.push(...batch.mutations.map(({ name }) => name));
+        return toServer(batch);
+      };
+
+      await connect();
+
+      expect(steps).toEqual(["task.save", "content", "document.save"]);
+    });
+
+    it("counts the documents of the first upload, and waits for the next trigger while their content cannot reach the server", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      bed.disk.writeFile({
+        path: `${bed.taskFolderOf("fix-the-login")}/plan.md`,
+        content: "# Plan",
+      });
+      const put = server.putDocument.bind(server);
+      const putDocument = vi
+        .spyOn(server, "putDocument")
+        .mockRejectedValue(new ServerUnreachableException("no answer"));
+
+      await connect();
+
+      expect(rowsOf(attempts, "document.save")).toEqual([]);
+      const waiting = await organisations.findAttached();
+      expect(waiting?.stage).toBe("uploading");
+      expect(waiting?.upload).toMatchObject({
+        tasks: { sent: 1, total: 1 },
+        documents: { sent: 0, total: 2 },
+      });
+      putDocument.mockImplementation(put);
+      await engine.wake();
+      expect(rowsOf(attempts, "document.save")).toHaveLength(2);
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        stage: "live",
+      });
+    });
+
+    it("leaves out a document rewritten since its scan, and sends its new content", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+      const plan = `${bed.taskFolderOf("fix-the-login")}/plan.md`;
+      bed.disk.writeFile({ path: plan, content: "# Plan" });
+      await bed.documents.scan(documentTaskId(1));
+      bed.disk.writeFile({
+        path: plan,
+        content: "# Plan, rewritten",
+        at: new Date(bed.clock.now().getTime() + 1000),
+      });
+      attempts = [];
+
+      await engine.wake();
+
+      const sent = attempts.flatMap(({ mutations }) =>
+        mutations.map(({ args }) => args.contentHash),
+      );
+      expect(sent).toEqual([
+        createHash("sha256").update("# Plan, rewritten").digest("hex"),
+      ]);
+      await expect(bed.documents.outboxPage(member.orgId, 10)).resolves.toEqual(
+        [],
+      );
+    });
+
+    it("leaves out a document whose content the server refuses, counts it as sent, and tries it again once its file changes", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      const plan = `${bed.taskFolderOf("fix-the-login")}/plan.md`;
+      bed.disk.writeFile({ path: plan, content: "# Plan" });
+      const put = server.putDocument.bind(server);
+      const putDocument = vi
+        .spyOn(server, "putDocument")
+        .mockResolvedValue(false);
+      const progress: unknown[] = [];
+      const save = organisations.save.bind(organisations);
+      vi.spyOn(organisations, "save").mockImplementation((saved) => {
+        for (const organisation of [saved].flat()) {
+          progress.push(organisation.upload?.documents ?? null);
+        }
+        return save(saved);
+      });
+
+      await connect();
+      putDocument.mockImplementation(put);
+      await bed.documents.scan(documentTaskId(1));
+      await engine.wake();
+      const unchanged = rowsOf(attempts, "document.save");
+      bed.disk.writeFile({
+        path: plan,
+        content: "# Plan, again",
+        at: new Date(bed.clock.now().getTime() + 1000),
+      });
+      await bed.documents.scan(documentTaskId(1));
+      await engine.wake();
+
+      expect(progress).toContainEqual({ sent: 2, total: 2 });
+      expect(unchanged).toEqual([]);
+      expect(rowsOf(attempts, "document.save")).toHaveLength(1);
+    });
+
+    it("forgets a document row the server refuses, and sends it again at the next scan of its task", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      pusher = (batch, toServer) =>
+        batch.mutations[0]?.name === "document.save"
+          ? answeredEach(() => "refused")(batch, toServer)
+          : toServer(batch);
+      await connect();
+      await bed.documents.scan(documentTaskId(1));
+      await engine.wake();
+      const refused = rowsOf(attempts, "document.save");
+      pusher = null;
+      applied = [];
+
+      await bed.documents.scan(documentTaskId(1));
+      await engine.wake();
+
+      expect(refused).toHaveLength(2);
+      expect(rowsOf(applied, "document.save")).toEqual([refused[0]]);
+      await expect(bed.documents.outboxPage(member.orgId, 10)).resolves.toEqual(
+        [],
+      );
+    });
+
+    it("drops a task too large for any push from the first upload, says so in the log, and goes on", async () => {
+      const seeded = await seedTasks(2, (index) =>
+        index === 0 ? "x".repeat(4 * MIB) : "Ship the export",
+      );
+
+      await connect();
+
+      expect(rowsOf(applied, "task.save")).toEqual([seeded[1]]);
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        stage: "live",
+        upload: null,
+      });
+      expect(bed.logger.messages("warn")).toContain(
+        "a change is too large for the server and is dropped",
+      );
+    });
+
+    it("drops a write too large for any push from the outbox, and sends the rest", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      await connect();
+      pusher = () => Promise.reject(new ServerUnreachableException("down"));
+      await bed.turnTask({ index: 1, state: "off" });
+      await bed.turnTask({ index: 2, state: "off" });
+      await retitleTask(bed.module, {
+        id: documentTaskId(1),
+        title: "x".repeat(4 * MIB),
+      });
+      pusher = null;
+      applied = [];
+
+      await engine.wake();
+
+      expect(rowsOf(applied, "task.save")).toEqual([documentTaskId(2)]);
+      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      expect(bed.logger.messages("warn")).toContain(
+        "a change is too large for the server and is dropped",
+      );
+    });
+
+    it("says how many writes wait after each run, even one that could not reach the server", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      await connect();
+      await writeFile(
+        scriptFile,
+        JSON.stringify({
+          ...JSON.parse(scriptOf(NORTHWIND_ID)),
+          answers: "unreachable",
+        }),
+      );
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+
+      await bed.turnTask({ index: 2, state: "off" });
+      await engine.wake();
+
+      await expect(statuses.current()).resolves.toMatchObject({
+        status: { state: "offline", waiting: 2 },
+      });
+    });
+
+    it("sends nothing more under an organisation the session left during a run, and leaves its row as it was", async () => {
+      await seedTasks(150);
+      pusher = async (batch, toServer) => {
+        const answer = await toServer(batch);
+        await writeFile(scriptFile, scriptOf(CONTOSO_ID));
+        await server.check();
+        return answer;
+      };
+      const northwind = { orgId: NORTHWIND_ID, owner: "" };
+
+      await connect();
+
+      const left = (await organisations.findAll()).find(
+        ({ orgId }) => orgId === northwind.orgId,
+      );
+      expect(left?.lastMutationId).toBe(100);
+      expect(
+        attempts.filter(({ clientId }) => clientId === left?.clientId),
+      ).toHaveLength(1);
+    });
+
+    it("finishes the push in flight when the host shuts down, then runs no more", async () => {
+      const seeded = await seedTasks(150);
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      pusher = async (batch, toServer) => {
+        await held;
+        return toServer(batch);
+      };
+      const connecting = connect();
+      await vi.waitFor(() => {
+        expect(attempts).toHaveLength(1);
+      });
+
+      const closing = engine.beforeApplicationShutdown();
+      release();
+      await Promise.all([connecting, closing]);
+      await engine.wake();
+
+      expect(attempts).toHaveLength(1);
+      await expect(organisations.findAttached()).resolves.toMatchObject({
+        stage: "uploading",
+        upload: { after: { id: seeded[99] } },
+      });
+    });
+
+    it("opens no poke socket when the host shuts down while it reads the last outbox", async () => {
+      const opened = vi.spyOn(bed.module.get(SyncPokeService), "open");
+      const outboxPage = comments.outboxPage.bind(comments);
+      let closing: Promise<void> = Promise.resolve();
+      vi.spyOn(comments, "outboxPage").mockImplementation(async (input) => {
+        const page = await outboxPage(input);
+        if (input.kind === "comment" && page.length === 0) {
+          closing = engine.beforeApplicationShutdown();
+        }
+        return page;
+      });
+
+      await connect();
+      await closing;
+
+      expect(opened).not.toHaveBeenCalled();
+    });
+  });
+});

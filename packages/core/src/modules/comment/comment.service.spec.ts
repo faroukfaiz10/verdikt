@@ -1,0 +1,407 @@
+import { ReopenCommentThreadCommand } from "@repo/core/modules/comment/commands/reopen-comment-thread/reopen-comment-thread.command";
+import { ResolveCommentThreadCommand } from "@repo/core/modules/comment/commands/resolve-comment-thread/resolve-comment-thread.command";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
+import {
+  COMMENT_DB,
+  type CommentDb,
+} from "@repo/core/modules/comment/database/comment.tables";
+import {
+  bootComments,
+  COMMENT_TASK_ID,
+  deleteComment,
+  sharedTasks,
+  writeCommentThread,
+} from "@repo/core/test-utils/comment-testing";
+import type { TaskCreationBed } from "@repo/core/test-utils/task-creation-testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const OTHER_TASK_ID = "0190a3c2-7b1e-7c00-8000-0000000000c2";
+const PATH = ".verdikt/tasks/rate-limit/plan.md";
+const AT = new Date("2026-11-23T10:00:00.000Z");
+
+function id(index: number): string {
+  return `0190a3c2-7b1e-7c00-8000-${String(index).padStart(12, "0")}`;
+}
+
+describe("CommentService", () => {
+  let bed: TaskCreationBed;
+  let comments: CommentService;
+
+  beforeEach(async () => {
+    bed = await bootComments();
+    comments = bed.module.get(CommentService);
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  const BOTH_TASKS = { taskIds: [COMMENT_TASK_ID, OTHER_TASK_ID] };
+
+  async function waiting(): Promise<unknown[]> {
+    return db()
+      .selectFrom("comment_outbox")
+      .select(["kind", "row_id"])
+      .orderBy("row_id")
+      .execute();
+  }
+
+  function db(): CommentDb {
+    return bed.module.get<symbol, CommentDb>(COMMENT_DB);
+  }
+
+  it("counts nothing before the first comment", async () => {
+    await expect(comments.count(BOTH_TASKS)).resolves.toBe(0);
+  });
+
+  it("counts the live comments of the live threads of every task", async () => {
+    await writeCommentThread(bed.commands, {
+      threadId: id(10),
+      taskId: COMMENT_TASK_ID,
+      path: PATH,
+      commentIds: [id(11), id(12)],
+    });
+    await writeCommentThread(bed.commands, {
+      threadId: id(20),
+      taskId: OTHER_TASK_ID,
+      path: PATH,
+      commentIds: [id(21), id(22)],
+    });
+    await deleteComment(bed.commands, { threadId: id(20), commentId: id(22) });
+    await writeCommentThread(bed.commands, {
+      threadId: id(30),
+      taskId: COMMENT_TASK_ID,
+      path: PATH,
+      commentIds: [id(31)],
+    });
+    await deleteComment(bed.commands, { threadId: id(30), commentId: id(31) });
+
+    await expect(comments.count(BOTH_TASKS)).resolves.toBe(3);
+  });
+
+  it("counts only the comments of the tasks it is given", async () => {
+    await writeCommentThread(bed.commands, {
+      threadId: id(10),
+      taskId: COMMENT_TASK_ID,
+      path: PATH,
+      commentIds: [id(11), id(12)],
+    });
+    await writeCommentThread(bed.commands, {
+      threadId: id(20),
+      taskId: OTHER_TASK_ID,
+      path: PATH,
+      commentIds: [id(21)],
+    });
+
+    await expect(comments.count({ taskIds: [OTHER_TASK_ID] })).resolves.toBe(1);
+    await expect(comments.count({ taskIds: [] })).resolves.toBe(0);
+  });
+
+  it("leaves out the comments of a deleted thread, even one still live", async () => {
+    await writeCommentThread(bed.commands, {
+      threadId: id(10),
+      taskId: COMMENT_TASK_ID,
+      path: PATH,
+      commentIds: [id(11), id(12)],
+    });
+    await bed.module
+      .get<symbol, CommentDb>(COMMENT_DB)
+      .updateTable("comment_thread")
+      .set({ deleted_at: AT })
+      .where("id", "=", id(10))
+      .execute();
+
+    await expect(comments.count(BOTH_TASKS)).resolves.toBe(0);
+  });
+
+  it("gives the live threads of one task with the comments they show", async () => {
+    await writeCommentThread(bed.commands, {
+      threadId: id(10),
+      taskId: COMMENT_TASK_ID,
+      path: PATH,
+      commentIds: [id(11), id(12)],
+    });
+    await deleteComment(bed.commands, { threadId: id(10), commentId: id(12) });
+    await writeCommentThread(bed.commands, {
+      threadId: id(20),
+      taskId: OTHER_TASK_ID,
+      path: PATH,
+      commentIds: [id(21)],
+    });
+
+    const threads = await comments.threadsOf(COMMENT_TASK_ID);
+
+    expect(
+      threads.map(({ id: threadId, path }) => ({ threadId, path })),
+    ).toEqual([{ threadId: id(10), path: PATH }]);
+    expect(
+      threads[0]?.comments.map(({ id: commentId, deleted }) => ({
+        commentId,
+        deleted,
+      })),
+    ).toEqual([{ commentId: id(11), deleted: false }]);
+    await expect(comments.threadsOf(id(99))).resolves.toEqual([]);
+  });
+
+  it("counts the open threads, mine and theirs, by task and by path", async () => {
+    const org = "0193f5a0-7c1e-7a00-8000-000000000001";
+    await comments.openOutbox(org);
+    await writeCommentThread(bed.commands, {
+      threadId: id(10),
+      taskId: COMMENT_TASK_ID,
+      path: PATH,
+      commentIds: [id(11)],
+    });
+    await writeCommentThread(bed.commands, {
+      threadId: id(20),
+      taskId: COMMENT_TASK_ID,
+      path: "notes.md",
+      commentIds: [id(21)],
+    });
+    await writeCommentThread(bed.commands, {
+      threadId: id(30),
+      taskId: OTHER_TASK_ID,
+      path: PATH,
+      commentIds: [id(31)],
+    });
+    await bed.commands.execute(
+      new ResolveCommentThreadCommand({ threadId: id(30) }),
+    );
+    await comments.applyRemote({
+      orgId: org,
+      owner: "0190a3c2-7b1e-7c00-8000-0000000000e1",
+      threads: [pulledThread({ threadId: id(40), taskId: COMMENT_TASK_ID })],
+      comments: [],
+      places: sharedTasks([COMMENT_TASK_ID]),
+    });
+
+    await expect(comments.openThreadCounts(null)).resolves.toEqual(
+      new Map([
+        [
+          COMMENT_TASK_ID,
+          new Map([
+            [PATH, 2],
+            ["notes.md", 1],
+          ]),
+        ],
+      ]),
+    );
+    await expect(comments.openThreadCounts([OTHER_TASK_ID])).resolves.toEqual(
+      new Map(),
+    );
+    await expect(comments.openThreadCounts([])).resolves.toEqual(new Map());
+    await expect(comments.taskOfThread(id(30))).resolves.toBe(OTHER_TASK_ID);
+    await expect(comments.taskOfThread(id(40))).resolves.toBe(COMMENT_TASK_ID);
+    await expect(comments.taskOfThread(id(99))).resolves.toBeNull();
+  });
+
+  describe("the threads of another member", () => {
+    const ORG = "0193f5a0-7c1e-7a00-8000-000000000001";
+    const ME = "0190a3c2-7b1e-7c00-8000-0000000000e1";
+
+    async function theirThread(): Promise<void> {
+      await comments.openOutbox(ORG);
+      await comments.applyRemote({
+        orgId: ORG,
+        owner: ME,
+        threads: [pulledThread({ threadId: id(10), taskId: COMMENT_TASK_ID })],
+        comments: [pulledComment({ commentId: id(11), threadId: id(10) })],
+        places: sharedTasks([COMMENT_TASK_ID]),
+      });
+    }
+
+    it("leaves their rows alone when it restamps what was written solo", async () => {
+      await theirThread();
+      const before = await db()
+        .selectFrom("member_comment_thread")
+        .selectAll()
+        .execute();
+
+      await comments.restamp({ orgId: "another-org", owner: "another" }, 10);
+
+      await expect(
+        db().selectFrom("member_comment_thread").selectAll().execute(),
+      ).resolves.toEqual(before);
+      await expect(
+        db().selectFrom("member_comment").select("owner").execute(),
+      ).resolves.toEqual([{ owner: "someone" }]);
+    });
+
+    it("queues the resolution of their thread apart from the outbox of my own writes, one revision per change", async () => {
+      await theirThread();
+
+      await bed.commands.execute(
+        new ResolveCommentThreadCommand({ threadId: id(10) }),
+      );
+      await bed.commands.execute(
+        new ReopenCommentThreadCommand({ threadId: id(10) }),
+      );
+
+      await expect(waiting()).resolves.toEqual([]);
+      const [entry] = await comments.resolutionPage(ORG, 10);
+      expect(entry).toMatchObject({
+        args: { id: id(10), resolvedAt: null },
+        revision: 2,
+      });
+    });
+
+    it("forgets a resolution the server acknowledged at its revision, or refused", async () => {
+      await theirThread();
+      await bed.commands.execute(
+        new ResolveCommentThreadCommand({ threadId: id(10) }),
+      );
+
+      await comments.acknowledgeResolutions(ORG, []);
+      await comments.acknowledgeResolutions(ORG, [{ id: id(10), revision: 2 }]);
+      await expect(comments.resolutionPage(ORG, 10)).resolves.toHaveLength(1);
+      await comments.dropResolutions(ORG, []);
+      await comments.acknowledgeResolutions(ORG, [{ id: id(10), revision: 1 }]);
+      await expect(comments.resolutionPage(ORG, 10)).resolves.toEqual([]);
+
+      await bed.commands.execute(
+        new ReopenCommentThreadCommand({ threadId: id(10) }),
+      );
+      await comments.dropResolutions(ORG, [id(10)]);
+      await expect(comments.resolutionPage(ORG, 10)).resolves.toEqual([]);
+    });
+
+    it("still queues the resolution of my own thread in the outbox of my writes", async () => {
+      await comments.openOutbox(ORG);
+      await writeCommentThread(bed.commands, {
+        threadId: id(20),
+        taskId: COMMENT_TASK_ID,
+        path: PATH,
+        commentIds: [id(21)],
+      });
+
+      await bed.commands.execute(
+        new ResolveCommentThreadCommand({ threadId: id(20) }),
+      );
+
+      await expect(waiting()).resolves.toEqual([
+        { kind: "thread", row_id: id(20) },
+        { kind: "comment", row_id: id(21) },
+      ]);
+      await expect(comments.resolutionPage(ORG, 10)).resolves.toEqual([]);
+    });
+
+    it("forgets their threads with their task", async () => {
+      await theirThread();
+
+      await comments.forgetMemberTasks(new Set([COMMENT_TASK_ID]));
+
+      await expect(comments.threadsOf(COMMENT_TASK_ID)).resolves.toEqual([]);
+    });
+  });
+
+  describe("applyRemote", () => {
+    it("writes the threads of the tasks here with their comments, and skips the others and the rows it cannot read", async () => {
+      await expect(
+        comments.applyRemote({
+          orgId: "org",
+          owner: "someone",
+          threads: [
+            pulledThread({ threadId: id(10), taskId: COMMENT_TASK_ID }),
+            pulledThread({ threadId: id(20), taskId: OTHER_TASK_ID }),
+            pulledThread({
+              threadId: id(30),
+              taskId: COMMENT_TASK_ID,
+              exact: "",
+            }),
+          ],
+          comments: [
+            pulledComment({ commentId: id(11), threadId: id(10) }),
+            pulledComment({ commentId: id(21), threadId: id(20) }),
+            { id: id(12) },
+          ],
+          places: sharedTasks([COMMENT_TASK_ID]),
+        }),
+      ).resolves.toEqual(new Set([COMMENT_TASK_ID]));
+
+      await expect(comments.count(BOTH_TASKS)).resolves.toBe(1);
+    });
+
+    it("adds a pulled comment to the thread this Mac already has, and leaves out one whose thread it does not have", async () => {
+      const remote = {
+        orgId: "org",
+        owner: "someone",
+        threads: [pulledThread({ threadId: id(10), taskId: COMMENT_TASK_ID })],
+        comments: [pulledComment({ commentId: id(11), threadId: id(10) })],
+        places: sharedTasks([COMMENT_TASK_ID]),
+      };
+      await comments.applyRemote(remote);
+
+      await comments.applyRemote({
+        ...remote,
+        threads: [],
+        comments: [
+          pulledComment({ commentId: id(12), threadId: id(10) }),
+          pulledComment({ commentId: id(41), threadId: id(40) }),
+        ],
+      });
+
+      await expect(comments.count(BOTH_TASKS)).resolves.toBe(2);
+    });
+
+    it("says in the log each pulled row it skips because its task or its thread is not on this Mac", async () => {
+      await comments.applyRemote({
+        orgId: "org",
+        owner: "someone",
+        threads: [pulledThread({ threadId: id(20), taskId: OTHER_TASK_ID })],
+        comments: [pulledComment({ commentId: id(41), threadId: id(40) })],
+        places: sharedTasks([COMMENT_TASK_ID]),
+      });
+
+      expect(bed.logger.messages("info")).toEqual(
+        expect.arrayContaining([
+          "a pulled comment thread's task is not on this Mac, it is skipped",
+          "a pulled comment's thread is not on this Mac, it is skipped",
+        ]),
+      );
+    });
+  });
+});
+
+function pulledThread({
+  threadId,
+  taskId,
+  exact = "the plan",
+}: {
+  threadId: string;
+  taskId: string;
+  exact?: string;
+}): Record<string, unknown> {
+  return {
+    id: threadId,
+    owner: "someone",
+    visibility: "organization",
+    createdAt: AT.toISOString(),
+    updatedAt: AT.toISOString(),
+    deletedAt: null,
+    taskId,
+    path: PATH,
+    anchor: { unit: "block", exact, prefix: null, suffix: null },
+    resolvedAt: null,
+    resolvedBy: null,
+  };
+}
+
+function pulledComment({
+  commentId,
+  threadId,
+}: {
+  commentId: string;
+  threadId: string;
+}): Record<string, unknown> {
+  return {
+    id: commentId,
+    owner: "someone",
+    visibility: "organization",
+    createdAt: AT.toISOString(),
+    updatedAt: AT.toISOString(),
+    deletedAt: null,
+    threadId,
+    body: "Written on the other Mac",
+    editedAt: null,
+  };
+}

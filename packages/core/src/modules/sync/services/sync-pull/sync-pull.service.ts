@@ -1,0 +1,157 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+import type {
+  SyncChange,
+  SyncTable,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import {
+  SYNC_PORT,
+  type SyncPort,
+} from "@repo/core/modules/sync/adapters/sync/sync.port";
+import {
+  SYNC_ORGANISATION_REPOSITORY,
+  type SyncOrganisationRepositoryPort,
+} from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
+import type { SyncOrganisationAggregate } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.aggregate";
+import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import { TeamService } from "@repo/core/modules/team/team.service";
+
+export const PULL_PAGE_SIZE = 500;
+
+function rowsOf(
+  from: readonly SyncChange[],
+  table: SyncTable,
+): SyncChange["row"][] {
+  return from.filter((change) => change.table === table).map(({ row }) => row);
+}
+
+export interface SyncPullRun {
+  organisation: SyncOrganisationAggregate;
+  open: () => boolean;
+}
+
+@Injectable()
+export class SyncPullService {
+  private readonly logger: LoggerPort;
+
+  public constructor(
+    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    @Inject(SYNC_ORGANISATION_REPOSITORY)
+    private readonly organisations: SyncOrganisationRepositoryPort,
+    private readonly tasks: TaskService,
+    private readonly comments: CommentService,
+    private readonly team: TeamService,
+    private readonly server: ServerService,
+    private readonly clock: ClockService,
+    private readonly statuses: SyncStatusService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "sync" });
+  }
+
+  public async pull({ organisation, open }: SyncPullRun): Promise<boolean> {
+    const identity = { orgId: organisation.orgId, owner: organisation.owner };
+    let replay = false;
+    let replayed = false;
+    while (open()) {
+      const answer = await this.sync.pull({
+        identity,
+        window: { after: organisation.cursor, limit: PULL_PAGE_SIZE },
+      });
+      if (!answer.ok) {
+        this.logger.info("the sync engine waits for the next trigger", {
+          failure: answer.failure,
+        });
+        return false;
+      }
+      replay = (await this.apply(identity, answer.value.changes)) || replay;
+      organisation.pulled(answer.value.cursor, this.clock.now());
+      await this.organisations.save(organisation);
+      if (!answer.value.more) {
+        if (!replay || replayed) {
+          return true;
+        }
+        replayed = true;
+        replay = false;
+        organisation.replay(this.clock.now());
+        await this.organisations.save(organisation);
+      }
+    }
+    return false;
+  }
+
+  public async prune(orgId: string): Promise<void> {
+    try {
+      await this.comments.forgetMemberTasks(await this.team.passed(orgId));
+    } catch (error) {
+      this.logger.warn(
+        "the tasks of other members that left the sync window could not be pruned",
+        { err: error },
+      );
+    }
+  }
+
+  private async apply(
+    identity: WriteIdentity,
+    changes: readonly SyncChange[],
+  ): Promise<boolean> {
+    const mine = changes.filter(({ row }) => row.owner === identity.owner);
+    const theirs = changes.filter(({ row }) => row.owner !== identity.owner);
+    await this.server.learnMembers(
+      new Set(
+        theirs.flatMap(({ row }) =>
+          typeof row.owner === "string" ? [row.owner] : [],
+        ),
+      ),
+    );
+    const here = new Set(
+      (await this.tasks.shareable()).map(({ taskId }) => taskId),
+    );
+    const tasks = rowsOf(mine, "task").filter((row) => {
+      if (typeof row.id === "string" && !here.has(row.id)) {
+        this.logger.info("a pulled task is not on this Mac, it is skipped", {
+          taskId: row.id,
+        });
+        return false;
+      }
+      return true;
+    });
+    await this.tasks.applyRemote({ orgId: identity.orgId, rows: tasks });
+    const applied = await this.team.applyRemote({
+      orgId: identity.orgId,
+      tasks: rowsOf(theirs, "task"),
+      documents: rowsOf(theirs, "document"),
+    });
+    await this.comments.forgetMemberTasks(applied.dropped);
+    const commented = await this.comments.applyRemote({
+      orgId: identity.orgId,
+      owner: identity.owner,
+      threads: rowsOf(changes, "comment_thread"),
+      comments: rowsOf(changes, "comment"),
+      places: async (taskIds) => {
+        const team = await this.team.placed(identity.orgId, taskIds);
+        return {
+          shared: new Set(
+            taskIds.filter((id) => here.has(id) || team.mirrored.has(id)),
+          ),
+          away: new Set(
+            taskIds.filter(
+              (id) => applied.dropped.has(id) || team.outside.has(id),
+            ),
+          ),
+        };
+      },
+    });
+    this.team.touched([...applied.touched, ...applied.dropped, ...commented]);
+    if (mine.length > 0 || commented.size > 0) {
+      this.statuses.notePulled();
+    }
+    return applied.replay;
+  }
+}

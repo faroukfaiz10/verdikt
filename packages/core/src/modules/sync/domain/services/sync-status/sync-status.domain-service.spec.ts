@@ -1,0 +1,115 @@
+import { SyncStatusDomainService } from "@repo/core/modules/sync/domain/services/sync-status/sync-status.domain-service";
+import type {
+  SyncFacts,
+  SyncUpload,
+} from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
+import { describe, expect, it } from "vitest";
+
+const CONNECTED: SyncFacts = {
+  connected: true,
+  link: "reachable",
+  compatible: true,
+  upload: null,
+  waiting: 0,
+  lastSyncedAt: null,
+};
+
+function uploading(
+  tasks: [number, number],
+  documents: [number, number],
+): SyncUpload {
+  return {
+    tasks: { sent: tasks[0], total: tasks[1] },
+    documents: { sent: documents[0], total: documents[1] },
+  };
+}
+
+describe("SyncStatusDomainService", () => {
+  const sync = new SyncStatusDomainService();
+
+  it("is solo while no server is connected, whatever else it knows", () => {
+    expect(
+      sync.statusOf({
+        ...CONNECTED,
+        connected: false,
+        link: "unreachable",
+        compatible: false,
+        upload: uploading([1, 10], [0, 0]),
+      }),
+    ).toEqual({ state: "solo" });
+  });
+
+  it("is offline while the server is unreachable, with the changes waiting and the last sync", () => {
+    expect(
+      sync.statusOf({
+        ...CONNECTED,
+        link: "unreachable",
+        compatible: false,
+        upload: uploading([1, 10], [0, 0]),
+        waiting: 3,
+        lastSyncedAt: "2026-11-20T09:00:00.000Z",
+      }),
+    ).toEqual({
+      state: "offline",
+      waiting: 3,
+      lastSyncedAt: "2026-11-20T09:00:00.000Z",
+    });
+  });
+
+  it("is paused while the versions do not go together, with the changes waiting", () => {
+    expect(
+      sync.statusOf({
+        ...CONNECTED,
+        compatible: false,
+        upload: uploading([1, 10], [0, 0]),
+        waiting: 2,
+      }),
+    ).toEqual({ state: "paused", waiting: 2 });
+  });
+
+  it("is uploading while some of the first upload is not sent, with a whole percent rounded down", () => {
+    expect(
+      sync.statusOf({ ...CONNECTED, upload: uploading([18, 42], [12, 37]) }),
+    ).toEqual({
+      state: "uploading",
+      tasks: { sent: 18, total: 42 },
+      documents: { sent: 12, total: 37 },
+      percent: 37,
+    });
+  });
+
+  it("counts the documents alone while there are no tasks to send", () => {
+    expect(
+      sync.statusOf({ ...CONNECTED, upload: uploading([0, 0], [1, 4]) }),
+    ).toMatchObject({ state: "uploading", percent: 25 });
+  });
+
+  it("never says 100% before the last item is sent", () => {
+    expect(
+      sync.statusOf({ ...CONNECTED, upload: uploading([999, 1000], [0, 0]) }),
+    ).toMatchObject({ state: "uploading", percent: 99 });
+  });
+
+  it("stays uploading at 99% once every task is sent, while the threads and comments still go up", () => {
+    expect(
+      sync.statusOf({ ...CONNECTED, upload: uploading([42, 42], [0, 0]) }),
+    ).toEqual({
+      state: "uploading",
+      tasks: { sent: 42, total: 42 },
+      documents: { sent: 0, total: 0 },
+      percent: 99,
+    });
+  });
+
+  it("is uploading at 0% while the engine has not counted what it sends yet", () => {
+    expect(
+      sync.statusOf({ ...CONNECTED, upload: uploading([0, 0], [0, 0]) }),
+    ).toMatchObject({ state: "uploading", percent: 0 });
+  });
+
+  it("is synced once no upload is running", () => {
+    expect(sync.statusOf({ ...CONNECTED, upload: null, waiting: 2 })).toEqual({
+      state: "synced",
+    });
+  });
+});

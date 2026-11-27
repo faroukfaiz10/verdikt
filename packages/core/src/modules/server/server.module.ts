@@ -1,0 +1,116 @@
+import { type DynamicModule, Global, Module } from "@nestjs/common";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { ProcessService } from "@repo/core/modules/process/process.service";
+import {
+  DEVICE_NAME_PORT,
+  type DeviceNamePort,
+} from "@repo/core/modules/server/adapters/device-name/device-name.port";
+import { FakeDeviceNameAdapter } from "@repo/core/modules/server/adapters/device-name/fake-device-name.adapter";
+import { ScutilDeviceNameAdapter } from "@repo/core/modules/server/adapters/device-name/scutil-device-name.adapter";
+import { FakeServerApiAdapter } from "@repo/core/modules/server/adapters/server-api/fake-server-api.adapter";
+import { HttpServerApiAdapter } from "@repo/core/modules/server/adapters/server-api/http-server-api.adapter";
+import {
+  SERVER_API_PORT,
+  type ServerApiPort,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { AcceptAccessLinkCommandHandler } from "@repo/core/modules/server/commands/accept-access-link/accept-access-link.command-handler";
+import { CheckServerCommandHandler } from "@repo/core/modules/server/commands/check-server/check-server.command-handler";
+import { ConnectServerCommandHandler } from "@repo/core/modules/server/commands/connect-server/connect-server.command-handler";
+import { CreateInvitationLinkCommandHandler } from "@repo/core/modules/server/commands/create-invitation-link/create-invitation-link.command-handler";
+import { CreateResetLinkCommandHandler } from "@repo/core/modules/server/commands/create-reset-link/create-reset-link.command-handler";
+import { DismissAccessLinkCommandHandler } from "@repo/core/modules/server/commands/dismiss-access-link/dismiss-access-link.command-handler";
+import { OpenAccessLinkCommandHandler } from "@repo/core/modules/server/commands/open-access-link/open-access-link.command-handler";
+import { RemoveMemberCommandHandler } from "@repo/core/modules/server/commands/remove-member/remove-member.command-handler";
+import { ResetMemberPasswordCommandHandler } from "@repo/core/modules/server/commands/reset-member-password/reset-member-password.command-handler";
+import { RevokeAccessLinkCommandHandler } from "@repo/core/modules/server/commands/revoke-access-link/revoke-access-link.command-handler";
+import { SignOutDeviceCommandHandler } from "@repo/core/modules/server/commands/sign-out-device/sign-out-device.command-handler";
+import { MemberDirectoryRepository } from "@repo/core/modules/server/database/member-directory/member-directory.repository";
+import { MEMBER_DIRECTORY_REPOSITORY } from "@repo/core/modules/server/database/member-directory/member-directory.repository.port";
+import { SERVER_DB } from "@repo/core/modules/server/database/server.tables";
+import { CompatibilityDomainService } from "@repo/core/modules/server/domain/services/compatibility/compatibility.domain-service";
+import { ServerAnswerDomainService } from "@repo/core/modules/server/domain/services/server-answer/server-answer.domain-service";
+import { GetAccessLinkQueryHandler } from "@repo/core/modules/server/queries/get-access-link/get-access-link.query-handler";
+import { GetServerQueryHandler } from "@repo/core/modules/server/queries/get-server/get-server.query-handler";
+import { ListDevicesQueryHandler } from "@repo/core/modules/server/queries/list-devices/list-devices.query-handler";
+import { ListMembersQueryHandler } from "@repo/core/modules/server/queries/list-members/list-members.query-handler";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import { AccessLinkService } from "@repo/core/modules/server/services/access-link/access-link.service";
+import { MemberDirectoryService } from "@repo/core/modules/server/services/member-directory/member-directory.service";
+import { MemberService } from "@repo/core/modules/server/services/member/member.service";
+import { ServerFeaturesService } from "@repo/core/modules/server/services/server-features/server-features.service";
+import { SessionSecretService } from "@repo/core/modules/server/services/session-secret/session-secret.service";
+
+export interface ServerModuleOptions {
+  scriptFile: string | null;
+}
+
+@Global()
+@Module({})
+export class CoreServerModule {
+  public static forRoot({ scriptFile }: ServerModuleOptions): DynamicModule {
+    return {
+      module: CoreServerModule,
+      providers: [
+        {
+          provide: SERVER_API_PORT,
+          useFactory: (
+            config: CoreConfigService,
+            logging: LoggingService,
+          ): ServerApiPort =>
+            config.getAdapterMode() === "fake" || scriptFile !== null
+              ? new FakeServerApiAdapter(scriptFile)
+              : new HttpServerApiAdapter({
+                  logger: logging.child({ context: "server" }),
+                }),
+          inject: [CoreConfigService, LoggingService],
+        },
+        {
+          provide: DEVICE_NAME_PORT,
+          useFactory: (
+            config: CoreConfigService,
+            processes: ProcessService,
+            logging: LoggingService,
+          ): DeviceNamePort =>
+            config.getAdapterMode() === "fake"
+              ? new FakeDeviceNameAdapter()
+              : new ScutilDeviceNameAdapter({
+                  processes,
+                  logger: logging.child({ context: "server" }),
+                }),
+          inject: [CoreConfigService, ProcessService, LoggingService],
+        },
+        CoreDatabaseModule.provideTables(SERVER_DB),
+        {
+          provide: MEMBER_DIRECTORY_REPOSITORY,
+          useClass: MemberDirectoryRepository,
+        },
+        MemberDirectoryService,
+        CompatibilityDomainService,
+        ServerAnswerDomainService,
+        ServerService,
+        ServerFeaturesService,
+        SessionSecretService,
+        GetServerQueryHandler,
+        ListDevicesQueryHandler,
+        ConnectServerCommandHandler,
+        CheckServerCommandHandler,
+        SignOutDeviceCommandHandler,
+        AccessLinkService,
+        GetAccessLinkQueryHandler,
+        OpenAccessLinkCommandHandler,
+        AcceptAccessLinkCommandHandler,
+        DismissAccessLinkCommandHandler,
+        MemberService,
+        ListMembersQueryHandler,
+        RemoveMemberCommandHandler,
+        ResetMemberPasswordCommandHandler,
+        CreateInvitationLinkCommandHandler,
+        CreateResetLinkCommandHandler,
+        RevokeAccessLinkCommandHandler,
+      ],
+      exports: [ServerService],
+    };
+  }
+}

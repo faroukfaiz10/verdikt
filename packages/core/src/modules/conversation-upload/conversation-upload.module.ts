@@ -1,0 +1,37 @@
+import { Module } from "@nestjs/common";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import {
+  CONVERSATION_FILE_PORT,
+  type ConversationFilePort,
+} from "@repo/core/modules/conversation-upload/adapters/conversation-file/conversation-file.port";
+import { InMemoryConversationFileAdapter } from "@repo/core/modules/conversation-upload/adapters/conversation-file/in-memory-conversation-file.adapter";
+import { NodeConversationFileAdapter } from "@repo/core/modules/conversation-upload/adapters/conversation-file/node-conversation-file.adapter";
+import { CONVERSATION_UPLOAD_DB } from "@repo/core/modules/conversation-upload/database/conversation-upload.tables";
+import { ConversationUploadRepository } from "@repo/core/modules/conversation-upload/database/conversation-upload/conversation-upload.repository";
+import { CONVERSATION_UPLOAD_REPOSITORY } from "@repo/core/modules/conversation-upload/database/conversation-upload/conversation-upload.repository.port";
+import { ConversationChunkDomainService } from "@repo/core/modules/conversation-upload/domain/services/conversation-chunk/conversation-chunk.domain-service";
+import { ConversationFollowDomainService } from "@repo/core/modules/conversation-upload/domain/services/conversation-follow/conversation-follow.domain-service";
+import { ConversationUploadService } from "@repo/core/modules/conversation-upload/services/conversation-upload/conversation-upload.service";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+
+@Module({
+  providers: [
+    CoreDatabaseModule.provideTables(CONVERSATION_UPLOAD_DB),
+    {
+      provide: CONVERSATION_UPLOAD_REPOSITORY,
+      useClass: ConversationUploadRepository,
+    },
+    {
+      provide: CONVERSATION_FILE_PORT,
+      useFactory: (config: CoreConfigService): ConversationFilePort =>
+        config.getAdapterMode() === "fake"
+          ? new InMemoryConversationFileAdapter()
+          : new NodeConversationFileAdapter(),
+      inject: [CoreConfigService],
+    },
+    ConversationFollowDomainService,
+    ConversationChunkDomainService,
+    ConversationUploadService,
+  ],
+})
+export class CoreConversationUploadModule {}

@@ -1,0 +1,183 @@
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  CommentService,
+  type OpenThreadCounts,
+} from "@repo/core/modules/comment/comment.service";
+import { DocumentService } from "@repo/core/modules/document/document.service";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import {
+  MEMBER_TASK_REPOSITORY,
+  type MemberTaskRepositoryPort,
+} from "@repo/core/modules/team/database/member-task/member-task.repository.port";
+import {
+  TEAM_DB,
+  type TeamDb,
+} from "@repo/core/modules/team/database/team.tables";
+import type {
+  BoardMember,
+  BoardViewer,
+  Card,
+  MemberTaskDetail,
+} from "@repo/core/modules/team/domain/board/board.types";
+import { CardDomainService } from "@repo/core/modules/team/domain/services/card/card.domain-service";
+import type {
+  BoardCardsQuery,
+  BoardPort,
+  BoardTaskQuery,
+} from "@repo/core/modules/team/services/board/board.port";
+
+const YOU = "You";
+
+function openOn(counts: OpenThreadCounts, taskId: string): Iterable<number> {
+  return counts.get(taskId)?.values() ?? [];
+}
+
+@Injectable()
+export class StoredBoardService implements BoardPort {
+  public constructor(
+    @Inject(TEAM_DB) private readonly db: TeamDb,
+    @Inject(MEMBER_TASK_REPOSITORY)
+    private readonly memberTasks: MemberTaskRepositoryPort,
+    private readonly server: ServerService,
+    private readonly tasks: TaskService,
+    private readonly documents: DocumentService,
+    private readonly comments: CommentService,
+    private readonly cardRule: CardDomainService,
+  ) {}
+
+  public async members(viewer: BoardViewer): Promise<BoardMember[]> {
+    const listed = await this.server.members();
+    const me = listed.find(({ id }) => id === viewer.memberId) ?? null;
+    return [
+      { id: viewer.memberId, name: me?.name ?? YOU, you: true },
+      ...listed
+        .filter(({ id }) => id !== viewer.memberId)
+        .map(({ id, name }) => ({ id, name, you: false })),
+    ];
+  }
+
+  public async cards({ viewer, taskIds }: BoardCardsQuery): Promise<Card[]> {
+    if (taskIds?.length === 0) {
+      return [];
+    }
+    const [mine, theirs] = await Promise.all([
+      this.myCards({ viewer, taskIds }),
+      this.theirCards({ viewer, taskIds }),
+    ]);
+    return [...mine, ...theirs];
+  }
+
+  public async task({
+    viewer,
+    taskId,
+  }: BoardTaskQuery): Promise<MemberTaskDetail | null> {
+    const [task] = await this.memberTasks.findByIds(viewer.orgId, [taskId]);
+    if (task === undefined) {
+      return null;
+    }
+    const [names, counts] = await Promise.all([
+      this.server.memberNames(),
+      this.comments.openThreadCounts([taskId]),
+    ]);
+    const name = names.get(task.owner) ?? null;
+    if (name === null) {
+      return null;
+    }
+    return {
+      task: {
+        taskId: task.id,
+        title: task.title,
+        repoName: task.repoName,
+        branch: task.branch,
+        createdAt: task.createdAt,
+        archivedAt: task.archivedAt,
+      },
+      member: { id: task.owner, name },
+      documents: task.documents
+        .map((document) => ({
+          id: document.id,
+          path: document.path,
+          size: document.size,
+          updatedAt: document.updatedAt,
+          openComments: counts.get(taskId)?.get(document.path) ?? 0,
+          contentHash: document.contentHash,
+          title: null,
+          excerpt: null,
+        }))
+        .toSorted((left, right) => left.path.localeCompare(right.path)),
+    };
+  }
+
+  private async myCards({ viewer, taskIds }: BoardCardsQuery): Promise<Card[]> {
+    const asked = taskIds === null ? null : new Set(taskIds);
+    const tasks = (await this.tasks.summaries()).filter(
+      ({ taskId, archived }) =>
+        !archived && (asked === null || asked.has(taskId)),
+    );
+    const ids = tasks.map(({ taskId }) => taskId);
+    const [updatedAts, counts] = await Promise.all([
+      this.documents.updatedAts(ids),
+      this.comments.openThreadCounts(ids),
+    ]);
+    return tasks.map((task) =>
+      this.cardRule.card({
+        taskId: task.taskId,
+        memberId: viewer.memberId,
+        title: task.title,
+        createdAt: task.createdAt,
+        documentsUpdatedAt: updatedAts.get(task.taskId) ?? [],
+        openThreads: openOn(counts, task.taskId),
+      }),
+    );
+  }
+
+  private async theirCards({
+    viewer,
+    taskIds,
+  }: BoardCardsQuery): Promise<Card[]> {
+    const listed = (await this.server.members())
+      .map(({ id }) => id)
+      .filter((id) => id !== viewer.memberId);
+    if (listed.length === 0) {
+      return [];
+    }
+    const tasks = await this.db
+      .selectFrom("member_task")
+      .select(["id", "owner", "title", "created_at"])
+      .where("org_id", "=", viewer.orgId)
+      .where("archived_at", "is", null)
+      .where("owner", "in", listed)
+      .$if(taskIds !== null, (query) => query.where("id", "in", taskIds ?? []))
+      .orderBy("id")
+      .execute();
+    if (tasks.length === 0) {
+      return [];
+    }
+    const documents = await this.db
+      .selectFrom("member_document")
+      .select(["task_id", "updated_at"])
+      .where("org_id", "=", viewer.orgId)
+      .$if(taskIds !== null, (query) =>
+        query.where("task_id", "in", taskIds ?? []),
+      )
+      .execute();
+    const updatedAts = new Map<string, Date[]>();
+    for (const document of documents) {
+      const dates = updatedAts.get(document.task_id) ?? [];
+      dates.push(document.updated_at);
+      updatedAts.set(document.task_id, dates);
+    }
+    const counts = await this.comments.openThreadCounts(taskIds);
+    return tasks.map((task) =>
+      this.cardRule.card({
+        taskId: task.id,
+        memberId: task.owner,
+        title: task.title,
+        createdAt: task.created_at,
+        documentsUpdatedAt: updatedAts.get(task.id) ?? [],
+        openThreads: openOn(counts, task.id),
+      }),
+    );
+  }
+}

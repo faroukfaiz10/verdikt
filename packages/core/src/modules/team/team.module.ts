@@ -1,0 +1,191 @@
+import { dirname, join } from "node:path";
+
+import { Module } from "@nestjs/common";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
+import { DocumentService } from "@repo/core/modules/document/document.service";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import { CoreTaskModule } from "@repo/core/modules/task/task.module";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import { BOARD_CATALOG_PORT } from "@repo/core/modules/team/adapters/board-catalog/board-catalog.port";
+import { InMemoryBoardCatalogAdapter } from "@repo/core/modules/team/adapters/board-catalog/in-memory-board-catalog.adapter";
+import { InMemoryMemberDocumentCopiesAdapter } from "@repo/core/modules/team/adapters/member-document-copies/in-memory-member-document-copies.adapter";
+import {
+  MEMBER_DOCUMENT_COPIES,
+  type MemberDocumentCopiesPort,
+} from "@repo/core/modules/team/adapters/member-document-copies/member-document-copies.port";
+import { NodeMemberDocumentCopiesAdapter } from "@repo/core/modules/team/adapters/member-document-copies/node-member-document-copies.adapter";
+import { StartMemberSessionCommandHandler } from "@repo/core/modules/team/commands/start-member-session/start-member-session.command-handler";
+import { MemberDocumentCopyRepository } from "@repo/core/modules/team/database/member-document-copy/member-document-copy.repository";
+import { MEMBER_DOCUMENT_COPY_REPOSITORY } from "@repo/core/modules/team/database/member-document-copy/member-document-copy.repository.port";
+import { MemberTaskRepository } from "@repo/core/modules/team/database/member-task/member-task.repository";
+import {
+  MEMBER_TASK_REPOSITORY,
+  type MemberTaskRepositoryPort,
+} from "@repo/core/modules/team/database/member-task/member-task.repository.port";
+import { SharedFolderRepository } from "@repo/core/modules/team/database/shared-folder/shared-folder.repository";
+import { SHARED_FOLDER_REPOSITORY } from "@repo/core/modules/team/database/shared-folder/shared-folder.repository.port";
+import {
+  TEAM_DB,
+  type TeamDb,
+} from "@repo/core/modules/team/database/team.tables";
+import { BoardViewDomainService } from "@repo/core/modules/team/domain/services/board-view/board-view.domain-service";
+import { CardDomainService } from "@repo/core/modules/team/domain/services/card/card.domain-service";
+import { SharedFolderFilesDomainService } from "@repo/core/modules/team/domain/services/shared-folder-files/shared-folder-files.domain-service";
+import { SyncWindowDomainService } from "@repo/core/modules/team/domain/services/sync-window/sync-window.domain-service";
+import { GetBoardQueryHandler } from "@repo/core/modules/team/queries/get-board/get-board.query-handler";
+import { GetMemberTaskQueryHandler } from "@repo/core/modules/team/queries/get-member-task/get-member-task.query-handler";
+import { ListSharedFoldersQueryHandler } from "@repo/core/modules/team/queries/list-shared-folders/list-shared-folders.query-handler";
+import { MemberDocumentPathQueryHandler } from "@repo/core/modules/team/queries/member-document-path/member-document-path.query-handler";
+import { ReadMemberDocumentQueryHandler } from "@repo/core/modules/team/queries/read-member-document/read-member-document.query-handler";
+import { BoardEventsService } from "@repo/core/modules/team/services/board-events/board-events.service";
+import { BOARD_PULSE } from "@repo/core/modules/team/services/board/board-pulse.port";
+import {
+  BOARD,
+  type BoardPort,
+} from "@repo/core/modules/team/services/board/board.port";
+import { BoardService } from "@repo/core/modules/team/services/board/board.service";
+import { CatalogBoardService } from "@repo/core/modules/team/services/board/catalog-board.service";
+import { StoredBoardService } from "@repo/core/modules/team/services/board/stored-board.service";
+import { DueMemberDocumentsService } from "@repo/core/modules/team/services/member-document-copy/due-member-documents.service";
+import { MemberDocumentCopyService } from "@repo/core/modules/team/services/member-document-copy/member-document-copy.service";
+import { CatalogMemberDocumentSourceService } from "@repo/core/modules/team/services/member-document/catalog-member-document-source.service";
+import {
+  MEMBER_DOCUMENT_SOURCE,
+  type MemberDocumentSourcePort,
+} from "@repo/core/modules/team/services/member-document/member-document-source.port";
+import { MemberDocumentService } from "@repo/core/modules/team/services/member-document/member-document.service";
+import { ServerMemberDocumentSourceService } from "@repo/core/modules/team/services/member-document/server-member-document-source.service";
+import { MemberTaskService } from "@repo/core/modules/team/services/member-task/member-task.service";
+import { SharedFolderEventsService } from "@repo/core/modules/team/services/shared-folder-events/shared-folder-events.service";
+import { SharedFolderContentService } from "@repo/core/modules/team/services/shared-folder/shared-folder-content.service";
+import { SharedFolderService } from "@repo/core/modules/team/services/shared-folder/shared-folder.service";
+import { TeamService } from "@repo/core/modules/team/team.service";
+import { CoreWorktreeModule } from "@repo/core/modules/worktree/worktree.module";
+
+const MEMBER_DOCUMENT_COPIES_DIRECTORY = "shared-documents";
+
+const LEGACY_MEMBER_DOCUMENTS_DIRECTORY = "member-documents";
+
+@Module({
+  imports: [
+    CoreTaskModule,
+    CoreDocumentModule,
+    CoreCommentModule,
+    CoreWorktreeModule,
+  ],
+  providers: [
+    CoreDatabaseModule.provideTables(TEAM_DB),
+    { provide: MEMBER_TASK_REPOSITORY, useClass: MemberTaskRepository },
+    {
+      provide: BOARD_CATALOG_PORT,
+      useFactory: (
+        config: CoreConfigService,
+        clock: ClockService,
+      ): InMemoryBoardCatalogAdapter | null => {
+        const fakeTeamCount = config.getFakeTeamCount();
+        return fakeTeamCount === null
+          ? null
+          : new InMemoryBoardCatalogAdapter(fakeTeamCount, clock);
+      },
+      inject: [CoreConfigService, ClockService],
+    },
+    {
+      provide: BOARD,
+      useFactory: (
+        catalog: InMemoryBoardCatalogAdapter | null,
+        db: TeamDb,
+        memberTasks: MemberTaskRepositoryPort,
+        server: ServerService,
+        tasks: TaskService,
+        documents: DocumentService,
+        comments: CommentService,
+      ): BoardPort =>
+        catalog === null
+          ? new StoredBoardService(
+              db,
+              memberTasks,
+              server,
+              tasks,
+              documents,
+              comments,
+              new CardDomainService(),
+            )
+          : new CatalogBoardService(catalog),
+      inject: [
+        BOARD_CATALOG_PORT,
+        TEAM_DB,
+        MEMBER_TASK_REPOSITORY,
+        ServerService,
+        TaskService,
+        DocumentService,
+        CommentService,
+      ],
+    },
+    {
+      provide: BOARD_PULSE,
+      useFactory: (catalog: InMemoryBoardCatalogAdapter | null) => catalog,
+      inject: [BOARD_CATALOG_PORT],
+    },
+    {
+      provide: MEMBER_DOCUMENT_COPIES,
+      useFactory: (
+        config: CoreConfigService,
+        logging: LoggingService,
+      ): MemberDocumentCopiesPort => {
+        if (config.getAdapterMode() === "fake") {
+          return new InMemoryMemberDocumentCopiesAdapter();
+        }
+        const data = dirname(config.getSqlitePath());
+        return new NodeMemberDocumentCopiesAdapter({
+          root: join(data, MEMBER_DOCUMENT_COPIES_DIRECTORY),
+          legacyFolder: join(data, LEGACY_MEMBER_DOCUMENTS_DIRECTORY),
+          logger: logging.child({ context: "team" }),
+        });
+      },
+      inject: [CoreConfigService, LoggingService],
+    },
+    {
+      provide: MEMBER_DOCUMENT_COPY_REPOSITORY,
+      useClass: MemberDocumentCopyRepository,
+    },
+    {
+      provide: MEMBER_DOCUMENT_SOURCE,
+      useFactory: (
+        catalog: InMemoryBoardCatalogAdapter | null,
+        server: ServerService,
+      ): MemberDocumentSourcePort =>
+        catalog === null
+          ? new ServerMemberDocumentSourceService(server)
+          : new CatalogMemberDocumentSourceService(catalog),
+      inject: [BOARD_CATALOG_PORT, ServerService],
+    },
+    SyncWindowDomainService,
+    BoardViewDomainService,
+    BoardService,
+    MemberDocumentService,
+    DueMemberDocumentsService,
+    MemberDocumentCopyService,
+    MemberTaskService,
+    BoardEventsService,
+    TeamService,
+    GetBoardQueryHandler,
+    GetMemberTaskQueryHandler,
+    ReadMemberDocumentQueryHandler,
+    MemberDocumentPathQueryHandler,
+    { provide: SHARED_FOLDER_REPOSITORY, useClass: SharedFolderRepository },
+    SharedFolderFilesDomainService,
+    SharedFolderContentService,
+    SharedFolderService,
+    SharedFolderEventsService,
+    StartMemberSessionCommandHandler,
+    ListSharedFoldersQueryHandler,
+  ],
+  exports: [TeamService],
+})
+export class CoreTeamModule {}

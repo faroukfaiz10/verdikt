@@ -1,0 +1,67 @@
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  DOCUMENT_DB,
+  type DocumentDb,
+} from "@repo/core/modules/document/database/document.tables";
+import type { DocumentFileState } from "@repo/db/sqlite/tables/document-file.table";
+
+export interface DocumentFileStamp {
+  path: string;
+  stamp: string;
+  state: DocumentFileState;
+}
+
+@Injectable()
+export class DocumentFilesService {
+  public constructor(@Inject(DOCUMENT_DB) private readonly db: DocumentDb) {}
+
+  public async stampsOf(
+    taskId: string,
+  ): Promise<Map<string, DocumentFileStamp>> {
+    const rows = await this.db
+      .selectFrom("document_file")
+      .select(["path", "stamp", "state"])
+      .where("task_id", "=", taskId)
+      .execute();
+    return new Map(rows.map((row) => [row.path, row]));
+  }
+
+  public async stamp(
+    taskId: string,
+    stamps: readonly DocumentFileStamp[],
+  ): Promise<void> {
+    if (stamps.length === 0) {
+      return;
+    }
+    await this.db
+      .insertInto("document_file")
+      .values(stamps.map((stamp) => ({ task_id: taskId, ...stamp })))
+      .onConflict((conflict) =>
+        conflict.columns(["task_id", "path"]).doUpdateSet((update) => ({
+          stamp: update.ref("excluded.stamp"),
+          state: update.ref("excluded.state"),
+        })),
+      )
+      .execute();
+  }
+
+  public async refuse(taskId: string, path: string): Promise<void> {
+    await this.db
+      .updateTable("document_file")
+      .set({ state: "refused" })
+      .where("task_id", "=", taskId)
+      .where("path", "=", path)
+      .execute();
+  }
+
+  public async forget(taskId: string, paths: readonly string[]): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    await this.db
+      .deleteFrom("document_file")
+      .where("task_id", "=", taskId)
+      .where("path", "in", paths)
+      .execute();
+  }
+}

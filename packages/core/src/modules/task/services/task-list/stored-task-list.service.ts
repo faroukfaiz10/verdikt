@@ -1,0 +1,245 @@
+import type { EventBus } from "@nestjs/cqrs";
+import { KeyedQueue } from "@repo/core/libs/async/keyed-queue";
+import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
+import type { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { SessionService } from "@repo/core/modules/session/session.service";
+import type { TaskRepositoryPort } from "@repo/core/modules/task/database/task/task.repository.port";
+import type { TaskOrderDomainService } from "@repo/core/modules/task/domain/services/task-order/task-order.domain-service";
+import { TaskRelaunchAskedEvent } from "@repo/core/modules/task/domain/task/task-relaunch-asked.event";
+import { TaskStateChangedEvent } from "@repo/core/modules/task/domain/task/task-state-changed.event";
+import type {
+  TaskAggregate,
+  TaskArchive,
+  TaskRetitling,
+} from "@repo/core/modules/task/domain/task/task.aggregate";
+import { TaskMapper } from "@repo/core/modules/task/mappers/task.mapper";
+import type { TaskResponseDto } from "@repo/core/modules/task/mappers/task.response.dto";
+import type {
+  ArchivedSession,
+  ListArchivedResponseDto,
+} from "@repo/core/modules/task/queries/list-archived/list-archived.response.dto";
+import type {
+  TaskListPort,
+  TaskMove,
+  TaskRename,
+  TaskTurn,
+} from "@repo/core/modules/task/services/task-list/task-list.port";
+import type { WorktreeService } from "@repo/core/modules/worktree/worktree.service";
+
+export class StoredTaskListService implements TaskListPort {
+  readonly #mapper = new TaskMapper();
+  readonly #turns = new KeyedQueue();
+  readonly #writes = new KeyedQueue();
+
+  public constructor(
+    private readonly tasks: TaskRepositoryPort,
+    private readonly worktrees: WorktreeService,
+    private readonly sessions: SessionService,
+    private readonly taskOrder: TaskOrderDomainService,
+    private readonly clock: ClockService,
+    private readonly events: EventBus,
+  ) {}
+
+  public async list(): Promise<TaskResponseDto[]> {
+    return this.responsesOf(await this.tasks.findAll());
+  }
+
+  private async responsesOf(
+    tasks: readonly TaskAggregate[],
+  ): Promise<TaskResponseDto[]> {
+    const taskIds = tasks.map((task) => task.id);
+    const [worktrees, sessions] = await Promise.all([
+      this.worktrees.forTasks(taskIds),
+      this.sessions.forTasks(taskIds),
+    ]);
+    return tasks.map((task) =>
+      this.#mapper.toResponse(task, {
+        worktree: worktrees.get(task.id) ?? null,
+        sessions: sessions.get(task.id) ?? [],
+      }),
+    );
+  }
+
+  public async archived(): Promise<ListArchivedResponseDto> {
+    const [archived, live, sessions] = await Promise.all([
+      this.tasks.findArchived(),
+      this.tasks.findAll(),
+      this.sessions.archived(),
+    ]);
+    const counts = await this.sessions.countsFor(
+      archived.map((task) => task.id),
+    );
+    const liveById = new Map(live.map((task) => [task.id, task]));
+    return {
+      tasks: archived.flatMap((task) =>
+        task.archivedAt === null
+          ? []
+          : [
+              {
+                id: task.id,
+                title: task.title,
+                repoName: task.repoName,
+                sessionCount: counts.get(task.id) ?? 0,
+                documentCount: task.archivedDocuments,
+                archivedAt: task.archivedAt,
+              },
+            ],
+      ),
+      sessions: sessions.flatMap((session): ArchivedSession[] => {
+        const task = liveById.get(session.taskId);
+        return task === undefined
+          ? []
+          : [
+              {
+                id: session.id,
+                title: session.title,
+                taskId: session.taskId,
+                taskTitle: task.title,
+                repoName: task.repoName,
+                archivedAt: session.archivedAt,
+              },
+            ];
+      }),
+    };
+  }
+
+  public async move(move: TaskMove): Promise<void> {
+    const tasks = await this.tasks.findAll();
+    const positions = this.taskOrder.positions(
+      tasks.map((task) => ({
+        id: task.id,
+        pinned: task.pinned,
+        position: task.position,
+      })),
+      move,
+    );
+    const at = this.clock.now();
+    const moved = tasks.filter((task) => positions.has(task.id));
+    for (const task of moved) {
+      task.moveTo(positions.get(task.id) ?? task.position, at);
+    }
+    await this.tasks.save(moved);
+  }
+
+  public async rename(rename: TaskRename): Promise<void> {
+    await this.change(rename.taskId, (task, at) => {
+      task.rename(rename.title, at);
+      return true;
+    });
+  }
+
+  public async retitle(
+    taskId: string,
+    retitling: TaskRetitling,
+  ): Promise<void> {
+    await this.change(taskId, (task, at) => task.retitle(retitling, at));
+  }
+
+  public async pin(taskId: string): Promise<void> {
+    await this.change(taskId, (task, at) => task.pin(at));
+  }
+
+  public async unpin(taskId: string): Promise<void> {
+    await this.change(taskId, (task, at) => task.unpin(at));
+  }
+
+  public archive(taskId: string, archive: TaskArchive): Promise<boolean> {
+    return this.#turns.run(taskId, async () => {
+      const before = { on: false };
+      const archived = await this.change(taskId, (task, at) => {
+        before.on = task.state === "on";
+        return task.archive(archive, at);
+      });
+      if (!archived) {
+        return false;
+      }
+      try {
+        await this.sessions.turnOffAll(taskId);
+      } finally {
+        if (before.on) {
+          this.events.publish(new TaskStateChangedEvent(taskId, "off"));
+        }
+      }
+      return true;
+    });
+  }
+
+  public async isArchived(taskId: string): Promise<boolean> {
+    return (await this.tasks.getById(taskId))?.isArchived() ?? false;
+  }
+
+  public restore(taskId: string): Promise<TaskResponseDto> {
+    return this.#turns.run(taskId, async () => {
+      const restored = await this.#writes.run(taskId, async () => {
+        const task = await this.tasks.getById(taskId);
+        if (task === null) {
+          throw new ArgumentInvalidException("no task has this id");
+        }
+        const at = this.clock.now();
+        if (task.restore(at)) {
+          const others = await this.tasks.findAll();
+          task.moveTo(
+            this.taskOrder.top(others.filter((other) => other.id !== taskId)),
+            at,
+          );
+          await this.tasks.save(task);
+        }
+        return task;
+      });
+      const [response] = await this.responsesOf([restored]);
+      if (response === undefined) {
+        throw new ArgumentInvalidException("no task has this id");
+      }
+      return response;
+    });
+  }
+
+  public turn(turn: TaskTurn): Promise<boolean> {
+    return this.#turns.run(turn.taskId, () => this.applyTurn(turn));
+  }
+
+  private async applyTurn(turn: TaskTurn): Promise<boolean> {
+    const turned = await this.change(turn.taskId, (task, at) =>
+      task.turn(turn.state, at),
+    );
+    if (!turned) {
+      if (turn.state === "on") {
+        this.events.publish(new TaskRelaunchAskedEvent(turn.taskId));
+      }
+      return false;
+    }
+    try {
+      if (turn.state === "off") {
+        await this.sessions.turnOffAll(turn.taskId);
+      }
+    } finally {
+      this.events.publish(new TaskStateChangedEvent(turn.taskId, turn.state));
+    }
+    return true;
+  }
+
+  public async applyRemote(tasks: readonly TaskAggregate[]): Promise<void> {
+    await Promise.all(
+      tasks.map((task) =>
+        this.#writes.run(task.id, () => this.tasks.applyRemote([task])),
+      ),
+    );
+  }
+
+  private change(
+    taskId: string,
+    write: (task: TaskAggregate, at: Date) => boolean,
+  ): Promise<boolean> {
+    return this.#writes.run(taskId, async () => {
+      const task = await this.tasks.getById(taskId);
+      if (task === null) {
+        throw new ArgumentInvalidException("no task has this id");
+      }
+      if (!write(task, this.clock.now())) {
+        return false;
+      }
+      await this.tasks.save(task);
+      return true;
+    });
+  }
+}

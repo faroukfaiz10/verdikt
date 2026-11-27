@@ -1,0 +1,87 @@
+import type { PrintAnswer } from "@repo/core/modules/claude-code/adapters/claude-code/claude-code.types";
+import {
+  FAKE_CLAUDE_CODE,
+  FakeClaudeCodeAdapter,
+} from "@repo/core/modules/claude-code/adapters/claude-code/fake-claude-code.adapter";
+import { PrintService } from "@repo/core/modules/claude-code/services/print/print.service";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
+import { beforeEach, describe, expect, it } from "vitest";
+
+const INSTALLATION = { path: FAKE_CLAUDE_CODE.path, version: "2.4.1" };
+
+const REQUEST = {
+  model: "haiku",
+  system: "Write a title.",
+  prompt: "Fix the login page",
+  timeoutMs: 30_000,
+};
+
+describe("PrintService", () => {
+  let port: FakeClaudeCodeAdapter;
+  let prints: PrintService;
+
+  beforeEach(() => {
+    port = new FakeClaudeCodeAdapter([
+      FAKE_CLAUDE_CODE,
+      { ...FAKE_CLAUDE_CODE, path: "/other/claude" },
+    ]);
+    prints = new PrintService(
+      port,
+      new LoggingService(new FakeLoggerAdapter()),
+    );
+  });
+
+  it("answers the text the installation printed", async () => {
+    port.answerPrints({ kind: "answered", text: "Login fix" });
+
+    await expect(prints.run(INSTALLATION, REQUEST)).resolves.toBe("Login fix");
+    expect(port.asked).toEqual([REQUEST]);
+  });
+
+  it("answers nothing when the print gave nothing", async () => {
+    await expect(prints.run(INSTALLATION, REQUEST)).resolves.toBeNull();
+  });
+
+  it("runs one print at a time in the whole host, the next waiting for its turn", async () => {
+    const first = Promise.withResolvers<PrintAnswer>();
+    port.answerPrints(first.promise);
+
+    const one = prints.run(INSTALLATION, REQUEST);
+    const two = prints.run(
+      { path: "/other/claude", version: "2.4.1" },
+      { ...REQUEST, prompt: "Second" },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(port.asked.map((asked) => asked.prompt)).toEqual([
+      "Fix the login page",
+    ]);
+    first.resolve({ kind: "answered", text: "Login fix" });
+
+    await expect(one).resolves.toBe("Login fix");
+    await expect(two).resolves.toBe("Login fix");
+    expect(port.asked.map((asked) => asked.prompt)).toEqual([
+      "Fix the login page",
+      "Second",
+    ]);
+  });
+
+  it("asks an installation that refused a flag nothing more, by path and version", async () => {
+    port.answerPrints({ kind: "unsupported" });
+
+    await expect(prints.run(INSTALLATION, REQUEST)).resolves.toBeNull();
+    await expect(prints.run(INSTALLATION, REQUEST)).resolves.toBeNull();
+    expect(port.asked).toHaveLength(1);
+
+    port.answerPrints({ kind: "answered", text: "Login fix" });
+    await expect(
+      prints.run({ ...INSTALLATION, version: "2.5.0" }, REQUEST),
+    ).resolves.toBe("Login fix");
+    await expect(
+      prints.run({ path: "/other/claude", version: "2.4.1" }, REQUEST),
+    ).resolves.toBe("Login fix");
+    expect(port.asked).toHaveLength(3);
+  });
+});

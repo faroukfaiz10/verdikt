@@ -1,0 +1,110 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+import { RepoService } from "@repo/core/modules/repo/repo.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import type { CreateTaskProps } from "@repo/core/modules/task/commands/create-task/create-task.command";
+import type { CreateTaskResponseDto } from "@repo/core/modules/task/commands/create-task/create-task.response.dto";
+import {
+  TASK_REPOSITORY,
+  type TaskRepositoryPort,
+} from "@repo/core/modules/task/database/task/task.repository.port";
+import { TaskOrderDomainService } from "@repo/core/modules/task/domain/services/task-order/task-order.domain-service";
+import { TaskAggregate } from "@repo/core/modules/task/domain/task/task.aggregate";
+import { TaskMapper } from "@repo/core/modules/task/mappers/task.mapper";
+import {
+  type SharedFolderProvider,
+  WorktreeService,
+} from "@repo/core/modules/worktree/worktree.service";
+
+export interface CreateTaskOptions {
+  sharedFolder?: SharedFolderProvider;
+}
+
+@Injectable()
+export class TaskCreationService {
+  readonly #mapper = new TaskMapper();
+  private readonly logger: LoggerPort;
+
+  public constructor(
+    @Inject(TASK_REPOSITORY) private readonly tasks: TaskRepositoryPort,
+    private readonly repos: RepoService,
+    private readonly worktrees: WorktreeService,
+    private readonly sessions: SessionService,
+    private readonly preferences: PreferenceService,
+    private readonly taskOrder: TaskOrderDomainService,
+    private readonly clock: ClockService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "task" });
+  }
+
+  public async create(
+    props: CreateTaskProps,
+    options: CreateTaskOptions,
+  ): Promise<CreateTaskResponseDto> {
+    const at = this.clock.now();
+    const repo = await this.repos.get(props.repoId);
+    const ownership = await this.preferences.writeIdentity(at);
+    if ((await this.tasks.getById(props.id)) !== null) {
+      throw new ArgumentInvalidException("a task already has this id");
+    }
+    const existing = await this.tasks.findAll();
+    const task = TaskAggregate.create({
+      id: props.id,
+      prompt: props.prompt,
+      repoName: repo.name,
+      position: this.taskOrder.top(
+        existing.map((known) => ({
+          id: known.id,
+          pinned: known.pinned,
+          position: known.position,
+        })),
+      ),
+      ownership,
+      at,
+    });
+    const session = await this.sessions.create({
+      ...props.session,
+      taskId: task.id,
+      prompt: props.prompt,
+    });
+    const worktree = await this.worktrees.create(
+      {
+        taskId: task.id,
+        repoId: repo.id,
+        repoRoot: repo.root,
+        repoName: repo.name,
+        title: task.title,
+        prompt: props.prompt,
+        ...options,
+      },
+      () => this.tasks.save(task),
+    );
+    const kept =
+      worktree.branch === null
+        ? task
+        : await this.keptOnBranch(task, { branch: worktree.branch, at });
+    return this.#mapper.toResponse(kept, { worktree, sessions: [session] });
+  }
+
+  private async keptOnBranch(
+    task: TaskAggregate,
+    { branch, at }: { branch: string; at: Date },
+  ): Promise<TaskAggregate> {
+    try {
+      const stored = (await this.tasks.getById(task.id)) ?? task;
+      stored.onBranch(branch, at);
+      await this.tasks.save(stored);
+      return stored;
+    } catch (error) {
+      this.logger.error("the branch of a new task could not be kept", {
+        err: error,
+      });
+      return task;
+    }
+  }
+}

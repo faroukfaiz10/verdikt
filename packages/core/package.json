@@ -1,0 +1,104 @@
+{
+  "name": "@repo/core",
+  "version": "0.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./*": {
+      "types": "./src/*.ts",
+      "source": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:repositories": "vitest run repository.spec",
+    "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/core/.oxlintrc.json packages/core",
+    "clean": "rm -rf dist .turbo"
+  },
+  "dependencies": {
+    "@nestjs/common": "catalog:",
+    "@nestjs/config": "catalog:",
+    "@nestjs/core": "catalog:",
+    "@nestjs/cqrs": "catalog:",
+    "@orpc/client": "catalog:",
+    "@orpc/openapi-client": "catalog:",
+    "@repo/db": "workspace:*",
+    "@repo/logging": "workspace:*",
+    "@repo/server-contract": "workspace:*",
+    "@xterm/addon-serialize": "catalog:",
+    "@xterm/addon-unicode11": "catalog:",
+    "@xterm/headless": "catalog:",
+    "kysely": "catalog:",
+    "reflect-metadata": "catalog:",
+    "rxjs": "catalog:",
+    "ws": "catalog:",
+    "yazl": "catalog:",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@parcel/watcher": "catalog:",
+    "@vscode/ripgrep": "catalog:",
+    "better-sqlite3": "^13.0.3",
+    "koffi": "catalog:",
+    "node-pty": "catalog:",
+    "pg": "^8.23.1"
+  },
+  "peerDependenciesMeta": {
+    "@parcel/watcher": {
+      "optional": true
+    },
+    "@vscode/ripgrep": {
+      "optional": true
+    },
+    "better-sqlite3": {
+      "optional": true
+    },
+    "koffi": {
+      "optional": true
+    },
+    "node-pty": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@nestjs/testing": "catalog:",
+    "@orpc/contract": "catalog:",
+    "@orpc/openapi": "catalog:",
+    "@orpc/server": "catalog:",
+    "@parcel/watcher": "catalog:",
+    "@repo/typescript-config": "workspace:*",
+    "@testcontainers/postgresql": "catalog:",
+    "@types/better-sqlite3": "catalog:",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "@types/ws": "catalog:",
+    "@types/yauzl": "catalog:",
+    "@types/yazl": "catalog:",
+    "@vscode/ripgrep": "catalog:",
+    "better-sqlite3": "catalog:",
+    "koffi": "catalog:",
+    "node-pty": "catalog:",
+    "pg": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:",
+    "yauzl": "catalog:"
+  }
+}

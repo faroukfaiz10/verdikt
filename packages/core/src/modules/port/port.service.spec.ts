@@ -1,0 +1,86 @@
+import type { TestingModule } from "@nestjs/testing";
+import {
+  PORT_RANGE_REPOSITORY,
+  type PortRangeRepositoryPort,
+} from "@repo/core/modules/port/database/port-range/port-range.repository.port";
+import { CorePortModule } from "@repo/core/modules/port/port.module";
+import { PortService } from "@repo/core/modules/port/port.service";
+import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
+import { startDatabaseUnderTest } from "@repo/core/test-utils/database-under-test";
+import { sqliteMigrations } from "@repo/db/sqlite/sqlite.migrations";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+function taskId(index: number): string {
+  return `0190a3c2-7b1e-7c00-8000-${String(index).padStart(12, "0")}`;
+}
+
+describe("PortService", () => {
+  let module: TestingModule;
+  let ports: PortService;
+
+  beforeEach(async () => {
+    ({ module } = await createCoreTestingModule({
+      dialect: (await startDatabaseUnderTest("sqlite")).dialect(),
+      migrations: sqliteMigrations,
+      imports: [CorePortModule],
+    }));
+    await module.init();
+    ports = module.get(PortService);
+  });
+
+  afterEach(async () => {
+    await module.close();
+  });
+
+  it("gives each of fifty tasks claimed at once a range of ten ports of its own", async () => {
+    const claimed = await Promise.all(
+      Array.from({ length: 50 }, (_, index) => ports.claim(taskId(index))),
+    );
+
+    const bases = claimed.map((range) => range.base).toSorted((a, b) => a - b);
+    expect(claimed.every((range) => range.size === 10)).toBe(true);
+    for (const [index, base] of bases.entries()) {
+      expect(base).toBe(4300 + index * 10);
+    }
+  });
+
+  it("gives a task the same range every time, and finds it", async () => {
+    const first = await ports.claim(taskId(1));
+
+    await expect(ports.claim(taskId(1))).resolves.toEqual(first);
+    await expect(ports.find(taskId(1))).resolves.toEqual({
+      base: 4300,
+      size: 10,
+    });
+    await expect(ports.find(taskId(2))).resolves.toBeNull();
+  });
+
+  it("releases a task's range, which the next task then takes", async () => {
+    await ports.claim(taskId(1));
+    await ports.claim(taskId(2));
+
+    await ports.release(taskId(1));
+    await ports.release(taskId(9));
+
+    await expect(ports.find(taskId(1))).resolves.toBeNull();
+    await expect(ports.claim(taskId(3))).resolves.toEqual({
+      base: 4300,
+      size: 10,
+    });
+    await expect(ports.find(taskId(2))).resolves.toEqual({
+      base: 4310,
+      size: 10,
+    });
+  });
+
+  it("refuses with PORT.NONE_FREE when every range is taken", async () => {
+    const ranges = module.get<symbol, PortRangeRepositoryPort>(
+      PORT_RANGE_REPOSITORY,
+    );
+    vi.spyOn(ranges, "claim").mockResolvedValueOnce(null);
+
+    await expect(ports.claim(taskId(1))).rejects.toMatchObject({
+      code: "PORT.NONE_FREE",
+    });
+  });
+});

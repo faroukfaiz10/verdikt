@@ -1,0 +1,7 @@
+---
+status: accepted
+---
+
+# 0035 — The host calls the server through the contract's OpenAPI client, loaded on its first call
+
+Outside fake mode, the host calls the self-hosted server through the contract's OpenAPI client, and signs in through Better Auth's route with the contract's sign-in constants (ADR-0031); the client and the contract load on the first call, never at boot, and every answer is read again through the contract's schema. One table in the adapter sorts the answers: a lost request, a server that migrates or fails, and an answer the app cannot read are `unreachable`; a 401 is `unauthorized`, except on the sign-in, where a 400 or a 401 refuses the credentials; a 429 refuses any call because the server is busy; an error a method declares refuses it with that method's reason, and a device already gone counts as signed out. A refusal leaves the link reachable, and only the domain compares versions, from one table of protocol floors both sides read, so an outage never becomes a verdict on versions (ADR-0007). The trade-off: the host carries an oRPC client that a bundle guard must keep out of its boot, in exchange for calls that cannot drift from the server. Set aside: `fetch` calls written route by route, which copy the contract and drift from it; `RPCLink`, a protocol the server does not serve (ADR-0030); a static import, which nothing would keep out of the boot; loading the whole `server` module lazily, which answering `server.get` from memory does not need.

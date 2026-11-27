@@ -1,0 +1,399 @@
+import { EventBus } from "@nestjs/cqrs";
+import {
+  CONVERSATION_STORE_PORT,
+  type ConversationCopy,
+  type ConversationPlace,
+  type ConversationStorePort,
+  type KeptConversation,
+} from "@repo/core/modules/session/adapters/conversation-store/conversation-store.port";
+import { InMemoryConversationStoreAdapter } from "@repo/core/modules/session/adapters/conversation-store/in-memory-conversation-store.adapter";
+import {
+  SESSION_REPOSITORY,
+  type SessionRepositoryPort,
+} from "@repo/core/modules/session/database/session/session.repository.port";
+import { ConversationKeptEvent } from "@repo/core/modules/session/domain/session/conversation-kept.event";
+import type { SessionAggregate } from "@repo/core/modules/session/domain/session/session.aggregate";
+import { SessionConversationService } from "@repo/core/modules/session/services/session-conversation/session-conversation.service";
+import { SessionWriteService } from "@repo/core/modules/session/services/session-write/session-write.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import {
+  FakeShellEnvironmentAdapter,
+  SHELL_ENVIRONMENT_PORT,
+} from "@repo/core/test-utils/fake-adapters";
+import {
+  bootTaskCreation,
+  FAKE_GIT,
+  type TaskCreationBed,
+} from "@repo/core/test-utils/task-creation-testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const TASK = "0190a3c2-7b1e-7c00-8000-000000000001";
+const SESSION = "0190a3c2-7b1e-7c00-9000-000000000001";
+const CONVERSATION = "4b1f6c1e-2c4d-4e5f-8a9b-0c1d2e3f4a5b";
+const PROJECT = "/home/fake/.claude/projects/-work-repo";
+const PLACE: ConversationPlace = {
+  conversationId: CONVERSATION,
+  file: `${PROJECT}/${CONVERSATION}.jsonl`,
+};
+const FIVE_MINUTES = 5 * 60 * 1000;
+
+class GatedStore implements ConversationStorePort {
+  public readonly kept: ConversationPlace[] = [];
+  public readonly instants: Date[] = [];
+  private gate = Promise.withResolvers<KeptConversation>();
+
+  public constructor(
+    private readonly memory: InMemoryConversationStoreAdapter,
+  ) {}
+
+  public keep(
+    _sessionId: string,
+    { place, at }: ConversationCopy,
+  ): Promise<KeptConversation> {
+    this.kept.push(place);
+    this.instants.push(at);
+    return this.gate.promise;
+  }
+
+  public open(): void {
+    this.gate.resolve("kept");
+    this.gate = Promise.withResolvers<KeptConversation>();
+  }
+
+  public putBack(sessionId: string, place: ConversationPlace) {
+    return this.memory.putBack(sessionId, place);
+  }
+
+  public realPath(path: string): Promise<string | null> {
+    return this.memory.realPath(path);
+  }
+}
+
+describe("SessionConversationService", () => {
+  let bed: TaskCreationBed;
+  let store: InMemoryConversationStoreAdapter;
+  let conversations: SessionConversationService;
+  let writer: SessionWriteService;
+
+  async function boot({
+    env = {},
+    port,
+  }: {
+    env?: Record<string, string>;
+    port?: ConversationStorePort;
+  } = {}): Promise<void> {
+    store = new InMemoryConversationStoreAdapter();
+    const shell = new FakeShellEnvironmentAdapter();
+    shell.launchEnv = {
+      PATH: FAKE_GIT.slice(0, -"/git".length),
+      HOME: "/home/fake",
+      ...env,
+    };
+    bed = await bootTaskCreation({
+      overrides: [
+        { provide: CONVERSATION_STORE_PORT, useValue: port ?? store },
+        { provide: SHELL_ENVIRONMENT_PORT, useValue: shell },
+      ],
+    });
+    conversations = bed.module.get(SessionConversationService);
+    writer = bed.module.get(SessionWriteService);
+    await bed.module.get(SessionService).create({
+      id: SESSION,
+      taskId: TASK,
+      prompt: "Fix the login",
+      model: "opus",
+      effort: "high",
+      permissionMode: "own",
+      fastMode: false,
+    });
+    await writer.change(SESSION, (session, at) =>
+      session.converse(CONVERSATION, at),
+    );
+  }
+
+  function locate(place: ConversationPlace = PLACE): Promise<void> {
+    return writer.run(SESSION, (queued) =>
+      conversations.located(queued, { taskId: TASK, place }),
+    );
+  }
+
+  function keptEvents(): ConversationKeptEvent[] {
+    const heard: ConversationKeptEvent[] = [];
+    bed.module.get(EventBus).subscribe((event) => {
+      if (event instanceof ConversationKeptEvent) {
+        heard.push(event);
+      }
+    });
+    return heard;
+  }
+
+  async function stored(): Promise<SessionAggregate> {
+    const found = await bed.module
+      .get<symbol, SessionRepositoryPort>(SESSION_REPOSITORY)
+      .getById(SESSION);
+    if (found === null) {
+      throw new Error("the session is not stored");
+    }
+    return found;
+  }
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  describe("where the conversation is", () => {
+    it("keeps the file Claude Code reports on the session, and writes it once", async () => {
+      await boot();
+      await locate();
+      const written = (await stored()).updatedAt;
+      bed.clock.advance(1000);
+
+      await locate();
+
+      expect((await stored()).conversationFile).toBe(PLACE.file);
+      expect((await stored()).updatedAt).toEqual(written);
+    });
+
+    it("ignores a file outside the projects of Claude Code's config folder, and says so", async () => {
+      await boot();
+
+      await locate({
+        conversationId: CONVERSATION,
+        file: `/tmp/${CONVERSATION}.jsonl`,
+      });
+
+      expect((await stored()).conversationFile).toBeNull();
+      expect(bed.logger.messages("warn")).toContain(
+        "a conversation file outside Claude Code's projects was ignored",
+      );
+    });
+
+    it("reads the config folder the agent is given, when there is one", async () => {
+      await boot({ env: { CLAUDE_CONFIG_DIR: "/config/claude" } });
+      const file = `/config/claude/projects/-work/${CONVERSATION}.jsonl`;
+
+      await locate({ conversationId: CONVERSATION, file });
+      await locate();
+
+      expect((await stored()).conversationFile).toBe(file);
+    });
+  });
+
+  describe("when the conversation is copied", () => {
+    it("copies at the end of a reply at most every five minutes", async () => {
+      await boot();
+      store.write(PLACE.file, "{}\n");
+      await locate();
+
+      conversations.replied(SESSION);
+      await vi.waitFor(() => {
+        expect(store.kept).toHaveLength(1);
+      });
+      bed.clock.advance(FIVE_MINUTES - 1);
+      conversations.replied(SESSION);
+      bed.clock.advance(1);
+      conversations.replied(SESSION);
+
+      await vi.waitFor(() => {
+        expect(store.kept).toHaveLength(2);
+      });
+    });
+
+    it("copies nothing before Claude Code said where the conversation is", async () => {
+      await boot();
+
+      conversations.replied(SESSION);
+      conversations.stopped(SESSION);
+
+      await expect(conversations.quit(10)).resolves.toBeUndefined();
+      expect(store.kept).toEqual([]);
+    });
+
+    it("always copies when the session stops, then forgets where its conversation was", async () => {
+      await boot();
+      store.write(PLACE.file, "{}\n");
+      await locate();
+      conversations.replied(SESSION);
+      await vi.waitFor(() => {
+        expect(store.kept).toHaveLength(1);
+      });
+
+      conversations.stopped(SESSION);
+      await vi.waitFor(() => {
+        expect(store.kept).toHaveLength(2);
+      });
+      bed.clock.advance(FIVE_MINUTES);
+      conversations.replied(SESSION);
+
+      await conversations.quit(10);
+      expect(store.kept).toHaveLength(2);
+    });
+
+    it("runs one copy of a session at a time, and copies once more for what asked meanwhile", async () => {
+      const gated = new GatedStore(new InMemoryConversationStoreAdapter());
+      await boot({ port: gated });
+      await locate();
+
+      conversations.replied(SESSION);
+      conversations.replied(SESSION);
+      conversations.stopped(SESSION);
+      expect(gated.kept).toHaveLength(1);
+      gated.open();
+      await vi.waitFor(() => {
+        expect(gated.kept).toHaveLength(2);
+      });
+      gated.open();
+
+      await expect(conversations.quit(1000)).resolves.toBeUndefined();
+      expect(gated.kept).toHaveLength(2);
+    });
+
+    it("copies every conversation it knows when the app quits, at the clock's instant, and waits no longer than it is told", async () => {
+      const gated = new GatedStore(new InMemoryConversationStoreAdapter());
+      await boot({ port: gated });
+      await locate();
+      const startedAt = Date.now();
+
+      await conversations.quit(20);
+
+      expect(gated.kept).toEqual([PLACE]);
+      expect(gated.instants).toEqual([bed.clock.now()]);
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+    });
+
+    it("says when a copy fails, and keeps going", async () => {
+      const failing = new InMemoryConversationStoreAdapter();
+      failing.keep = () => Promise.reject(new Error("disk full"));
+      await boot({ port: failing });
+      await locate();
+
+      conversations.stopped(SESSION);
+
+      await vi.waitFor(() => {
+        expect(bed.logger.messages("error")).toContain(
+          "the conversation of a session could not be copied",
+        );
+      });
+    });
+
+    it("says why a conversation was not copied", async () => {
+      await boot();
+      await locate();
+
+      conversations.stopped(SESSION);
+
+      await vi.waitFor(() => {
+        expect(bed.logger.messages("warn")).toContain(
+          "the conversation of a session was not copied",
+        );
+      });
+    });
+  });
+
+  describe("announcing a kept conversation", () => {
+    it("announces each copy that changed the kept conversation, with its task, session and file", async () => {
+      await boot();
+      const heard = keptEvents();
+      store.write(PLACE.file, "{}\n");
+      await locate();
+
+      conversations.stopped(SESSION);
+
+      await vi.waitFor(() => {
+        expect(heard).toEqual([
+          new ConversationKeptEvent(TASK, SESSION, CONVERSATION, PLACE.file),
+        ]);
+      });
+    });
+
+    it("announces nothing when the copy found the conversation unchanged", async () => {
+      await boot();
+      const heard = keptEvents();
+      store.write(PLACE.file, "{}\n");
+      await locate();
+      conversations.replied(SESSION);
+      await vi.waitFor(() => {
+        expect(heard).toHaveLength(1);
+      });
+
+      conversations.stopped(SESSION);
+      await vi.waitFor(() => {
+        expect(store.kept).toHaveLength(2);
+      });
+
+      expect(heard).toHaveLength(1);
+    });
+
+    it("announces nothing for the copies of the quit", async () => {
+      await boot();
+      const heard = keptEvents();
+      store.write(PLACE.file, "{}\n");
+      await locate();
+
+      await conversations.quit(1000);
+
+      expect(store.kept).toHaveLength(1);
+      expect(heard).toEqual([]);
+    });
+
+    it("announces only once the copy is kept", async () => {
+      await boot();
+      const copiesWhenHeard: number[] = [];
+      bed.module.get(EventBus).subscribe((event) => {
+        if (event instanceof ConversationKeptEvent) {
+          copiesWhenHeard.push(store.kept.length);
+        }
+      });
+      store.write(PLACE.file, "{}\n");
+      await locate();
+      conversations.stopped(SESSION);
+      await vi.waitFor(() => {
+        expect(copiesWhenHeard).toEqual([1]);
+      });
+
+      await expect(conversations.quit(1000)).resolves.toBeUndefined();
+    });
+  });
+
+  describe("before a resume", () => {
+    it("is ready at once when Claude Code never said where the conversation is", async () => {
+      await boot();
+
+      await expect(conversations.ready(await stored())).resolves.toBe(true);
+      expect(store.putBacks).toEqual([]);
+    });
+
+    it("puts a cleared conversation back, and marks it missing when there is no copy until one is put back", async () => {
+      await boot();
+      store.write(PLACE.file, "{}\n");
+      await locate();
+      await expect(conversations.ready(await stored())).resolves.toBe(true);
+      store.remove(PLACE.file);
+
+      await expect(conversations.ready(await stored())).resolves.toBe(false);
+      expect(conversations.isMissing(SESSION)).toBe(true);
+      store.write(PLACE.file, "{}\n");
+      conversations.stopped(SESSION);
+      await vi.waitFor(() => {
+        expect(store.kept).toHaveLength(1);
+      });
+      store.remove(PLACE.file);
+
+      await expect(conversations.ready(await stored())).resolves.toBe(true);
+      expect(conversations.isMissing(SESSION)).toBe(false);
+      expect(store.read(PLACE.file)).toBe("{}\n");
+    });
+
+    it("counts a put back that fails as no copy, and says so", async () => {
+      const failing = new InMemoryConversationStoreAdapter();
+      failing.putBack = () => Promise.reject(new Error("disk full"));
+      await boot({ port: failing });
+      await locate();
+
+      await expect(conversations.ready(await stored())).resolves.toBe(false);
+      expect(bed.logger.messages("error")).toContain(
+        "a conversation could not be put back",
+      );
+    });
+  });
+});

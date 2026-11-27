@@ -1,0 +1,499 @@
+import {
+  type BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+  type OnApplicationBootstrap,
+} from "@nestjs/common";
+import {
+  PROCESS_MARKER,
+  type ProcessTree,
+} from "@repo/core/libs/process/process-tree";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  PROCESS_REGISTRY_PORT,
+  type ProcessIntent,
+  type ProcessOwner,
+  type ProcessRegistryPort,
+  type RegisteredProcess,
+  type SuspectProcess,
+} from "@repo/core/modules/process/adapters/process-registry/process-registry.port";
+import {
+  PROCESS_PORT,
+  type ProcessPort,
+} from "@repo/core/modules/process/adapters/process/process.port";
+import { ProcessCleanupService } from "@repo/core/modules/process/services/process-cleanup/process-cleanup.service";
+import {
+  type DEFAULT_PROCESS_TIMINGS,
+  OUTPUT_LIMIT_BYTES,
+  PROCESS_TIMINGS,
+} from "@repo/core/modules/process/services/process-launch/process-launch.config";
+import { ProcessLaunchService } from "@repo/core/modules/process/services/process-launch/process-launch.service";
+import type {
+  AfterExit,
+  Dialogue,
+  DialogueInput,
+  Launched,
+  ManagedProcess,
+  OutputPiece,
+  ProcessOutput,
+  ProcessRecord,
+  ReadOutputInput,
+  RunInput,
+  RunOutput,
+  SpawnedProcess,
+  Spawner,
+  StartedProcess,
+  StartProcessInput,
+  StartThroughInput,
+} from "@repo/core/modules/process/services/process-launch/process-launch.types";
+import {
+  ProcessReaperService,
+  type ReapOptions,
+  type ReapOutcome,
+} from "@repo/core/modules/process/services/process-reaper/process-reaper.service";
+import { ProcessScanService } from "@repo/core/modules/process/services/process-scan/process-scan.service";
+import { ProcessWatchdogService } from "@repo/core/modules/process/services/process-watchdog/process-watchdog.service";
+import { ShellEnvironmentService } from "@repo/core/modules/shell-environment/shell-environment.service";
+
+export type {
+  Dialogue,
+  ManagedProcess,
+  OutputPiece,
+  ReapOutcome,
+  RunInput,
+  RunOutput,
+  StartedProcess,
+};
+
+@Injectable()
+export class ProcessService
+  implements OnApplicationBootstrap, BeforeApplicationShutdown
+{
+  private readonly records = new Map<string, ProcessRecord>();
+  private leftovers: RegisteredProcess[] = [];
+  private suspects: SuspectProcess[] = [];
+  private ready: Promise<void> = Promise.resolve();
+  private stopping = false;
+  private scanTimer: NodeJS.Timeout | null = null;
+  private scanning = false;
+  private readonly starting = new Set<Promise<ManagedProcess>>();
+  private changes = Promise.withResolvers<void>();
+
+  public constructor(
+    @Inject(PROCESS_PORT) private readonly port: ProcessPort,
+    @Inject(PROCESS_REGISTRY_PORT)
+    private readonly registry: ProcessRegistryPort,
+    private readonly watchdog: ProcessWatchdogService,
+    private readonly cleanup: ProcessCleanupService,
+    private readonly launcher: ProcessLaunchService,
+    private readonly reaper: ProcessReaperService,
+    private readonly scanner: ProcessScanService,
+    private readonly shellEnvironment: ShellEnvironmentService,
+    private readonly logger: LoggingService,
+    @Inject(PROCESS_TIMINGS)
+    private readonly timings: typeof DEFAULT_PROCESS_TIMINGS,
+  ) {}
+
+  public onApplicationBootstrap(): void {
+    this.ready = this.prepare().catch((error: unknown) => {
+      this.logger.error("process start-up cleanup failed", { err: error });
+    });
+  }
+
+  public async beforeApplicationShutdown(): Promise<void> {
+    await this.stopAll();
+  }
+
+  public whenReady(): Promise<void> {
+    return this.ready;
+  }
+
+  public start(input: StartProcessInput): Promise<StartedProcess> {
+    return this.track(this.startProcess(input));
+  }
+
+  public startThrough<T extends SpawnedProcess>(
+    input: StartThroughInput,
+    spawn: Spawner<T>,
+  ): Promise<T & { id: string }> {
+    return this.track(this.launch(input, spawn));
+  }
+
+  public async readOutput({
+    command,
+    args,
+    ...launch
+  }: ReadOutputInput): Promise<ProcessOutput> {
+    const { exited, output } = await this.track(
+      this.launch(launch, (env) =>
+        this.port.spawnReading({
+          command,
+          args,
+          cwd: launch.cwd,
+          env,
+          maxBytes: OUTPUT_LIMIT_BYTES,
+        }),
+      ),
+    );
+    const exit = await exited;
+    return { exit, output: await output };
+  }
+
+  public openDialogue({
+    command,
+    args,
+    onOutput,
+    ...launch
+  }: DialogueInput): Promise<Dialogue> {
+    return this.track(
+      this.launch(launch, (env) =>
+        this.port.spawnDialogue({
+          command,
+          args,
+          cwd: launch.cwd,
+          env,
+          onOutput,
+        }),
+      ),
+    );
+  }
+
+  public async run({
+    command,
+    args,
+    env,
+    maxBytes,
+    ...launch
+  }: RunInput): Promise<RunOutput> {
+    const started = await this.track(
+      this.launch(launch, (_agentEnvironment, id) =>
+        this.port.spawnCapturing({
+          command,
+          args,
+          cwd: launch.cwd,
+          env: { ...env, [PROCESS_MARKER]: id },
+          maxBytes,
+        }),
+      ),
+    );
+    const stop = (): void => {
+      void this.reap(started.id);
+    };
+    launch.signal?.addEventListener("abort", stop, { once: true });
+    try {
+      const exit = await started.exited;
+      return { exit, ...(await started.output), timedOut: started.timedOut() };
+    } finally {
+      launch.signal?.removeEventListener("abort", stop);
+    }
+  }
+
+  public release(id: string): boolean {
+    const record = this.records.get(id);
+    if (record === undefined || !this.launcher.release(record)) {
+      return false;
+    }
+    this.records.delete(id);
+    this.sync();
+    return true;
+  }
+
+  public reap(
+    id: string,
+    graceMs = this.timings.graceMs,
+  ): Promise<ReapOutcome> {
+    return this.reapWith(id, { graceMs, hangUp: true });
+  }
+
+  public async reapOwner(owner: ProcessOwner): Promise<ReapOutcome[]> {
+    return Promise.all(
+      [...this.records.values()]
+        .filter((record) => this.launcher.owns(record, owner))
+        .map((record) => this.reap(record.id)),
+    );
+  }
+
+  public isOwnerLive(owner: ProcessOwner): boolean {
+    return (
+      this.launcher.isIntended(owner) ||
+      [...this.records.values()].some((record) =>
+        this.launcher.owns(record, owner),
+      )
+    );
+  }
+
+  public changed(): Promise<void> {
+    return this.changes.promise;
+  }
+
+  public async stopAll(): Promise<void> {
+    this.stopping = true;
+    const shellStopped = this.shellEnvironment.stop();
+    if (this.scanTimer !== null) {
+      clearInterval(this.scanTimer);
+      this.scanTimer = null;
+    }
+    this.watchdog.stop();
+    await Promise.allSettled(this.starting);
+    const budget = Promise.withResolvers<void>();
+    const timer = setTimeout(
+      budget.resolve,
+      this.timings.shutdownGraceMs + this.timings.killWaitMs,
+    );
+    timer.unref();
+    await Promise.race([
+      budget.promise,
+      Promise.all([
+        shellStopped,
+        ...[...this.records.keys()].map((id) =>
+          this.reapWith(id, {
+            graceMs: this.timings.shutdownGraceMs,
+            hangUp: false,
+          }),
+        ),
+      ]),
+    ]);
+    clearTimeout(timer);
+    this.persist();
+  }
+
+  private track<T extends ManagedProcess>(starting: Promise<T>): Promise<T> {
+    this.starting.add(starting);
+    return starting.finally(() => {
+      this.starting.delete(starting);
+    });
+  }
+
+  private async startProcess({
+    command,
+    args,
+    onOutput,
+    ...launch
+  }: StartProcessInput): Promise<StartedProcess> {
+    let environment: Record<string, string> = {};
+    const { id, pid, exited } = await this.launch(launch, (env) => {
+      environment = env;
+      const spawn = { command, args, cwd: launch.cwd, env };
+      return onOutput === undefined
+        ? this.port.spawn(spawn)
+        : this.port.spawnFollowing({ ...spawn, onOutput });
+    });
+    return { id, pid, exited, environment };
+  }
+
+  private async launch<T extends SpawnedProcess>(
+    input: StartThroughInput,
+    spawn: Spawner<T>,
+  ): Promise<Launched<T>> {
+    await this.ready;
+    await this.shellEnvironment.whenUsable();
+    if (this.stopping) {
+      throw new Error("the process module is stopping");
+    }
+    if (input.signal?.aborted === true) {
+      throw new Error("the caller stopped waiting");
+    }
+    await this.launcher.refuseInvalidCwd(input.cwd);
+    this.watchdog.ensureRunning({
+      trees: () => this.trees(),
+      restartMs: this.timings.watchdogRestartMs,
+    });
+    const intent = this.writeIntent(input);
+    const { id } = intent;
+    const { spawned, record } = await this.launcher
+      .spawnMarked(intent, { spawn, env: input.env })
+      .catch((error: unknown) => {
+        this.persist();
+        throw error;
+      });
+    this.launcher.promote(id);
+    this.records.set(id, record);
+    this.sync();
+    this.startScanning();
+    if (input.timeoutMs !== undefined) {
+      record.timeout = setTimeout(() => {
+        record.timedOut = true;
+        void this.reap(id);
+      }, input.timeoutMs);
+      record.timeout.unref();
+    }
+    const afterExit = input.afterExit ?? "reap";
+    const exited = spawned.exited.then(async (exit) => {
+      await this.handleExit(record, afterExit);
+      return exit;
+    });
+    return { ...spawned, id, exited, timedOut: () => record.timedOut };
+  }
+
+  private async prepare(): Promise<void> {
+    const previous = this.cleanup.previousRegistry();
+    if (previous === null) {
+      return;
+    }
+    this.leftovers = previous.processes;
+    this.suspects = previous.suspects;
+    const { unconfirmed, suspects } = await this.cleanup.clean({
+      ...previous,
+      reap: this.reaper.optionsOf(this.timings.cleanupGraceMs),
+    });
+    if (this.stopping) {
+      return;
+    }
+    this.leftovers = unconfirmed;
+    this.suspects = suspects;
+    this.persist();
+  }
+
+  private async handleExit(
+    record: ProcessRecord,
+    afterExit: AfterExit,
+  ): Promise<void> {
+    record.rootExited = true;
+    this.launcher.stopTimeout(record);
+    if (await this.scanner.adoptExitedGroup(record)) {
+      this.sync();
+    }
+    this.markAdopted(record);
+    if (afterExit === "reap") {
+      await this.reap(record.id);
+    }
+  }
+
+  private markAdopted(record: ProcessRecord): void {
+    record.adoptedAt = this.scanner.nextLogicalTime();
+  }
+
+  private reapWith(
+    id: string,
+    { graceMs, hangUp }: { graceMs: number; hangUp: boolean },
+  ): Promise<ReapOutcome> {
+    const record = this.records.get(id);
+    if (record === undefined) {
+      return Promise.resolve(
+        this.leftovers.some((entry) => entry.id === id)
+          ? "unconfirmed"
+          : "dead",
+      );
+    }
+    const hangupMs =
+      hangUp && record.owner.kind === "session" ? this.timings.hangupMs : null;
+    record.reaping ??= this.reapRecord(
+      record,
+      this.reaper.optionsOf(graceMs, hangupMs),
+    );
+    return record.reaping;
+  }
+
+  private async reapRecord(
+    record: ProcessRecord,
+    options: ReapOptions,
+  ): Promise<ReapOutcome> {
+    const { outcome, tree } = await this.reaper.reap(
+      await this.cleanup.withMarkedEscapees(record),
+      options,
+    );
+    this.launcher.stopTimeout(record);
+    this.records.delete(record.id);
+    if (outcome === "unconfirmed") {
+      this.leftovers.push({
+        id: record.id,
+        owner: record.owner,
+        cwd: record.cwd,
+        tree,
+      });
+      this.logger.warn("process could not be confirmed gone", {
+        id: record.id,
+        pid: tree.root.pid,
+      });
+    }
+    this.sync();
+    return outcome;
+  }
+
+  private startScanning(): void {
+    if (this.scanTimer !== null || this.stopping) {
+      return;
+    }
+    this.scanTimer = setInterval(() => {
+      void this.scan();
+    }, this.timings.scanMs);
+    this.scanTimer.unref();
+  }
+
+  private async scan(): Promise<void> {
+    if (this.scanning || this.records.size === 0) {
+      return;
+    }
+    this.scanning = true;
+    try {
+      const { gone, changed } = await this.scanner.scan(() =>
+        this.records.values(),
+      );
+      for (const id of gone) {
+        this.records.delete(id);
+      }
+      if (changed) {
+        this.sync();
+      }
+    } finally {
+      this.scanning = false;
+    }
+  }
+
+  private sync(): void {
+    this.persist();
+    this.watchdog.send(this.trees());
+    this.changes.resolve();
+    this.changes = Promise.withResolvers<void>();
+  }
+
+  private trees(): ProcessTree[] {
+    return [
+      ...[...this.records.values()].map((record) => record.tree),
+      ...this.leftovers.map((entry) => entry.tree),
+    ];
+  }
+
+  private writeIntent(input: StartThroughInput): ProcessIntent {
+    const intent = this.launcher.intend(input);
+    try {
+      this.write();
+    } catch (error) {
+      this.launcher.withdraw(intent.id);
+      throw new Error(
+        "the process registry cannot be written, nothing started",
+        {
+          cause: error,
+        },
+      );
+    }
+    return intent;
+  }
+
+  private persist(): void {
+    try {
+      this.write();
+    } catch (error) {
+      this.logger.error("process registry could not be written", {
+        err: error,
+      });
+    }
+  }
+
+  private write(): void {
+    this.registry.write({
+      bootTimeSeconds: this.port.bootTimeSeconds(),
+      processes: [
+        ...[...this.records.values()].map(({ id, owner, cwd, tree }) => ({
+          id,
+          owner,
+          cwd,
+          tree,
+        })),
+        ...this.leftovers,
+      ],
+      intents: this.launcher.pending(),
+      suspects: this.suspects,
+    });
+  }
+}

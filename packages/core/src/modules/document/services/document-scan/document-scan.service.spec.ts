@@ -1,0 +1,238 @@
+import { createHash } from "node:crypto";
+
+import {
+  DOCUMENT_REPOSITORY,
+  type DocumentRepositoryPort,
+} from "@repo/core/modules/document/database/document/document.repository.port";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+import {
+  bootDocuments,
+  type DocumentBed,
+  documentTaskId,
+} from "@repo/core/test-utils/document-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const TASK_ID = documentTaskId(1);
+const SLUG = "fix-the-login";
+const ORG_ID = "0190a3c2-7b1e-7c00-8000-00000000a001";
+const OWNER = "0190a3c2-7b1e-7c00-8000-00000000b001";
+const EARLIER = new Date("2026-11-01T10:00:00.000Z");
+const LATER = new Date("2026-11-01T11:00:00.000Z");
+
+function hashOf(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+describe("DocumentScanService", () => {
+  let bed: DocumentBed;
+  let folder: string;
+
+  function write(name: string, content: string): void {
+    bed.disk.writeFile({ path: `${folder}/${name}`, content, at: EARLIER });
+  }
+
+  function rewrite(name: string, content: string): void {
+    bed.disk.writeFile({ path: `${folder}/${name}`, content, at: LATER });
+  }
+
+  function rows() {
+    return bed.module
+      .get<DocumentRepositoryPort>(DOCUMENT_REPOSITORY)
+      .findByTask(TASK_ID);
+  }
+
+  async function live(): Promise<Record<string, string>> {
+    const all = await rows();
+    return Object.fromEntries(
+      all
+        .filter(({ deleted }) => !deleted)
+        .map(({ path, contentHash }) => [path.split("/").at(-1), contentHash]),
+    );
+  }
+
+  function queued() {
+    return bed.documents.outboxPage(ORG_ID, 100);
+  }
+
+  function contentReads(): number {
+    return vi
+      .mocked(bed.disk.readFile)
+      .mock.calls.filter(([input]) => input.maxBytes > 0).length;
+  }
+
+  async function connect(): Promise<void> {
+    await bed.module
+      .get(PreferenceService)
+      .attachOrganisation({ orgId: ORG_ID, owner: OWNER });
+    await bed.documents.openOutbox(ORG_ID);
+  }
+
+  beforeEach(async () => {
+    bed = await bootDocuments();
+    folder = bed.taskFolderOf(SLUG);
+    await bed.createTask({ index: 1, title: "Fix the login" });
+    write("task.md", "# Fix the login");
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  it("writes nothing while the app works solo", async () => {
+    write("plan.md", "# Plan");
+
+    await bed.documents.scan(TASK_ID);
+
+    expect(await rows()).toEqual([]);
+  });
+
+  it("writes a row per Markdown and HTML file and queues it", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    write("report.html", "<p>Report</p>");
+    write("notes.txt", "notes");
+
+    await bed.documents.scan(TASK_ID);
+
+    expect(await live()).toEqual({
+      "task.md": hashOf("# Fix the login"),
+      "plan.md": hashOf("# Plan"),
+      "report.html": hashOf("<p>Report</p>"),
+    });
+    const entries = await queued();
+    expect(entries).toHaveLength(3);
+    expect(entries[0]?.args).toMatchObject({ visibility: "organization" });
+  });
+
+  it("does not read again a file whose stamp did not move", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+    vi.spyOn(bed.disk, "readFile");
+
+    await bed.documents.scan(TASK_ID);
+
+    expect(contentReads()).toBe(0);
+  });
+
+  it("refuses a file that is not text, once", async () => {
+    await connect();
+    bed.disk.writeBytes({
+      path: `${folder}/binary.md`,
+      bytes: new Uint8Array([35, 0, 1]),
+      at: EARLIER,
+    });
+
+    await bed.documents.scan(TASK_ID);
+    vi.spyOn(bed.disk, "readFile");
+    await bed.documents.scan(TASK_ID);
+
+    expect(Object.keys(await live())).toEqual(["task.md"]);
+    expect(contentReads()).toBe(0);
+  });
+
+  it("keeps the row of a rewritten file and queues a new revision", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+    const [before] = (await rows()).filter(({ path }) =>
+      path.endsWith("plan.md"),
+    );
+
+    rewrite("plan.md", "# Plan, again");
+    await bed.documents.scan(TASK_ID);
+
+    const [after] = (await rows()).filter(({ path }) =>
+      path.endsWith("plan.md"),
+    );
+    expect(after?.id).toBe(before?.id);
+    expect(after?.contentHash).toBe(hashOf("# Plan, again"));
+    const entry = (await queued()).find(({ args }) => args.id === after?.id);
+    expect(entry?.revision).toBe(2);
+  });
+
+  it("deletes softly a file that left, and takes its row back when it returns", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+    const [first] = (await rows()).filter(({ path }) =>
+      path.endsWith("plan.md"),
+    );
+
+    bed.disk.files.delete(`${folder}/plan.md`);
+    await bed.documents.scan(TASK_ID);
+    const gone = (await rows()).find(({ id }) => id === first?.id);
+    rewrite("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+
+    expect(gone?.deleted).toBe(true);
+    expect(await live()).toHaveProperty("plan.md", hashOf("# Plan"));
+    expect(
+      (await rows()).filter(({ path }) => path.endsWith("plan.md")),
+    ).toEqual([expect.objectContaining({ id: first?.id, deleted: false })]);
+  });
+
+  it("takes a vanished task folder for nothing, not for deleted files", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+
+    bed.disk.dropFolder(bed.worktreeOf(SLUG));
+    await bed.documents.scan(TASK_ID);
+
+    expect(Object.keys(await live()).toSorted()).toEqual([
+      "plan.md",
+      "task.md",
+    ]);
+  });
+
+  it("takes a vanished task folder inside its worktree for nothing", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+
+    bed.disk.dropFolder(folder);
+    await bed.documents.scan(TASK_ID);
+
+    expect(Object.keys(await live()).toSorted()).toEqual([
+      "plan.md",
+      "task.md",
+    ]);
+  });
+
+  it("deletes softly every row of a task folder that is still there but empty", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+    await bed.documents.scan(TASK_ID);
+
+    bed.disk.files.delete(`${folder}/plan.md`);
+    bed.disk.files.delete(`${folder}/task.md`);
+    bed.disk.makeFolder(folder);
+    await bed.documents.scan(TASK_ID);
+
+    expect(await live()).toEqual({});
+    expect((await rows()).map(({ deleted }) => deleted)).toEqual([true, true]);
+  });
+
+  it("counts every shareable document at the inventory, without queueing them", async () => {
+    await connect();
+    write("plan.md", "# Plan");
+
+    const total = await bed.documents.inventory({
+      orgId: ORG_ID,
+      since: null,
+    });
+
+    expect(total).toBe(2);
+    expect(await queued()).toEqual([]);
+    expect(
+      await bed.documents.uploadPage({
+        orgId: ORG_ID,
+        since: null,
+        kind: "markdown",
+        after: null,
+        limit: 20,
+      }),
+    ).toHaveLength(2);
+  });
+});

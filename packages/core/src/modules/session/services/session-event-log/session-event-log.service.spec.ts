@@ -1,0 +1,317 @@
+import { Module } from "@nestjs/common";
+import type { TestingModule } from "@nestjs/testing";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { SessionEventRepository } from "@repo/core/modules/session/database/session-event/session-event.repository";
+import {
+  SESSION_EVENT_REPOSITORY,
+  type SessionEventRepositoryPort,
+} from "@repo/core/modules/session/database/session-event/session-event.repository.port";
+import { SESSION_DB } from "@repo/core/modules/session/database/session.tables";
+import { SessionEventPayloadDomainService } from "@repo/core/modules/session/domain/services/session-event-payload/session-event-payload.domain-service";
+import type { SessionEventAggregate } from "@repo/core/modules/session/domain/session-event/session-event.aggregate";
+import {
+  SESSION_EVENT_LOG_LIMITS,
+  type SessionEventLogLimits,
+} from "@repo/core/modules/session/services/session-event-log/session-event-log.config";
+import {
+  type SessionEventRecord,
+  SessionEventLogService,
+} from "@repo/core/modules/session/services/session-event-log/session-event-log.service";
+import {
+  type CoreTestingModule,
+  createCoreTestingModule,
+} from "@repo/core/test-utils/core-testing";
+import { startDatabaseUnderTest } from "@repo/core/test-utils/database-under-test";
+import { sqliteMigrations } from "@repo/db/sqlite/sqlite.migrations";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const SESSION = "0190a3c2-7b1e-7c00-9000-000000000001";
+const START = Date.parse("2026-11-16T10:00:00.000Z");
+
+const LIMITS: SessionEventLogLimits = {
+  batch: 100,
+  waitMs: 500,
+  buffered: 1000,
+  kept: 100_000,
+  trimEvery: 1000,
+};
+
+class HeldRepository implements SessionEventRepositoryPort {
+  public saves: number[] = [];
+  public trims: number[] = [];
+  private held: PromiseWithResolvers<void> | null = null;
+
+  public constructor(private readonly real: SessionEventRepositoryPort) {}
+
+  public hold(): void {
+    this.held = Promise.withResolvers<void>();
+  }
+
+  public release(): void {
+    this.held?.resolve();
+    this.held = null;
+  }
+
+  public findAll(): Promise<SessionEventAggregate[]> {
+    return this.real.findAll();
+  }
+
+  public getById(id: string): Promise<SessionEventAggregate | null> {
+    return this.real.getById(id);
+  }
+
+  public async save(
+    events: SessionEventAggregate | readonly SessionEventAggregate[],
+  ): Promise<void> {
+    this.saves.push(Array.isArray(events) ? events.length : 1);
+    await this.held?.promise;
+    await this.real.save(events);
+  }
+
+  public delete(event: SessionEventAggregate): Promise<boolean> {
+    return this.real.delete(event);
+  }
+
+  public async deleteBeyond(limit: number): Promise<void> {
+    this.trims.push(limit);
+    await this.real.deleteBeyond(limit);
+  }
+}
+
+function record(index: number): SessionEventRecord {
+  return {
+    sessionId: SESSION,
+    conversationId: null,
+    n: index + 1,
+    event: "PreToolUse",
+    status: "working",
+    body: { tool_name: "Bash", command: "c".repeat(600) },
+    bytes: 700,
+    at: new Date(START + index),
+  };
+}
+
+async function boot(limits: Partial<SessionEventLogLimits> = {}): Promise<{
+  module: TestingModule;
+  log: SessionEventLogService;
+  repository: HeldRepository;
+  logger: CoreTestingModule["logger"];
+}> {
+  @Module({
+    providers: [
+      CoreDatabaseModule.provideTables(SESSION_DB),
+      SessionEventRepository,
+      {
+        provide: SESSION_EVENT_REPOSITORY,
+        useFactory: (real: SessionEventRepository) => new HeldRepository(real),
+        inject: [SessionEventRepository],
+      },
+      { provide: SESSION_EVENT_LOG_LIMITS, useValue: { ...LIMITS, ...limits } },
+      SessionEventPayloadDomainService,
+      SessionEventLogService,
+    ],
+  })
+  class SessionEventLogFixtureModule {}
+
+  const database = await startDatabaseUnderTest("sqlite");
+  const { module, logger } = await createCoreTestingModule({
+    dialect: database.dialect(),
+    migrations: sqliteMigrations,
+    imports: [SessionEventLogFixtureModule],
+  });
+  await module.init();
+  return {
+    module,
+    log: module.get(SessionEventLogService),
+    repository: module.get<symbol, HeldRepository>(SESSION_EVENT_REPOSITORY),
+    logger,
+  };
+}
+
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 20; turn += 1) {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+}
+
+describe("SessionEventLogService", () => {
+  const opened: TestingModule[] = [];
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await Promise.all(opened.splice(0).map((module) => module.close()));
+  });
+
+  it("keeps only the most recent events when the host starts", async () => {
+    const booted = await boot();
+    opened.push(booted.module);
+
+    expect(booted.repository.trims).toEqual([100_000]);
+  });
+
+  it("writes 100 waiting events at once, without waiting for the timer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const booted = await boot();
+    opened.push(booted.module);
+
+    for (let index = 0; index < 100; index += 1) {
+      booted.log.record(record(index));
+    }
+    await settled();
+
+    expect(booted.repository.saves).toEqual([100]);
+    expect(vi.getTimerCount()).toBe(0);
+    const written = await booted.repository.findAll();
+    expect(written).toHaveLength(100);
+    expect(written[0]).toMatchObject({
+      sessionId: SESSION,
+      n: 1,
+      event: "PreToolUse",
+      status: "working",
+      payloadBytes: 700,
+      payload: {
+        tool_name: "Bash",
+        command: `${"c".repeat(512)}… (88 more characters)`,
+      },
+    });
+  });
+
+  it("writes fewer events 500 ms after the first one waits", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const booted = await boot();
+    opened.push(booted.module);
+
+    booted.log.record(record(0));
+    await vi.advanceTimersByTimeAsync(300);
+    booted.log.record(record(1));
+    await vi.advanceTimersByTimeAsync(199);
+    expect(booted.repository.saves).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await settled();
+
+    expect(booted.repository.saves).toEqual([2]);
+    expect(await booted.repository.findAll()).toHaveLength(2);
+  });
+
+  it("holds no timer while nothing waits", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const booted = await boot();
+    opened.push(booted.module);
+
+    expect(vi.getTimerCount()).toBe(0);
+    booted.log.record(record(0));
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    await settled();
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("drops the oldest events beyond 1000 waiting while a write is slow, and says how many", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const booted = await boot();
+    opened.push(booted.module);
+    booted.repository.hold();
+
+    for (let index = 0; index < 100; index += 1) {
+      booted.log.record(record(index));
+    }
+    for (let index = 100; index < 1150; index += 1) {
+      booted.log.record(record(index));
+    }
+    booted.repository.release();
+    await settled();
+
+    expect(booted.repository.saves).toEqual([100, 1000]);
+    const written = await booted.repository.findAll();
+    expect(written.map((event) => event.n).slice(99, 101)).toEqual([100, 151]);
+    expect(
+      booted.logger.entries.find((entry) => entry.level === "warn"),
+    ).toMatchObject({
+      message: "session events were dropped while the log was busy",
+      fields: { count: 50 },
+    });
+  });
+
+  it("keeps only the most recent events after each 1000 written", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const booted = await boot({ kept: 150, trimEvery: 200 });
+    opened.push(booted.module);
+
+    for (let index = 0; index < 200; index += 1) {
+      booted.log.record(record(index));
+    }
+    await settled();
+
+    expect(booted.repository.trims).toEqual([150, 150]);
+    const kept = await booted.repository.findAll();
+    expect(kept).toHaveLength(150);
+    expect(kept[0]?.n).toBe(51);
+  });
+
+  it("writes what still waits when the host stops", async () => {
+    const booted = await boot();
+    opened.push(booted.module);
+    booted.log.record(record(0));
+    booted.log.record(record(1));
+    expect(await booted.repository.findAll()).toHaveLength(0);
+
+    await booted.log.beforeApplicationShutdown();
+    booted.log.record(record(2));
+
+    expect(await booted.repository.findAll()).toHaveLength(2);
+  });
+
+  it("counts the events that arrive once it closed, and warns once with their count", async () => {
+    const booted = await boot();
+    opened.push(booted.module);
+    await booted.log.beforeApplicationShutdown();
+
+    booted.log.record(record(0));
+    booted.log.record(record(1));
+    booted.log.onApplicationShutdown();
+
+    expect(await booted.repository.findAll()).toHaveLength(0);
+    expect(
+      booted.logger.entries.filter((entry) => entry.level === "warn"),
+    ).toEqual([
+      expect.objectContaining({
+        message: "session events arrived after the log closed and were lost",
+        fields: expect.objectContaining({ count: 2 }),
+      }),
+    ]);
+  });
+
+  it("measures the size of a body given without one", async () => {
+    const booted = await boot();
+    opened.push(booted.module);
+    const body = { code: 1, signal: null, error: "é" };
+
+    booted.log.record({ ...record(0), body, bytes: null });
+    await booted.log.beforeApplicationShutdown();
+
+    const [written] = await booted.repository.findAll();
+    expect(written?.payloadBytes).toBe(Buffer.byteLength(JSON.stringify(body)));
+  });
+
+  it("logs a batch it could not write, and keeps going", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const booted = await boot();
+    opened.push(booted.module);
+
+    for (let index = 0; index < 100; index += 1) {
+      booted.log.record({ ...record(index), at: new Date(Number.NaN) });
+    }
+    await settled();
+    for (let index = 0; index < 100; index += 1) {
+      booted.log.record(record(index));
+    }
+    await settled();
+
+    expect(booted.logger.messages("error")).toContain(
+      "a batch of session events could not be written",
+    );
+    expect(await booted.repository.findAll()).toHaveLength(100);
+  });
+});

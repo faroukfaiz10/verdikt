@@ -1,0 +1,29 @@
+import { Injectable } from "@nestjs/common";
+import type { GetSyncStatusResponseDto } from "@repo/core/modules/sync/queries/get-sync-status/get-sync-status.response.dto";
+import { SyncRestoreService } from "@repo/core/modules/sync/services/sync-restore/sync-restore.service";
+import {
+  SyncStatusService,
+  type WatchSyncStatusInput,
+  type WatchSyncStatusOptions,
+} from "@repo/core/modules/sync/services/sync-status/sync-status.service";
+
+export type { WatchSyncStatusInput, WatchSyncStatusOptions };
+
+@Injectable()
+export class SyncService {
+  public constructor(
+    private readonly statuses: SyncStatusService,
+    private readonly restores: SyncRestoreService,
+  ) {}
+
+  public watchStatus(
+    input: WatchSyncStatusInput,
+    options: WatchSyncStatusOptions = {},
+  ): AsyncGenerator<GetSyncStatusResponseDto> {
+    return this.statuses.watch(input, options);
+  }
+
+  public putBackDocuments(taskId: string): Promise<string[] | null> {
+    return this.restores.putBack(taskId);
+  }
+}

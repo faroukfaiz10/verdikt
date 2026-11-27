@@ -1,0 +1,25 @@
+---
+status: accepted
+---
+
+# 0104 — The rows of other members are kept apart from what this Mac writes
+
+A Mac attached to an organisation shows what the other members share: their tasks, the documents of those tasks, and the comment threads and comments they write, on their tasks and on its own. Until now a pull applied only the rows of the member this Mac is attached as, and skipped the others.
+
+**Their rows go to tables of their own.** This replaces two sentences of [ADR-0098](0098-the-sync-engine-also-runs-on-a-poke-and-a-wake-and-yields-to-what-waits.md), which otherwise stands: "Only the rows of the member this Mac is attached as apply; those of other members are skipped, and the cursor still moves past them", and "comment threads and comments apply only on a task on this Mac". A pull splits each page by owner. The rows of this Mac's member take the path they took, a thread of its own now also landing on a task of another member this Mac mirrors. Another member's task and document rows go to the host tables `member_task` and `member_document` of a new `team` module; their threads and comments to `member_comment_thread` and `member_comment`, which the `comment` module claims.
+
+It also replaces, for the rows of other members only, the sentence of [ADR-0100](0100-a-document-goes-up-as-a-synced-row-and-a-blob-named-by-its-hash.md) "A pull brings `document` rows like any other, and the app leaves them aside": another member's document rows are kept in `member_document`, as metadata, and no content is pulled into a file; this Mac's own document rows are still left aside. The pull still brings no content, but the content of another member's document is now read from the server on demand, when this Mac opens it or its task, into a disposable cache by content hash that can be emptied without loss.
+
+And it replaces, for the rows of other members, the sentence of [ADR-0084](0084-comment-threads-are-two-synced-tables.md) "A comment thread is a row of `comment_thread`, and each of its comments a row of `comment`": the tables `comment_thread` and `comment` now hold only what this Mac writes, a reply this Mac writes to another member's thread included, so the restamp, the first upload, the solo export and the announcement never read the rows of others. A read gives back one thread from both sides, and the threads of others only for the organisation this Mac is attached to. Each row is upserted only when its `updatedAt` differs, so a page applied twice changes nothing.
+
+**A row of another member waits for its parent.** The server sends the last version of each row in the order of its last change, so a task renamed after its documents were written comes after them, possibly pages later. Another member's document, thread or comment whose task or thread has not been pulled yet is kept, and read only once its task or thread is there; it is skipped only when its task is known to be out of the window or was deleted in the same page, and it leaves with its task.
+
+**A thread of another member is resolved through its own outbox.** Resolving or reopening it writes `resolved_at` and `resolved_by` of `member_comment_thread` at once and an entry of `comment_resolution_outbox`, one per thread with a revision, which the engine sends as `commentThread.resolve` ([ADR-0105](0105-every-member-reads-the-member-directory-and-resolves-a-thread-they-see.md)) after the comments. A pull leaves alone a thread whose entry waits; a refused entry is dropped, and the next row pulled for the thread wins. An entry outlives its thread leaving the window: the server accepts it or refuses it.
+
+**A window of 30 days.** A task of another member archived 30 days ago or more, or deleted, leaves the mirror with its documents, threads and comments; the id of a task archived past the window is kept in `member_task_outside`, and nothing else. When such a task comes back into the window, its documents and threads have been skipped, so the pull ends its pass, sets its cursor back to 0 and pulls once more from the start. `TeamService.passed` takes out, at most once a day, the tasks whose archive crossed the window since they were pulled; a prune that fails is logged, holds no sync back, and runs again at the next pass.
+
+**The cursor goes back to 0 once.** The rows of others skipped until now are on the server only, so migration `0033` sets the cursor of every `sync_organisation` back to 0, and the next pull brings them.
+
+Set aside: writing the rows of others into `task` and `comment_thread` with an owner filter on every read, where a single missed filter would push or export another member's rows as one's own; keeping every archived task of others forever, a mirror that grows with the organisation's history; a resolution written through `commentThread.save`, which only the owner may send.
+
+[ADR-0111](0111-member-documents-are-kept-as-files-on-this-mac.md) replaces the sentence saying another member's document is read on demand into a disposable cache by content hash: each document of a live member task is now kept as a read-only file under its own name, downloaded in the background or when it is read.

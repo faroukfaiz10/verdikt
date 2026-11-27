@@ -1,0 +1,260 @@
+import { Entity } from "@repo/core/libs/ddd/entity.base";
+import type {
+  SessionEffort,
+  SessionPermissionMode,
+  SessionRetitling,
+  SessionState,
+  SessionStatus,
+} from "@repo/core/modules/session/domain/session/session.types";
+
+const TITLE_LENGTH = 120;
+
+function titleOf(prompt: string): string {
+  const firstLine = prompt.split("\n").find((line) => line.trim() !== "");
+  return Array.from((firstLine ?? "").trim())
+    .slice(0, TITLE_LENGTH)
+    .join("")
+    .trimEnd();
+}
+
+const QUOTED = /^(["'`“‘«])(.*)(["'`”’»])$/su;
+
+const FINAL_PERIODS = /\.+$/u;
+
+function shortTitleOf(printed: string): string {
+  const firstLine =
+    printed
+      .split("\n")
+      .find((line) => line.trim() !== "")
+      ?.trim() ?? "";
+  const unquoted = firstLine
+    .replace(FINAL_PERIODS, "")
+    .replace(QUOTED, "$2")
+    .trim();
+  return titleOf(unquoted.replace(FINAL_PERIODS, ""));
+}
+
+export interface SessionChoices {
+  model: string;
+  effort: SessionEffort;
+  permissionMode: SessionPermissionMode;
+  fastMode: boolean;
+}
+
+export interface SessionProps extends SessionChoices {
+  taskId: string;
+  conversationId: string;
+  title: string;
+  prompt: string;
+  state: SessionState;
+  status: SessionStatus;
+  markedUnread: boolean;
+  started: boolean;
+  conversationFile: string | null;
+  lastActiveAt: Date;
+  archivedAt: Date | null;
+}
+
+export interface CreateSessionInput extends SessionChoices {
+  id: string;
+  taskId: string;
+  conversationId: string;
+  prompt: string;
+  at: Date;
+}
+
+export class SessionAggregate extends Entity<SessionProps> {
+  public static create(input: CreateSessionInput): SessionAggregate {
+    return new SessionAggregate({
+      id: input.id,
+      props: {
+        taskId: input.taskId,
+        conversationId: input.conversationId,
+        title: titleOf(input.prompt),
+        prompt: input.prompt,
+        state: "on",
+        status: "idle",
+        markedUnread: false,
+        started: false,
+        conversationFile: null,
+        model: input.model,
+        effort: input.effort,
+        permissionMode: input.permissionMode,
+        fastMode: input.fastMode,
+        lastActiveAt: input.at,
+        archivedAt: null,
+      },
+      createdAt: input.at,
+      updatedAt: input.at,
+    });
+  }
+
+  public get taskId(): string {
+    return this.props.taskId;
+  }
+
+  public get conversationId(): string {
+    return this.props.conversationId;
+  }
+
+  public get title(): string {
+    return this.props.title;
+  }
+
+  public get prompt(): string {
+    return this.props.prompt;
+  }
+
+  public get state(): SessionState {
+    return this.props.state;
+  }
+
+  public get status(): SessionStatus {
+    return this.props.status;
+  }
+
+  public get markedUnread(): boolean {
+    return this.props.markedUnread;
+  }
+
+  public get started(): boolean {
+    return this.props.started;
+  }
+
+  public get conversationFile(): string | null {
+    return this.props.conversationFile;
+  }
+
+  public get model(): string {
+    return this.props.model;
+  }
+
+  public get effort(): SessionEffort {
+    return this.props.effort;
+  }
+
+  public get permissionMode(): SessionPermissionMode {
+    return this.props.permissionMode;
+  }
+
+  public get fastMode(): boolean {
+    return this.props.fastMode;
+  }
+
+  public get lastActiveAt(): Date {
+    return this.props.lastActiveAt;
+  }
+
+  public get archivedAt(): Date | null {
+    return this.props.archivedAt;
+  }
+
+  public isOn(): boolean {
+    return this.props.state === "on" && !this.isArchived();
+  }
+
+  public isArchived(): boolean {
+    return this.props.archivedAt !== null;
+  }
+
+  public archive(at: Date): boolean {
+    if (this.isArchived()) {
+      return false;
+    }
+    this.props.archivedAt = at;
+    this.touch(at);
+    return true;
+  }
+
+  public restore(at: Date): boolean {
+    if (!this.isArchived()) {
+      return false;
+    }
+    this.props.archivedAt = null;
+    this.touch(at);
+    return true;
+  }
+
+  public turn(state: SessionState, at: Date): boolean {
+    if (this.props.state === state || (state === "on" && this.isArchived())) {
+      return false;
+    }
+    this.props.state = state;
+    this.touch(at);
+    return true;
+  }
+
+  public start(at: Date): void {
+    this.props.started = true;
+    this.props.lastActiveAt = at;
+    this.touch(at);
+  }
+
+  public mark(status: SessionStatus, at: Date): boolean {
+    if (this.props.status === status) {
+      return false;
+    }
+    this.props.status = status;
+    this.touch(at);
+    return true;
+  }
+
+  public markUnread(markedUnread: boolean, at: Date): boolean {
+    if (this.props.markedUnread === markedUnread) {
+      return false;
+    }
+    this.props.markedUnread = markedUnread;
+    this.touch(at);
+    return true;
+  }
+
+  public converse(conversationId: string, at: Date): boolean {
+    if (this.props.conversationId === conversationId) {
+      return false;
+    }
+    this.props.conversationId = conversationId;
+    this.props.conversationFile = null;
+    this.touch(at);
+    return true;
+  }
+
+  public locate(conversationFile: string, at: Date): boolean {
+    if (this.props.conversationFile === conversationFile) {
+      return false;
+    }
+    this.props.conversationFile = conversationFile;
+    this.touch(at);
+    return true;
+  }
+
+  public rename(title: string, at: Date): boolean {
+    const renamed = titleOf(title);
+    if (renamed === "" || renamed === this.props.title) {
+      return false;
+    }
+    this.props.title = renamed;
+    this.touch(at);
+    return true;
+  }
+
+  public shortened(printed: string): SessionRetitling | null {
+    const from = titleOf(this.props.prompt);
+    const to = shortTitleOf(printed);
+    return to === "" || to === from ? null : { from, to };
+  }
+
+  public shorten(printed: string, at: Date): SessionRetitling | null {
+    const retitling = this.shortened(printed);
+    if (retitling === null || this.props.title !== retitling.from) {
+      return null;
+    }
+    this.props.title = retitling.to;
+    this.touch(at);
+    return retitling;
+  }
+
+  public active(at: Date): void {
+    this.props.lastActiveAt = at;
+    this.touch(at);
+  }
+}

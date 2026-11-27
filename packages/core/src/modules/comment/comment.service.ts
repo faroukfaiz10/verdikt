@@ -1,0 +1,303 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import {
+  COMMENT_THREAD_REPOSITORY,
+  type CommentThreadRepositoryPort,
+  type StrayComment,
+} from "@repo/core/modules/comment/database/comment-thread/comment-thread.repository.port";
+import {
+  COMMENT_DB,
+  type CommentDb,
+} from "@repo/core/modules/comment/database/comment.tables";
+import type { CommentThreadAggregate } from "@repo/core/modules/comment/domain/comment-thread/comment-thread.aggregate";
+import type { CommentEntity } from "@repo/core/modules/comment/domain/comment-thread/comment/comment.entity";
+import { CommentThreadMapper } from "@repo/core/modules/comment/mappers/comment-thread.mapper";
+import type { CommentThreadResponseDto } from "@repo/core/modules/comment/mappers/comment-thread.response.dto";
+import { CommentAuthorService } from "@repo/core/modules/comment/services/comment-author/comment-author.service";
+import {
+  CommentCountService,
+  type OpenThreadCounts,
+} from "@repo/core/modules/comment/services/comment-count/comment-count.service";
+import { CommentOutboxService } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.service";
+import type {
+  CommentAcknowledgeInput,
+  CommentArgs,
+  CommentDropInput,
+  CommentKind,
+  CommentOutboxPageInput,
+  CommentResolutionEntry,
+  CommentSent,
+  CommentUploadPageInput,
+  CommentUploadScope,
+  CommentOutboxEntry,
+} from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.types";
+import { CommentResolutionOutboxService } from "@repo/core/modules/comment/services/comment-resolution-outbox/comment-resolution-outbox.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+
+export type {
+  CommentAcknowledgeInput,
+  CommentArgs,
+  CommentDropInput,
+  CommentKind,
+  CommentOutboxPageInput,
+  CommentSaveArgs,
+  CommentThreadSaveArgs,
+  CommentUploadPageInput,
+  CommentUploadScope,
+  CommentOutboxEntry,
+  CommentResolveArgs,
+  CommentResolutionEntry,
+  CommentSent,
+} from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.types";
+
+export type { OpenThreadCounts };
+
+export type {
+  CommentResponseDto,
+  CommentThreadResponseDto,
+} from "@repo/core/modules/comment/mappers/comment-thread.response.dto";
+
+export interface CommentCountInput {
+  taskIds: readonly string[];
+}
+
+export interface CommentTaskPlaces {
+  shared: ReadonlySet<string>;
+  away: ReadonlySet<string>;
+}
+
+export interface RemoteCommentRows {
+  orgId: string;
+  owner: string;
+  threads: readonly Readonly<Record<string, unknown>>[];
+  comments: readonly Readonly<Record<string, unknown>>[];
+  places: (taskIds: readonly string[]) => Promise<CommentTaskPlaces>;
+}
+
+@Injectable()
+export class CommentService {
+  readonly #mapper = new CommentThreadMapper();
+  private readonly logger: LoggerPort;
+
+  public constructor(
+    @Inject(COMMENT_DB) private readonly db: CommentDb,
+    @Inject(COMMENT_THREAD_REPOSITORY)
+    private readonly threads: CommentThreadRepositoryPort,
+    private readonly outbox: CommentOutboxService,
+    private readonly resolutions: CommentResolutionOutboxService,
+    private readonly authors: CommentAuthorService,
+    private readonly counts: CommentCountService,
+    private readonly clock: ClockService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "comment" });
+  }
+
+  public async applyRemote(
+    rows: RemoteCommentRows,
+  ): Promise<ReadonlySet<string>> {
+    const pulled = new Map<string, CommentThreadAggregate>();
+    for (const row of rows.threads) {
+      const thread = this.read(() =>
+        this.#mapper.threadFromRemote({ orgId: rows.orgId, row }),
+      );
+      if (thread !== null) {
+        pulled.set(thread.id, thread);
+      }
+    }
+    const replies = new Map<string, CommentEntity[]>();
+    for (const row of rows.comments) {
+      const remote = this.read(() =>
+        this.#mapper.commentFromRemote({ orgId: rows.orgId, row }),
+      );
+      if (remote !== null) {
+        replies.set(remote.threadId, [
+          ...(replies.get(remote.threadId) ?? []),
+          remote.comment,
+        ]);
+      }
+    }
+    const found: CommentThreadAggregate[] = [];
+    const strays: StrayComment[] = [];
+    for (const id of new Set([...pulled.keys(), ...replies.keys()])) {
+      const thread = pulled.get(id) ?? (await this.threads.getById(id));
+      if (thread === null) {
+        strays.push(...this.strays({ id, replies, owner: rows.owner }));
+      } else {
+        found.push(thread);
+      }
+    }
+    const places = await rows.places([
+      ...new Set(found.map(({ taskId }) => taskId)),
+    ]);
+    const applied: CommentThreadAggregate[] = [];
+    const away: string[] = [];
+    for (const thread of found) {
+      const lands =
+        thread.owner === rows.owner
+          ? places.shared.has(thread.taskId)
+          : !places.away.has(thread.taskId);
+      if (lands) {
+        applied.push(
+          this.#mapper.withComments(thread, replies.get(thread.id) ?? []),
+        );
+      } else {
+        this.logger.info(
+          "a pulled comment thread's task is not on this Mac, it is skipped",
+          { threadId: thread.id, taskId: thread.taskId },
+        );
+        if (thread.owner !== rows.owner) {
+          away.push(thread.id);
+        }
+      }
+    }
+    await this.threads.applyRemote({
+      owner: rows.owner,
+      threads: applied,
+      strays,
+      away,
+    });
+    return new Set(applied.map((thread) => thread.taskId));
+  }
+
+  public forgetMemberTasks(taskIds: ReadonlySet<string>): Promise<void> {
+    return this.threads.forgetMemberTasks([...taskIds]);
+  }
+
+  public resolutionPage(
+    orgId: string,
+    limit: number,
+  ): Promise<CommentResolutionEntry[]> {
+    return this.resolutions.page(orgId, limit);
+  }
+
+  public acknowledgeResolutions(
+    orgId: string,
+    sent: readonly CommentSent[],
+  ): Promise<void> {
+    return this.resolutions.acknowledge(orgId, sent);
+  }
+
+  public dropResolutions(orgId: string, ids: readonly string[]): Promise<void> {
+    return this.resolutions.drop(orgId, ids);
+  }
+
+  public openOutbox(orgId: string): Promise<void> {
+    return this.outbox.open(orgId);
+  }
+
+  public closeOutbox(): Promise<void> {
+    return this.outbox.close();
+  }
+
+  public waiting(orgId: string): Promise<number> {
+    return this.outbox.waiting(orgId);
+  }
+
+  public restamp(identity: WriteIdentity, limit: number): Promise<boolean> {
+    return this.outbox.restamp(identity, limit);
+  }
+
+  public uploadPage<Kind extends CommentKind>(
+    input: CommentUploadPageInput<Kind>,
+  ): Promise<CommentArgs[Kind][]> {
+    return this.outbox.uploadPage(input);
+  }
+
+  public uploadCount(scope: CommentUploadScope): Promise<number> {
+    return this.outbox.uploadCount(scope);
+  }
+
+  public outboxPage<Kind extends CommentKind>(
+    input: CommentOutboxPageInput<Kind>,
+  ): Promise<CommentOutboxEntry<Kind>[]> {
+    return this.outbox.outboxPage(input);
+  }
+
+  public acknowledge(input: CommentAcknowledgeInput): Promise<void> {
+    return this.outbox.acknowledge(input);
+  }
+
+  public drop(input: CommentDropInput): Promise<void> {
+    return this.outbox.drop(input);
+  }
+
+  public async count({ taskIds }: CommentCountInput): Promise<number> {
+    const rows = await this.db
+      .selectFrom("comment")
+      .innerJoin("comment_thread", "comment_thread.id", "comment.thread_id")
+      .select((eb) => [
+        "comment_thread.task_id",
+        eb.fn.countAll<number | string>().as("live"),
+      ])
+      .where("comment.deleted_at", "is", null)
+      .where("comment_thread.deleted_at", "is", null)
+      .groupBy("comment_thread.task_id")
+      .execute();
+    const wanted = new Set(taskIds);
+    return rows
+      .filter((row) => wanted.has(row.task_id))
+      .reduce((sum, row) => sum + Number(row.live), 0);
+  }
+
+  public openThreadCounts(
+    taskIds: readonly string[] | null,
+  ): Promise<OpenThreadCounts> {
+    return this.counts.openThreadCounts(taskIds);
+  }
+
+  public taskOfThread(threadId: string): Promise<string | null> {
+    return this.counts.taskOfThread(threadId);
+  }
+
+  public async threadsOf(taskId: string): Promise<CommentThreadResponseDto[]> {
+    const [naming, threads] = await Promise.all([
+      this.authors.naming(this.clock.now()),
+      this.threads.findByTask(taskId),
+    ]);
+    return threads.map((thread) => this.#mapper.toResponse(thread, naming));
+  }
+
+  private strays({
+    id,
+    replies,
+    owner,
+  }: {
+    id: string;
+    replies: ReadonlyMap<string, readonly CommentEntity[]>;
+    owner: string;
+  }): StrayComment[] {
+    const all = replies.get(id) ?? [];
+    if (all.some((comment) => comment.owner === owner)) {
+      this.logger.info(
+        "a pulled comment's thread is not on this Mac, it is skipped",
+        { threadId: id },
+      );
+    }
+    return all
+      .filter((comment) => comment.owner !== owner)
+      .map((comment) => this.#mapper.toStray({ threadId: id, comment }));
+  }
+
+  private read<Row>(parse: () => Row | null): Row | null {
+    try {
+      const row = parse();
+      if (row === null) {
+        this.logger.warn(
+          "a pulled comment row could not be read, it is skipped",
+        );
+      }
+      return row;
+    } catch (error) {
+      this.logger.warn(
+        "a pulled comment row could not be read, it is skipped",
+        {
+          err: error,
+        },
+      );
+      return null;
+    }
+  }
+}

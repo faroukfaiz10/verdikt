@@ -1,0 +1,49 @@
+# Comment
+
+A comment thread is pinned to a passage of a Markdown document of a task, where the user leaves remarks for an agent or for later. `CreateCommentThreadCommand` opens a thread on a passage with its first comment, `ReplyToCommentThreadCommand` adds a comment to it, and `ListCommentThreadsQuery` gives back the threads of one document, found by its task and its path relative to the worktree, with their comments in order, the **Member threads** included while this Mac is attached to their organisation; a reply is a comment that is not the first of its thread. `EditCommentCommand` and `DeleteCommentCommand` change or remove one comment, and deleting the last comment left in a thread deletes the thread; `ResolveCommentThreadCommand` and `ReopenCommentThreadCommand` close and open a thread for anyone, and doing either twice changes nothing; on a **Member thread** they also write a **Resolution entry**. `CountOpenCommentThreadsQuery` gives, for each document of a task, how many of its threads are open, an outdated one included, and leaves out a document with none. A comment anchor holds the quoted text, a few characters before and after it when they were taken, and the kind of unit it sits in: `block` for a paragraph or a heading, `list-item`, `table-cell`, `code` for a code block, or `change` for the diff of a change card; the reader finds the quote again, exactly, inside one unit, and a thread whose quote is found nowhere, or more than once with no context to tell them apart, is outdated (ADR-0085). Only the author of a comment may change or delete it. `CommentThreadAggregate` holds a thread and its comments, and `CommentThreadRepository` keeps both in the host's database, as two synced tables written in one transaction, so a later sync carries each row on its own (ADR-0084). `CommentAuthorService` tells who writes: the local identity `PreferenceService` reads or mints once, and the full name of the macOS account, which `AccountNamePort` reads once per run of the host; `GetCommentAuthorQuery` hands it to the page. `CommentService` counts the comments not deleted, of the threads not deleted, on the tasks given, for the sync announcement. A deleted comment still shows, emptied, while a later comment of its thread is there, so the replies keep their place; whether it shows, and whether a thread is outdated, are worked out when the thread is read, never kept (ADR-0084). For the team **Board**, `CommentService.openThreadCounts` counts the open threads of each task, the **Member threads** included, and `CommentService.taskOfThread` names the task a thread sits on.
+
+## Language
+
+**Comment thread**:
+A thread of comments on one passage of a Markdown document of a task, in the order they were written, open until someone resolves it.
+_Avoid_: discussion, conversation, annotation
+
+**Comment**:
+One remark of a comment thread, written by one author.
+_Avoid_: note, message
+
+**Comment anchor**:
+The passage a comment thread is pinned to.
+_Avoid_: selection, range, highlight
+
+**Unit**:
+The innermost text block of a Markdown document a comment anchor's quote sits in, which the quote never crosses.
+_Avoid_: segment, node, span
+
+**Comment author**:
+The person who wrote a comment: the one who writes on this Mac, shown by the full name of the macOS account, the user name or `You`, or another member of the organisation, shown by their name in the Member directory or as `Unknown` when it lacks them.
+_Avoid_: user, account
+
+**Deleted comment**:
+A comment its author removed.
+_Avoid_: tombstone, removed comment
+
+**Outdated**:
+Said of a comment thread whose quoted text is no longer found in the document, or that the reader could not look for: the document could not be parsed, or the reader's worker gave no answer.
+_Avoid_: stale, orphaned, broken
+
+**Outbox entry**:
+A comment thread or a comment written while this Mac is attached to an organisation, waiting for its server (ADR-0096).
+_Avoid_: pending comment, queued change, mutation
+
+**Outbox target**:
+The organisation an **Outbox entry** waits for, while this Mac is attached to one (ADR-0096).
+_Avoid_: sync flag, online switch
+
+**Member thread**:
+A comment thread another member of the organisation opened, which this Mac keeps apart from its own threads (ADR-0104).
+_Avoid_: remote thread, shared thread
+
+**Resolution entry**:
+The resolution or reopening of a **Member thread** written on this Mac, one per thread, waiting for the server apart from the **Outbox entries** (ADR-0104).
+_Avoid_: pending resolve, resolve mutation

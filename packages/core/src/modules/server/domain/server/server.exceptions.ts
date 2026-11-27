@@ -1,0 +1,54 @@
+import { ExceptionBase } from "@repo/core/libs/exceptions/exception.base";
+import { EXCEPTION_CODES } from "@repo/core/libs/exceptions/exception.codes";
+
+export class ServerUnreachableException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_UNREACHABLE;
+}
+
+export class ServerAppTooOldException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_APP_TOO_OLD;
+}
+
+export class ServerTooOldException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_TOO_OLD;
+}
+
+export class ServerSessionEndedException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_SESSION_ENDED;
+}
+
+export class ServerSignInRefusedException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_SIGN_IN_REFUSED;
+}
+
+export class ServerAddressInvalidException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_ADDRESS_INVALID;
+}
+
+export class ServerKeychainUnavailableException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_KEYCHAIN_UNAVAILABLE;
+}
+
+export class ServerTooManyAttemptsException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_TOO_MANY_ATTEMPTS;
+}
+
+export class ServerAccessLinkSpentException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_ACCESS_LINK_SPENT;
+}
+
+export class ServerEmailTakenException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_EMAIL_TAKEN;
+}
+
+export class ServerEmailRequiredException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_EMAIL_REQUIRED;
+}
+
+export class ServerNotAllowedException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_NOT_ALLOWED;
+}
+
+export class ServerMemberGoneException extends ExceptionBase {
+  public readonly code = EXCEPTION_CODES.SERVER_MEMBER_GONE;
+}

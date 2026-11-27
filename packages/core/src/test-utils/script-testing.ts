@@ -1,0 +1,101 @@
+import type { INestApplicationContext } from "@nestjs/common";
+import { FakeProcessAdapter } from "@repo/core/modules/process/adapters/process/fake-process.adapter";
+import { PROCESS_PORT } from "@repo/core/modules/process/adapters/process/process.port";
+import { InMemoryScriptDiskAdapter } from "@repo/core/modules/script/adapters/script-disk/in-memory-script-disk.adapter";
+import { SCRIPT_DISK_PORT } from "@repo/core/modules/script/adapters/script-disk/script-disk.port";
+import { CoreScriptModule } from "@repo/core/modules/script/script.module";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { ScriptViewService } from "@repo/core/modules/script/services/script-view/script-view.service";
+import { CreateTaskCommand } from "@repo/core/modules/task/commands/create-task/create-task.command";
+import type { CreateTaskResponseDto } from "@repo/core/modules/task/commands/create-task/create-task.response.dto";
+import { TurnTaskCommand } from "@repo/core/modules/task/commands/turn-task/turn-task.command";
+import type { TaskState } from "@repo/core/modules/task/task.service";
+import {
+  bootTaskCreation,
+  firstSessionOf,
+  type TaskCreationBed,
+  type TaskCreationBedOptions,
+} from "@repo/core/test-utils/task-creation-testing";
+
+const SCRIPT_TEST_ROOT = "/code/platform";
+export const SCRIPT_TEST_WORKTREES = "/fake/home/Verdikt/worktrees/platform";
+
+export interface ScriptBed extends TaskCreationBed {
+  processes: FakeProcessAdapter;
+  scripts: InMemoryScriptDiskAdapter;
+  service: ScriptService;
+  views: ScriptViewService;
+  createTask: (input: {
+    index: number;
+    title: string;
+    repoId?: string;
+  }) => Promise<CreateTaskResponseDto>;
+  turnTask: (input: { index: number; state: TaskState }) => Promise<void>;
+  launchOf: (worktree: string) => string;
+}
+
+export function scriptTaskId(index: number): string {
+  return `0190a3c2-7b1e-7c00-8000-${String(index).padStart(12, "0")}`;
+}
+
+export async function bootScripts({
+  imports = [],
+  overrides,
+  dialect,
+}: Pick<
+  TaskCreationBedOptions,
+  "imports" | "overrides" | "dialect"
+> = {}): Promise<ScriptBed> {
+  const bed = await bootTaskCreation({
+    imports: [CoreScriptModule, ...imports],
+    ...(overrides === undefined ? {} : { overrides }),
+    ...(dialect === undefined ? {} : { dialect }),
+  });
+  const { processes, scripts } = fakeScriptsOf(bed.module);
+  const repo = await bed.addRepo({
+    root: SCRIPT_TEST_ROOT,
+    userName: "Ada Lovelace",
+  });
+  return {
+    ...bed,
+    processes,
+    scripts,
+    service: bed.module.get(ScriptService),
+    views: bed.module.get(ScriptViewService),
+    createTask: ({ index, title, repoId = repo.id }) =>
+      bed.commands.execute(
+        new CreateTaskCommand({
+          id: scriptTaskId(index),
+          prompt: title,
+          repoId,
+          session: firstSessionOf(scriptTaskId(index)),
+        }),
+      ),
+    turnTask: ({ index, state }) =>
+      bed.commands.execute(
+        new TurnTaskCommand({ taskId: scriptTaskId(index), state }),
+      ),
+    launchOf: (worktree) => `${worktree}/.verdikt/launch.sh`,
+  };
+}
+
+export interface FakeScripts {
+  processes: FakeProcessAdapter;
+  scripts: InMemoryScriptDiskAdapter;
+}
+
+export function fakeScriptsOf(app: INestApplicationContext): FakeScripts {
+  const processes = app.get<symbol, unknown>(PROCESS_PORT, { strict: false });
+  const scripts = app.get<symbol, unknown>(SCRIPT_DISK_PORT, {
+    strict: false,
+  });
+  if (
+    !(processes instanceof FakeProcessAdapter) ||
+    !(scripts instanceof InMemoryScriptDiskAdapter)
+  ) {
+    throw new TypeError(
+      "the app does not run the fakes of the process and the script disk",
+    );
+  }
+  return { processes, scripts };
+}

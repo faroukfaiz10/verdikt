@@ -1,0 +1,498 @@
+import {
+  onMessagePortClose,
+  postMessagePortMessage,
+} from "@orpc/client/message-port";
+import { escapeTail } from "@repo/core/libs/process/escape-tail";
+import {
+  FlowControl,
+  type FlowStep,
+} from "@repo/core/libs/process/flow-control";
+import {
+  isMessagePortEnd,
+  type MessagePortEnd,
+  onPortMessage,
+} from "@repo/core/libs/process/message-port";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import {
+  type PtyPasteRequest,
+  hostToPtyProcessSchema,
+  PTY_PROCESS_BEAT_MS,
+  type PtyProcessToHost,
+  type PtySpawnRequest,
+} from "@repo/core/modules/pty/adapters/pty-runtime/pty-process.schema";
+import type {
+  PtyExitFrame,
+  PtyPasteOutcome,
+  PtyRuntimeSpawnInput,
+  SpawnedPty,
+  TerminalPort,
+} from "@repo/core/modules/pty/adapters/pty-runtime/pty-runtime.port";
+import type {
+  PtyScreen,
+  PtyScreenPort,
+} from "@repo/core/modules/pty/adapters/pty-screen/pty-screen.port";
+import type {
+  Pty,
+  PtyPort,
+  PtySize,
+} from "@repo/core/modules/pty/adapters/pty/pty.port";
+import {
+  isAcceptedInput,
+  isAcknowledgement,
+  isVisibility,
+} from "@repo/core/modules/pty/pty.config";
+import { PtyLastScreen } from "@repo/core/modules/pty/services/pty-runner/pty-last-screen.service";
+import { PtyPaste } from "@repo/core/modules/pty/services/pty-runner/pty-paste.service";
+import {
+  type HeldOutput,
+  PtySnapshot,
+} from "@repo/core/modules/pty/services/pty-runner/pty-snapshot.service";
+import { PtyStatusFollower } from "@repo/core/modules/pty/services/pty-runner/pty-status-report.service";
+
+interface PageOutput {
+  terminalId: string;
+  onPortClosed: () => void;
+  onReleased: () => void;
+  refused: number;
+  port: TerminalPort;
+  pty: Pty;
+  screen: PtyScreen;
+  exit: PtyExitFrame | null;
+  portOpen: boolean;
+  disposed: boolean;
+  released: boolean;
+  unparsed: number;
+  tail: string;
+  snapshot: PtySnapshot;
+  last: PtyLastScreen | null;
+}
+
+interface ServedPty {
+  spawned: SpawnedPty;
+  attach(terminalPort: TerminalPort, attachId: string): void;
+}
+
+interface ServedChannel {
+  running: Map<string, ServedPty>;
+  reply: (message: PtyProcessToHost) => void;
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export class PtyRunnerService {
+  private readonly flows = new FlowControl<PageOutput>();
+  private readonly beatMs: number;
+
+  public constructor(
+    private readonly ptys: PtyPort,
+    private readonly screens: PtyScreenPort,
+    private readonly logger: Pick<LoggerPort, "warn">,
+    { beatMs = PTY_PROCESS_BEAT_MS }: { beatMs?: number } = {},
+  ) {
+    this.beatMs = beatMs;
+  }
+
+  public run(input: PtyRuntimeSpawnInput): SpawnedPty {
+    return this.start(input, () => {});
+  }
+
+  private start(
+    input: PtyRuntimeSpawnInput,
+    onReleased: () => void,
+  ): SpawnedPty {
+    const {
+      terminalId,
+      terminalPort,
+      onPortClosed,
+      onStatusReport,
+      onLastScreen,
+      ...spawn
+    } = input;
+    const pty = this.ptys.spawn(spawn);
+    const followStatus =
+      onStatusReport === undefined
+        ? null
+        : new PtyStatusFollower(pty, onStatusReport);
+    const paste = new PtyPaste(pty);
+    const screen = this.screens.open(spawn.size);
+    const output: PageOutput = {
+      terminalId,
+      onPortClosed,
+      onReleased,
+      refused: 0,
+      port: terminalPort,
+      pty,
+      screen,
+      exit: null,
+      portOpen: true,
+      disposed: false,
+      released: false,
+      unparsed: 0,
+      tail: "",
+      snapshot: new PtySnapshot(screen),
+      last: onLastScreen ? new PtyLastScreen(screen, onLastScreen) : null,
+    };
+    this.flows.open(output);
+    this.connect(output, terminalPort);
+    pty.onData((text) => {
+      paste.follow(text);
+      followStatus?.follow(text);
+      this.receive(output, text);
+    });
+    const exited = pty.exited.then(async (exit) => {
+      output.exit = { exit: { code: exit.code, signal: exit.signal } };
+      if (output.snapshot.running) {
+        output.snapshot.holdExit();
+      } else {
+        this.apply(this.flows.finish(output));
+        output.last?.capture();
+      }
+      this.settle(output);
+      await output.last?.handedOver;
+      return exit;
+    });
+    return {
+      pid: pty.pid,
+      exited,
+      resize: (size) => {
+        this.resize(output, size);
+      },
+      attach: (port) => {
+        this.attach(output, port);
+      },
+      dispose: () => {
+        pty.dispose();
+        output.disposed = true;
+        this.settle(output);
+      },
+      paste: async (text) =>
+        output.exit === null && !output.disposed ? paste.paste(text) : "gone",
+    };
+  }
+
+  public serve(channel: MessagePortEnd): Promise<void> {
+    const running = new Map<string, ServedPty>();
+    const reply = (message: PtyProcessToHost): void => {
+      postMessagePortMessage(channel, message);
+    };
+    const closed = Promise.withResolvers<void>();
+    onPortMessage(channel, (data, ports) => {
+      const parsed = hostToPtyProcessSchema.safeParse(data);
+      if (!parsed.success) {
+        this.logger.warn("pty process message refused", { kind: typeof data });
+        return;
+      }
+      const request = parsed.data;
+      if (request.type === "spawn") {
+        this.spawnFor({ running, reply }, { request, ports });
+        return;
+      }
+      if (request.type === "attach") {
+        this.attachFor(running.get(request.terminalId) ?? null, {
+          attachId: request.attachId,
+          ports,
+        });
+        return;
+      }
+      const spawned = running.get(request.terminalId)?.spawned ?? null;
+      if (request.type === "paste") {
+        void this.pasteFor(reply, { spawned, request });
+        return;
+      }
+      if (request.type === "resize") {
+        spawned?.resize(request.size);
+      } else {
+        spawned?.dispose();
+      }
+    });
+    const beat = setInterval(() => {
+      reply({ type: "beat" });
+    }, this.beatMs);
+    beat.unref();
+    onMessagePortClose(channel, () => {
+      clearInterval(beat);
+      closed.resolve();
+    });
+    channel.start();
+    return closed.promise;
+  }
+
+  private connect(output: PageOutput, port: TerminalPort): void {
+    output.port = port;
+    output.portOpen = true;
+    onPortMessage(port, (frame) => {
+      if (output.port === port) {
+        this.receiveFrame(output, frame);
+      }
+    });
+    onMessagePortClose(port, () => {
+      if (output.port === port) {
+        this.portClosed(output);
+      }
+    });
+    port.start();
+  }
+
+  private receiveFrame(output: PageOutput, frame: unknown): void {
+    if (isAcceptedInput(frame)) {
+      output.pty.write(frame);
+      return;
+    }
+    if (isAcknowledgement(frame)) {
+      this.apply(this.flows.acknowledge(output, frame));
+      return;
+    }
+    if (isVisibility(frame)) {
+      this.setVisible(output, frame.visible);
+      return;
+    }
+    output.refused += 1;
+    this.logger.warn("terminal frame refused", {
+      terminalId: output.terminalId,
+      refused: output.refused,
+      kind: typeof frame,
+    });
+  }
+
+  private portClosed(output: PageOutput): void {
+    output.portOpen = false;
+    this.resend(output, output.snapshot.drop());
+    this.apply(this.flows.portClosed(output));
+    if (output.exit === null) {
+      output.onPortClosed();
+    } else {
+      this.release(output);
+    }
+  }
+
+  private settle(output: PageOutput): void {
+    if (
+      output.exit !== null &&
+      !output.portOpen &&
+      output.disposed &&
+      !output.snapshot.running
+    ) {
+      this.release(output);
+    }
+  }
+
+  private release(output: PageOutput): void {
+    if (!output.released) {
+      output.released = true;
+      (output.last ?? output.screen).dispose();
+      output.onReleased();
+    }
+  }
+
+  private attach(output: PageOutput, port: TerminalPort): void {
+    if (output.exit !== null) {
+      if (output.portOpen || output.released) {
+        port.close();
+      } else {
+        this.showFinalScreen(output, port);
+      }
+      return;
+    }
+    const previous = output.portOpen ? output.port : null;
+    output.portOpen = false;
+    this.apply(this.flows.portClosed(output));
+    this.resend(output, output.snapshot.drop());
+    this.connect(output, port);
+    previous?.close();
+    this.apply(this.flows.attach(output));
+    this.takeSnapshot(output);
+  }
+
+  private showFinalScreen(output: PageOutput, port: TerminalPort): void {
+    const { exit } = output;
+    output.snapshot.take(output.tail, (snapshot, held) => {
+      postMessagePortMessage(port, { snapshot });
+      for (const text of held.texts) {
+        postMessagePortMessage(port, text);
+      }
+      postMessagePortMessage(port, exit);
+      port.close();
+      this.release(output);
+    });
+  }
+
+  private receive(output: PageOutput, text: string): void {
+    output.unparsed += text.length;
+    if (output.snapshot.running) {
+      output.snapshot.hold(text);
+    } else {
+      this.toScreen(output, text);
+      this.apply(this.flows.enqueue(output, text));
+    }
+    this.apply(this.flows.screenWaiting(output, output.unparsed));
+  }
+
+  private toScreen(output: PageOutput, text: string): void {
+    output.tail = escapeTail(`${output.tail}${text}`);
+    output.screen.write(text, () => {
+      output.unparsed -= text.length;
+      this.apply(this.flows.screenWaiting(output, output.unparsed));
+    });
+  }
+
+  private setVisible(output: PageOutput, visible: boolean): void {
+    if (!visible) {
+      this.resend(output, output.snapshot.drop());
+      this.apply(this.flows.hide(output));
+    } else if (!output.snapshot.running) {
+      this.takeSnapshot(output);
+    }
+  }
+
+  private resize(output: PageOutput, size: PtySize): void {
+    output.pty.resize(size);
+    const held = output.snapshot.drop();
+    this.resend(output, held);
+    output.screen.write("", () => {
+      output.screen.resize(size);
+    });
+    if (held !== null) {
+      this.takeSnapshot(output);
+    }
+  }
+
+  private takeSnapshot(output: PageOutput): void {
+    this.apply(this.flows.hide(output));
+    output.snapshot.take(output.tail, (snapshot, held) => {
+      postMessagePortMessage(output.port, { snapshot });
+      this.apply(this.flows.show(output));
+      this.resend(output, held);
+    });
+  }
+
+  private resend(output: PageOutput, held: HeldOutput | null): void {
+    if (held === null) {
+      return;
+    }
+    for (const text of held.texts) {
+      this.toScreen(output, text);
+      this.apply(this.flows.enqueue(output, text));
+    }
+    if (held.exited) {
+      this.apply(this.flows.finish(output));
+      output.last?.capture();
+    }
+  }
+
+  private apply(steps: FlowStep<PageOutput>[]): void {
+    for (const { key, chunk, producer, drained, released } of steps) {
+      if (chunk !== "") {
+        postMessagePortMessage(key.port, chunk);
+      }
+      if (producer === "pause") {
+        key.pty.pause();
+      } else if (producer === "resume") {
+        key.pty.resume();
+      }
+      if (drained && key.exit !== null) {
+        postMessagePortMessage(key.port, key.exit);
+      }
+      if (released) {
+        key.port.close();
+        this.release(key);
+      }
+    }
+  }
+
+  private spawnFor(
+    { running, reply }: ServedChannel,
+    { request, ports }: { request: PtySpawnRequest; ports: unknown[] },
+  ): void {
+    const { requestId, terminalId } = request;
+    const [terminalPort] = ports;
+    if (!isMessagePortEnd(terminalPort)) {
+      reply({
+        type: "spawn-failed",
+        requestId,
+        error: "the spawn request carried no terminal port",
+      });
+      return;
+    }
+    let attachId: string | null = null;
+    let spawned: SpawnedPty;
+    const { statusReports, lastScreen, ...spawn } = request.spawn;
+    try {
+      spawned = this.start(
+        {
+          ...spawn,
+          terminalId,
+          terminalPort,
+          onStatusReport: statusReports
+            ? (report) => {
+                reply({ type: "status-report", terminalId, report });
+              }
+            : undefined,
+          onLastScreen: lastScreen
+            ? (screen) => {
+                reply({ type: "last-screen", terminalId, screen });
+              }
+            : undefined,
+          onPortClosed: () => {
+            reply({ type: "port-closed", terminalId, attachId });
+          },
+        },
+        () => {
+          if (running.get(terminalId)?.spawned === spawned) {
+            running.delete(terminalId);
+          }
+        },
+      );
+    } catch (error) {
+      terminalPort.close();
+      reply({ type: "spawn-failed", requestId, error: describeError(error) });
+      return;
+    }
+    running.set(terminalId, {
+      spawned,
+      attach: (port, id) => {
+        attachId = id;
+        spawned.attach(port);
+      },
+    });
+    reply({ type: "spawned", requestId, pid: spawned.pid });
+    void spawned.exited.then((exit) => {
+      reply({ type: "exited", terminalId, exit });
+    });
+  }
+
+  private async pasteFor(
+    reply: ServedChannel["reply"],
+    {
+      spawned,
+      request,
+    }: { spawned: SpawnedPty | null; request: PtyPasteRequest },
+  ): Promise<void> {
+    let outcome: PtyPasteOutcome = "gone";
+    try {
+      outcome = (await spawned?.paste(request.text)) ?? "gone";
+    } catch (error) {
+      this.logger.warn("paste into the pty failed", {
+        error: describeError(error),
+      });
+    }
+    reply({ type: "pasted", requestId: request.requestId, outcome });
+  }
+
+  private attachFor(
+    served: ServedPty | null,
+    { attachId, ports }: { attachId: string; ports: unknown[] },
+  ): void {
+    const [terminalPort] = ports;
+    if (!isMessagePortEnd(terminalPort)) {
+      this.logger.warn("attach request carried no terminal port");
+      return;
+    }
+    if (served === null) {
+      terminalPort.close();
+      return;
+    }
+    served.attach(terminalPort, attachId);
+  }
+}

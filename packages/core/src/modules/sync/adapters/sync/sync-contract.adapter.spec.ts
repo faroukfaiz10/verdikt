@@ -1,0 +1,746 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+import type {
+  DocumentContent,
+  DocumentUpload,
+  PokeClosure,
+  PokeListener,
+  PokeWatch,
+  PullResult,
+  PullWindow,
+  PushAnswer,
+  PushBatch,
+  ServerDocument,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import {
+  ServerAppTooOldException,
+  ServerSessionEndedException,
+  ServerTooManyAttemptsException,
+  ServerUnreachableException,
+} from "@repo/core/modules/server/domain/server/server.exceptions";
+import type {
+  ServerIncompatibility,
+  ServerLink,
+  ServerService,
+} from "@repo/core/modules/server/server.service";
+import { FakeSyncAdapter } from "@repo/core/modules/sync/adapters/sync/fake-sync.adapter";
+import type { FakeSyncScriptInput } from "@repo/core/modules/sync/adapters/sync/fake-sync.schema";
+import { NoServerSyncAdapter } from "@repo/core/modules/sync/adapters/sync/no-server-sync.adapter";
+import { ServerSyncAdapter } from "@repo/core/modules/sync/adapters/sync/server-sync.adapter";
+import { SessionSelectedSyncAdapter } from "@repo/core/modules/sync/adapters/sync/session-selected-sync.adapter";
+import type {
+  SyncPort,
+  SyncPushInput,
+} from "@repo/core/modules/sync/adapters/sync/sync.port";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
+import { FakeClockAdapter } from "@repo/core/test-utils/fake-adapters";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+type ServerMembership = Awaited<ReturnType<ServerService["membership"]>>;
+
+interface ServerState {
+  session: boolean;
+  link: ServerLink;
+  incompatibility: ServerIncompatibility | null;
+  membership: ServerMembership | null;
+  disconnectsOnRead?: boolean;
+  push?: (batch: PushBatch) => Promise<PushAnswer>;
+  pull?: (window: PullWindow) => Promise<PullResult>;
+  watch?: (listener: PokeListener) => Promise<PokeWatch | null>;
+  put?: (upload: DocumentUpload) => Promise<boolean>;
+  read?: (id: string) => Promise<DocumentContent | null>;
+}
+
+const warnings: { message: string; fields: unknown }[] = [];
+
+function nothingAfter(window: PullWindow): Promise<PullResult> {
+  return Promise.resolve({
+    changes: [],
+    cursor: window.after,
+    reached: window.after,
+    more: false,
+  });
+}
+
+const CHANGED: PullResult = {
+  changes: [
+    { seq: 6, table: "task", row: { id: "task-1", owner: "someone-else" } },
+  ],
+  cursor: 6,
+  reached: 6,
+  more: false,
+};
+
+const MEMBERSHIP = {
+  organisationId: "0193f5a0-7c1e-7a00-8000-000000000001",
+  memberId: "0193f5a0-7c1e-7a00-8000-0000000000a1",
+};
+
+const LOCAL: WriteIdentity = {
+  orgId: "0193f5a0-7c1e-7a00-8000-0000000000b1",
+  owner: "0193f5a0-7c1e-7a00-8000-0000000000b2",
+};
+
+const MEMBER: WriteIdentity = {
+  orgId: MEMBERSHIP.organisationId,
+  owner: MEMBERSHIP.memberId,
+};
+
+const CONNECTED: ServerState = {
+  session: true,
+  link: "reachable",
+  incompatibility: null,
+  membership: MEMBERSHIP,
+};
+
+function sessionOf(state: ServerState): SyncSessionService {
+  return new SyncSessionService(
+    {
+      hasSession: () => {
+        const session = state.session;
+        state.session = session && state.disconnectsOnRead !== true;
+        return Promise.resolve(session);
+      },
+      link: () => state.link,
+      incompatibility: () => Promise.resolve(state.incompatibility),
+      membership: () =>
+        Promise.resolve(state.session ? state.membership : null),
+      pushMutations: (batch) => (state.push ?? appliedByServer)(batch),
+      pullChanges: (window) => (state.pull ?? nothingAfter)(window),
+      watchPokes: (listener) =>
+        state.watch === undefined
+          ? Promise.resolve(null)
+          : state.watch(listener),
+      putDocument: (upload) => (state.put ?? storedByServer)(upload),
+      listDocuments: (taskId) =>
+        Promise.resolve(taskId === TASK_ID ? [SERVER_DOCUMENT] : []),
+      readDocument: (id) => (state.read ?? (() => Promise.resolve(PLAN)))(id),
+    },
+    { localIdentity: () => Promise.resolve(LOCAL) },
+    new ClockService(new FakeClockAdapter()),
+    {
+      child: () => ({
+        warn: (message, fields) => warnings.push({ message, fields }),
+      }),
+    },
+  );
+}
+
+function storedByServer(_upload: DocumentUpload): Promise<boolean> {
+  return Promise.resolve(true);
+}
+
+const TASK_ID = "0193f5a0-7c1e-7a00-8000-0000000000d1";
+
+const SERVER_DOCUMENT: ServerDocument = {
+  id: "0193f5a0-7c1e-7a00-8000-0000000000e1",
+  path: ".verdikt/tasks/fix-login/plan.md",
+  contentHash: "a".repeat(64),
+  size: 7,
+  updatedAt: "2026-11-20T09:00:00.000Z",
+};
+
+const PLAN: DocumentContent = {
+  kind: "markdown",
+  bytes: new TextEncoder().encode("# Plan\n"),
+};
+
+const UPLOADED = { hash: "a".repeat(64), bytes: PLAN.bytes };
+
+function appliedByServer(batch: PushBatch): Promise<PushAnswer> {
+  return Promise.resolve({
+    kind: "pushed",
+    lastMutationId: batch.mutations.at(-1)?.id ?? 0,
+    results: batch.mutations.map(({ id }) => ({
+      id,
+      outcome: "applied",
+      code: null,
+    })),
+  });
+}
+
+const BATCH: PushBatch = {
+  clientId: "0193f5a0-7c1e-7a00-8000-0000000000c1",
+  mutations: [
+    { id: 7, name: "task.save", args: { id: "task-1" } },
+    { id: 8, name: "comment.save", args: { id: "comment-1" } },
+  ],
+};
+
+const PUSH: SyncPushInput = { identity: MEMBER, batch: BATCH };
+
+const APPLIED = {
+  ok: true,
+  value: {
+    lastMutationId: 8,
+    results: [
+      { id: 7, outcome: "applied", code: null },
+      { id: 8, outcome: "applied", code: null },
+    ],
+  },
+};
+
+const UPLOAD: FakeSyncScriptInput = {
+  upload: {
+    tasks: { sent: 18, total: 42 },
+    documents: { sent: 12, total: 37 },
+  },
+};
+
+let directory: string;
+let scriptFile: string;
+
+beforeEach(async () => {
+  warnings.length = 0;
+  directory = await mkdtemp(join(tmpdir(), "verdikt-sync-"));
+  scriptFile = join(directory, "test-sync.json");
+});
+
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+describe.each([
+  {
+    name: "SessionSelectedSyncAdapter",
+    create: (state: ServerState): SyncPort =>
+      new SessionSelectedSyncAdapter(sessionOf(state)),
+  },
+  {
+    name: "FakeSyncAdapter",
+    create: (state: ServerState): SyncPort =>
+      new FakeSyncAdapter(sessionOf(state)),
+  },
+  {
+    name: "FakeSyncAdapter with a script that plays nothing",
+    create: (state: ServerState): SyncPort =>
+      new FakeSyncAdapter(sessionOf(state), scriptFile),
+  },
+])("$name keeps the sync port's contract", ({ create }) => {
+  it("runs solo when no server is connected", async () => {
+    const sync = create({ ...CONNECTED, session: false });
+
+    await expect(sync.mode()).resolves.toBe("solo");
+    await expect(sync.status()).resolves.toMatchObject({ connected: false });
+  });
+
+  it("shares with the organisation once a server is connected", async () => {
+    const sync = create(CONNECTED);
+
+    await expect(sync.mode()).resolves.toBe("organisation");
+    await expect(sync.status()).resolves.toEqual({
+      connected: true,
+      link: "reachable",
+      compatible: true,
+      played: null,
+    });
+  });
+
+  it("pauses sharing while the server names no organisation or member id", async () => {
+    await expect(
+      create({ ...CONNECTED, membership: null }).status(),
+    ).resolves.toMatchObject({ connected: true, compatible: false });
+  });
+
+  it.each([
+    ["no server is connected", { ...CONNECTED, session: false }],
+    ["the server names no ids", { ...CONNECTED, membership: null }],
+    [
+      "the session is another organisation's",
+      {
+        ...CONNECTED,
+        membership: { ...MEMBERSHIP, organisationId: LOCAL.orgId },
+      },
+    ],
+    [
+      "the session is another member's",
+      { ...CONNECTED, membership: { ...MEMBERSHIP, memberId: LOCAL.owner } },
+    ],
+  ])(
+    "says detached and sends nothing when %s",
+    async (_name, state: ServerState) => {
+      const pushed: PushBatch[] = [];
+      const sync = create({
+        ...state,
+        push: (batch) => {
+          pushed.push(batch);
+          return appliedByServer(batch);
+        },
+      });
+
+      await expect(sync.push(PUSH)).resolves.toEqual({
+        ok: false,
+        failure: "detached",
+      });
+      expect(pushed).toEqual([]);
+    },
+  );
+
+  it("hands the server's answer back once connected", async () => {
+    const refused: PushAnswer = {
+      kind: "pushed",
+      lastMutationId: 8,
+      results: [
+        { id: 7, outcome: "already-applied", code: null },
+        { id: 8, outcome: "refused", code: "SYNC.PARENT_NOT_FOUND" },
+      ],
+    };
+
+    await expect(
+      create({ ...CONNECTED, push: () => Promise.resolve(refused) }).push(PUSH),
+    ).resolves.toEqual({
+      ok: true,
+      value: { lastMutationId: 8, results: refused.results },
+    });
+  });
+
+  it("says out of order with the last mutation the server applied", async () => {
+    await expect(
+      create({
+        ...CONNECTED,
+        push: () =>
+          Promise.resolve({ kind: "out-of-order", lastMutationId: 3 }),
+      }).push(PUSH),
+    ).resolves.toEqual({
+      ok: false,
+      failure: "out-of-order",
+      lastMutationId: 3,
+    });
+  });
+
+  it.each([
+    ["unreachable", new ServerUnreachableException("down")],
+    ["busy", new ServerTooManyAttemptsException("slow down")],
+    ["unauthorized", new ServerSessionEndedException("ended")],
+    ["unreachable", new ServerAppTooOldException("too old")],
+  ])("says %s when the server call fails so", async (failure, error) => {
+    await expect(
+      create({ ...CONNECTED, push: () => Promise.reject(error) }).push(PUSH),
+    ).resolves.toEqual({ ok: false, failure });
+  });
+
+  it.each([
+    {
+      mode: "solo",
+      state: { ...CONNECTED, session: false },
+      identity: LOCAL,
+      reached: 0,
+    },
+    {
+      mode: "sharing with the organisation",
+      state: CONNECTED,
+      identity: MEMBER,
+      reached: 5,
+    },
+  ] as const)(
+    "pulls nothing past what the server reached while $mode",
+    async ({ state, identity, reached }) => {
+      await expect(
+        create(state).pull({ identity, window: { after: reached, limit: 10 } }),
+      ).resolves.toEqual({
+        ok: true,
+        value: { changes: [], cursor: reached, reached, more: false },
+      });
+    },
+  );
+
+  it("hands the others' changes back only while sharing with the organisation", async () => {
+    const sync = create({ ...CONNECTED, pull: () => Promise.resolve(CHANGED) });
+
+    await expect(sync.mode()).resolves.toBe("organisation");
+    await expect(
+      sync.pull({ identity: MEMBER, window: { after: 5, limit: 10 } }),
+    ).resolves.toEqual({ ok: true, value: CHANGED });
+  });
+
+  it("says detached and pulls nothing when the session is another member's", async () => {
+    const pulled: PullWindow[] = [];
+    const sync = create({
+      ...CONNECTED,
+      membership: { ...MEMBERSHIP, memberId: LOCAL.owner },
+      pull: (window) => {
+        pulled.push(window);
+        return nothingAfter(window);
+      },
+    });
+
+    await expect(
+      sync.pull({ identity: MEMBER, window: { after: 0, limit: 10 } }),
+    ).resolves.toEqual({ ok: false, failure: "detached" });
+    expect(pulled).toEqual([]);
+  });
+
+  it("hands the server's documents back once connected", async () => {
+    const uploads: DocumentUpload[] = [];
+    const sync = create({
+      ...CONNECTED,
+      put: (upload) => {
+        uploads.push(upload);
+        return Promise.resolve(true);
+      },
+    });
+
+    await expect(
+      sync.putDocument({ identity: MEMBER, upload: UPLOADED }),
+    ).resolves.toEqual({ ok: true, value: true });
+    await expect(
+      sync.documents({ identity: MEMBER, taskId: TASK_ID }),
+    ).resolves.toEqual({ ok: true, value: [SERVER_DOCUMENT] });
+    await expect(
+      sync.readDocument({ identity: MEMBER, id: SERVER_DOCUMENT.id }),
+    ).resolves.toEqual({ ok: true, value: PLAN });
+    expect(uploads).toEqual([UPLOADED]);
+  });
+
+  it("says when the server refused a content or lost a document", async () => {
+    const sync = create({
+      ...CONNECTED,
+      put: () => Promise.resolve(false),
+      read: () => Promise.resolve(null),
+    });
+
+    await expect(
+      sync.putDocument({ identity: MEMBER, upload: UPLOADED }),
+    ).resolves.toEqual({ ok: true, value: false });
+    await expect(
+      sync.readDocument({ identity: MEMBER, id: SERVER_DOCUMENT.id }),
+    ).resolves.toEqual({ ok: true, value: null });
+  });
+
+  it("says detached and sends no content when the session is another member's", async () => {
+    const uploads: DocumentUpload[] = [];
+    const sync = create({
+      ...CONNECTED,
+      membership: { ...MEMBERSHIP, memberId: LOCAL.owner },
+      put: (upload) => {
+        uploads.push(upload);
+        return Promise.resolve(true);
+      },
+    });
+
+    await expect(
+      sync.putDocument({ identity: MEMBER, upload: UPLOADED }),
+    ).resolves.toEqual({ ok: false, failure: "detached" });
+    await expect(
+      sync.documents({ identity: MEMBER, taskId: TASK_ID }),
+    ).resolves.toEqual({ ok: false, failure: "detached" });
+    await expect(
+      sync.readDocument({ identity: MEMBER, id: SERVER_DOCUMENT.id }),
+    ).resolves.toEqual({ ok: false, failure: "detached" });
+    expect(uploads).toEqual([]);
+  });
+
+  it("reads no document from a server while solo", async () => {
+    const sync = create({ ...CONNECTED, session: false });
+
+    await expect(
+      sync.documents({ identity: LOCAL, taskId: TASK_ID }),
+    ).resolves.toEqual({ ok: true, value: [] });
+    await expect(
+      sync.readDocument({ identity: LOCAL, id: SERVER_DOCUMENT.id }),
+    ).resolves.toEqual({ ok: true, value: null });
+  });
+
+  it("says busy or unreachable when the server call for a document fails so", async () => {
+    const sync = create({
+      ...CONNECTED,
+      put: () => Promise.reject(new ServerTooManyAttemptsException("busy")),
+      read: () => Promise.reject(new ServerUnreachableException("down")),
+    });
+
+    await expect(
+      sync.putDocument({ identity: MEMBER, upload: UPLOADED }),
+    ).resolves.toEqual({ ok: false, failure: "busy" });
+    await expect(
+      sync.readDocument({ identity: MEMBER, id: SERVER_DOCUMENT.id }),
+    ).resolves.toEqual({ ok: false, failure: "unreachable" });
+  });
+
+  it("says unauthorized when the server call to pull fails so", async () => {
+    const error = new ServerSessionEndedException("ended");
+
+    await expect(
+      create({ ...CONNECTED, pull: () => Promise.reject(error) }).pull({
+        identity: MEMBER,
+        window: { after: 0, limit: 10 },
+      }),
+    ).resolves.toEqual({ ok: false, failure: "unauthorized" });
+  });
+
+  it("relays the server's pokes, and closes its watch when closed", async () => {
+    const closed: string[] = [];
+    const seqs: number[] = [];
+    const sync = create({
+      ...CONNECTED,
+      watch: (listener) => {
+        listener.poke(4);
+        return Promise.resolve({ close: () => closed.push("server") });
+      },
+    });
+
+    const watch = sync.watch({
+      poke: (seq) => seqs.push(seq),
+      closed: () => undefined,
+    });
+    await expect.poll(() => seqs).toEqual([4]);
+    watch.close();
+
+    expect(closed).toEqual(["server"]);
+  });
+
+  it("closes the server's watch when closed before the server answered", async () => {
+    const closed: string[] = [];
+    const sync = create({
+      ...CONNECTED,
+      watch: () => Promise.resolve({ close: () => closed.push("server") }),
+    });
+
+    sync.watch({ poke: () => undefined, closed: () => undefined }).close();
+
+    await expect.poll(() => closed).toEqual(["server"]);
+  });
+
+  it("says unreachable when no session is kept", async () => {
+    const closings: PokeClosure[] = [];
+    create(CONNECTED).watch({
+      poke: () => undefined,
+      closed: (why) => closings.push(why),
+    });
+
+    await expect.poll(() => closings).toEqual(["unreachable"]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("says unreachable when the server cannot be watched, and logs why", async () => {
+    const closings: PokeClosure[] = [];
+    const down = new Error("down");
+    create({ ...CONNECTED, watch: () => Promise.reject(down) }).watch({
+      poke: () => undefined,
+      closed: (why) => closings.push(why),
+    });
+
+    await expect.poll(() => closings).toEqual(["unreachable"]);
+    expect(warnings).toEqual([
+      {
+        message: "the server could not be watched for pokes",
+        fields: { err: down },
+      },
+    ]);
+  });
+
+  it("counts a link not checked yet as reachable", async () => {
+    await expect(
+      create({ ...CONNECTED, link: "unchecked" }).status(),
+    ).resolves.toMatchObject({ link: "reachable" });
+  });
+
+  it("says the server is unreachable while its link is", async () => {
+    await expect(
+      create({ ...CONNECTED, link: "unreachable" }).status(),
+    ).resolves.toMatchObject({ link: "unreachable" });
+  });
+
+  it("says the versions do not go together while the server found so", async () => {
+    await expect(
+      create({
+        ...CONNECTED,
+        incompatibility: {
+          outdated: "app",
+          version: "0.1.0",
+          neededVersion: "0.4.0",
+        },
+      }).status(),
+    ).resolves.toMatchObject({ compatible: false });
+  });
+
+  it("gives the same answer every time it is asked", async () => {
+    const sync = create(CONNECTED);
+
+    await expect(sync.mode()).resolves.toBe(await sync.mode());
+    await expect(sync.status()).resolves.toEqual(await sync.status());
+    await expect(sync.organisation()).resolves.toEqual(
+      await sync.organisation(),
+    );
+  });
+
+  it("answers the local identity while solo", async () => {
+    await expect(
+      create({ ...CONNECTED, session: false }).organisation(),
+    ).resolves.toEqual({ mode: "solo", identity: LOCAL });
+  });
+
+  it("answers the organisation and the member the server names once connected", async () => {
+    await expect(create(CONNECTED).organisation()).resolves.toEqual({
+      mode: "organisation",
+      identity: MEMBER,
+    });
+  });
+
+  it("names no identity while the server named no ids", async () => {
+    await expect(
+      create({ ...CONNECTED, membership: null }).organisation(),
+    ).resolves.toEqual({ mode: "organisation", identity: null });
+  });
+
+  it("never answers the local identity with the organisation's mode when the session ends while it reads", async () => {
+    await expect(
+      create({ ...CONNECTED, disconnectsOnRead: true }).organisation(),
+    ).resolves.toEqual({ mode: "organisation", identity: null });
+  });
+});
+
+describe("ServerSyncAdapter", () => {
+  it("never plays an upload, even when a test script asks for one", async () => {
+    await writeFile(scriptFile, JSON.stringify(UPLOAD));
+
+    await expect(
+      new ServerSyncAdapter(sessionOf(CONNECTED)).status(),
+    ).resolves.toEqual({
+      connected: true,
+      link: "reachable",
+      compatible: true,
+      played: null,
+    });
+  });
+
+  it("shares with the organisation the server names, and hands its answer back", async () => {
+    const sync = new ServerSyncAdapter(sessionOf(CONNECTED));
+
+    await expect(sync.mode()).resolves.toBe("organisation");
+    await expect(sync.organisation()).resolves.toEqual({
+      mode: "organisation",
+      identity: MEMBER,
+    });
+    await expect(sync.push(PUSH)).resolves.toEqual(APPLIED);
+    await expect(
+      sync.putDocument({ identity: LOCAL, upload: UPLOADED }),
+    ).resolves.toEqual({ ok: true, value: true });
+    await expect(
+      sync.documents({ identity: LOCAL, taskId: TASK_ID }),
+    ).resolves.toEqual({ ok: true, value: [SERVER_DOCUMENT] });
+  });
+});
+
+describe("NoServerSyncAdapter", () => {
+  it("runs solo under the local identity, and answers every mutation applied, the Mac being the only copy", async () => {
+    const sync = new NoServerSyncAdapter(
+      sessionOf({ ...CONNECTED, session: false }),
+    );
+
+    await expect(sync.mode()).resolves.toBe("solo");
+    await expect(sync.organisation()).resolves.toEqual({
+      mode: "solo",
+      identity: LOCAL,
+    });
+    await expect(sync.push(PUSH)).resolves.toEqual(APPLIED);
+  });
+
+  it("pulls nothing and never pokes, the Mac being the only copy", async () => {
+    const seqs: number[] = [];
+    const sync = new NoServerSyncAdapter(
+      sessionOf({ ...CONNECTED, pull: () => Promise.resolve(CHANGED) }),
+    );
+
+    await expect(
+      sync.pull({ identity: LOCAL, window: { after: 3, limit: 10 } }),
+    ).resolves.toEqual({
+      ok: true,
+      value: { changes: [], cursor: 3, reached: 0, more: false },
+    });
+    sync
+      .watch({ poke: (seq) => seqs.push(seq), closed: () => undefined })
+      .close();
+    expect(seqs).toEqual([]);
+  });
+
+  it("keeps every document on the Mac, the Mac being the only copy", async () => {
+    const uploads: DocumentUpload[] = [];
+    const sync = new NoServerSyncAdapter(
+      sessionOf({
+        ...CONNECTED,
+        put: (upload) => {
+          uploads.push(upload);
+          return Promise.resolve(true);
+        },
+      }),
+    );
+
+    await expect(
+      sync.putDocument({ identity: LOCAL, upload: UPLOADED }),
+    ).resolves.toEqual({ ok: true, value: true });
+    await expect(
+      sync.documents({ identity: LOCAL, taskId: TASK_ID }),
+    ).resolves.toEqual({ ok: true, value: [] });
+    await expect(
+      sync.readDocument({ identity: LOCAL, id: SERVER_DOCUMENT.id }),
+    ).resolves.toEqual({ ok: true, value: null });
+    expect(uploads).toEqual([]);
+  });
+});
+
+describe("FakeSyncAdapter", () => {
+  it("plays the upload its script describes, read again at every question", async () => {
+    const sync = new FakeSyncAdapter(sessionOf(CONNECTED), scriptFile);
+    await writeFile(scriptFile, JSON.stringify(UPLOAD));
+
+    await expect(sync.status()).resolves.toMatchObject({
+      played: { upload: UPLOAD.upload, waiting: 0, lastSyncedAt: null },
+    });
+
+    await writeFile(
+      scriptFile,
+      JSON.stringify({
+        upload: null,
+        waiting: 4,
+        lastSyncedAt: "2026-11-20T09:00:00.000Z",
+      }),
+    );
+
+    await expect(sync.status()).resolves.toMatchObject({
+      played: {
+        upload: null,
+        waiting: 4,
+        lastSyncedAt: "2026-11-20T09:00:00.000Z",
+      },
+    });
+  });
+
+  it("plays an upload that sent everything as no upload, as the engine says once it finished", async () => {
+    await writeFile(
+      scriptFile,
+      JSON.stringify({
+        upload: {
+          tasks: { sent: 65, total: 65 },
+          documents: { sent: 236, total: 236 },
+        },
+      }),
+    );
+
+    await expect(
+      new FakeSyncAdapter(sessionOf(CONNECTED), scriptFile).status(),
+    ).resolves.toMatchObject({ played: { upload: null } });
+  });
+
+  it.each([
+    ["is missing", null],
+    ["is not JSON", "{"],
+    ["does not describe an upload", JSON.stringify({ upload: "half" })],
+  ])("plays nothing when its script %s", async (_name, text) => {
+    if (text !== null) {
+      await writeFile(scriptFile, text);
+    }
+
+    await expect(
+      new FakeSyncAdapter(sessionOf(CONNECTED), scriptFile).status(),
+    ).resolves.toEqual({
+      connected: true,
+      link: "reachable",
+      compatible: true,
+      played: null,
+    });
+  });
+});

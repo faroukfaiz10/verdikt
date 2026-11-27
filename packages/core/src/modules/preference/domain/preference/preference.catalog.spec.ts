@@ -1,0 +1,183 @@
+import { VersionedJsonException } from "@repo/core/libs/exceptions/exception";
+import {
+  isPreferenceName,
+  PREFERENCE_CATALOG,
+  PREFERENCE_NAMES,
+} from "@repo/core/modules/preference/domain/preference/preference.catalog";
+import { describe, expect, it } from "vitest";
+import { ZodError } from "zod";
+
+describe("PREFERENCE_CATALOG", () => {
+  it("lists the theme, System by default, the Open in list, empty by default, the first launch, pending by default, the local identity, none until minted, and the organisation identity, none until attached", () => {
+    expect(PREFERENCE_NAMES).toEqual([
+      "theme",
+      "openIn",
+      "firstLaunch",
+      "localIdentity",
+      "organisationIdentity",
+      "lastRepo",
+      "model",
+      "effort",
+      "permissionMode",
+      "fastMode",
+    ]);
+    expect(PREFERENCE_CATALOG.localIdentity.defaultValue).toBeNull();
+    expect(PREFERENCE_CATALOG.organisationIdentity.defaultValue).toBeNull();
+    expect(PREFERENCE_CATALOG.theme.defaultValue).toBe("system");
+    expect(PREFERENCE_CATALOG.openIn.defaultValue).toEqual([]);
+    expect(PREFERENCE_CATALOG.firstLaunch.defaultValue).toBe("pending");
+  });
+
+  it("stores a first launch that is done, and refuses any other value", () => {
+    const stored = PREFERENCE_CATALOG.firstLaunch.encode("done");
+
+    expect(PREFERENCE_CATALOG.firstLaunch.decode(stored)).toBe("done");
+    expect(PREFERENCE_CATALOG.firstLaunch.isDefault("pending")).toBe(true);
+    expect(() =>
+      PREFERENCE_CATALOG.firstLaunch.decode('{"v":1,"value":"later"}'),
+    ).toThrow(VersionedJsonException);
+  });
+
+  it("stores the Open in list, apps and commands, and reads it back", () => {
+    const list = [
+      { kind: "command", id: "c1", name: "tmux", command: "tmux -c {path}" },
+      { kind: "app", id: "zed", hidden: true },
+    ] as const;
+
+    const stored = PREFERENCE_CATALOG.openIn.encode(list);
+
+    expect(PREFERENCE_CATALOG.openIn.decode(stored)).toEqual(list);
+    expect(PREFERENCE_CATALOG.openIn.isDefault([])).toBe(true);
+    expect(PREFERENCE_CATALOG.openIn.isDefault(list)).toBe(false);
+  });
+
+  it("refuses a stored command without its command", () => {
+    expect(() =>
+      PREFERENCE_CATALOG.openIn.decode(
+        '{"v":1,"value":[{"kind":"command","id":"c1","name":"tmux","command":""}]}',
+      ),
+    ).toThrow(VersionedJsonException);
+  });
+
+  it("stores a local identity of two UUIDs, and refuses one that is not", () => {
+    const identity = {
+      orgId: "0190a3c2-7b1e-7c00-8000-000000000001",
+      owner: "0190a3c2-7b1e-7c00-8000-000000000002",
+    };
+
+    const stored = PREFERENCE_CATALOG.localIdentity.encode(identity);
+
+    expect(PREFERENCE_CATALOG.localIdentity.decode(stored)).toEqual(identity);
+    expect(PREFERENCE_CATALOG.localIdentity.isDefault(null)).toBe(true);
+    expect(() =>
+      PREFERENCE_CATALOG.localIdentity.decode(
+        '{"v":1,"value":{"orgId":"org","owner":"me"}}',
+      ),
+    ).toThrow(VersionedJsonException);
+  });
+
+  it("chooses no last repo, Opus, a high effort and the user's own Claude Code settings until the user picks", () => {
+    expect(PREFERENCE_CATALOG.lastRepo.defaultValue).toBeNull();
+    expect(PREFERENCE_CATALOG.model.defaultValue).toBe("opus");
+    expect(PREFERENCE_CATALOG.effort.defaultValue).toBe("high");
+    expect(PREFERENCE_CATALOG.permissionMode.defaultValue).toBe("own");
+    expect(PREFERENCE_CATALOG.fastMode.defaultValue).toBe(false);
+  });
+
+  it("stores the last repo, the model, the effort, the permission mode and the fast mode, and reads them back", () => {
+    const repo = "0190a3c2-7b1e-7c00-8000-0000000000aa";
+
+    expect(
+      PREFERENCE_CATALOG.lastRepo.decode(
+        PREFERENCE_CATALOG.lastRepo.encode(repo),
+      ),
+    ).toBe(repo);
+    expect(
+      PREFERENCE_CATALOG.model.decode(PREFERENCE_CATALOG.model.encode("haiku")),
+    ).toBe("haiku");
+    expect(
+      PREFERENCE_CATALOG.effort.decode(PREFERENCE_CATALOG.effort.encode("max")),
+    ).toBe("max");
+    expect(
+      PREFERENCE_CATALOG.permissionMode.decode(
+        PREFERENCE_CATALOG.permissionMode.encode("accept-edits"),
+      ),
+    ).toBe("accept-edits");
+    expect(
+      PREFERENCE_CATALOG.fastMode.decode(
+        PREFERENCE_CATALOG.fastMode.encode(true),
+      ),
+    ).toBe(true);
+    expect(PREFERENCE_CATALOG.fastMode.isDefault(false)).toBe(true);
+  });
+
+  it("keeps any model id Claude Code takes, an alias, a variant or a full name, trimmed", () => {
+    for (const model of [
+      "fable",
+      "opus[1m]",
+      "opusplan",
+      "claude-opus-5-5",
+      "us.anthropic.claude-sonnet-5-5-v1:0",
+      "claude-haiku-5@20261001",
+    ]) {
+      expect(
+        PREFERENCE_CATALOG.model.decode(PREFERENCE_CATALOG.model.encode(model)),
+      ).toBe(model);
+    }
+    expect(PREFERENCE_CATALOG.model.encode("  sonnet ")).toBe(
+      '{"v":1,"value":"sonnet"}',
+    );
+    expect(
+      PREFERENCE_CATALOG.effort.decode(
+        PREFERENCE_CATALOG.effort.encode("xhigh"),
+      ),
+    ).toBe("xhigh");
+  });
+
+  it("refuses a model id that is empty, too long, starts like a flag or holds a blank", () => {
+    for (const model of ["", "   ", "x".repeat(201), "--resume", "opus 1m"]) {
+      expect(() => PREFERENCE_CATALOG.model.encode(model)).toThrow(ZodError);
+      expect(() =>
+        PREFERENCE_CATALOG.model.decode(JSON.stringify({ v: 1, value: model })),
+      ).toThrow(VersionedJsonException);
+    }
+    expect(PREFERENCE_CATALOG.model.encode("x".repeat(200))).toContain("x");
+  });
+
+  it("refuses a stored last repo, effort, permission mode or fast mode it does not know", () => {
+    for (const [name, stored] of [
+      ["lastRepo", '{"v":1,"value":"platform"}'],
+      ["effort", '{"v":1,"value":"extreme"}'],
+      ["permissionMode", '{"v":1,"value":"bypass"}'],
+      ["fastMode", '{"v":1,"value":"on"}'],
+    ] as const) {
+      expect(() => PREFERENCE_CATALOG[name].decode(stored)).toThrow(
+        VersionedJsonException,
+      );
+    }
+  });
+
+  it("stores a theme in a versioned envelope and reads it back", () => {
+    const stored = PREFERENCE_CATALOG.theme.encode("dark");
+
+    expect(stored).toBe('{"v":1,"value":"dark"}');
+    expect(PREFERENCE_CATALOG.theme.decode(stored)).toBe("dark");
+  });
+
+  it("refuses a stored theme that is not one of the three", () => {
+    expect(() =>
+      PREFERENCE_CATALOG.theme.decode('{"v":1,"value":"sepia"}'),
+    ).toThrow(VersionedJsonException);
+  });
+
+  it("tells the default apart from a chosen value", () => {
+    expect(PREFERENCE_CATALOG.theme.isDefault("system")).toBe(true);
+    expect(PREFERENCE_CATALOG.theme.isDefault("light")).toBe(false);
+  });
+
+  it("knows a preference by its name, and nothing else", () => {
+    expect(isPreferenceName("theme")).toBe(true);
+    expect(isPreferenceName("fontSize")).toBe(false);
+    expect(isPreferenceName("toString")).toBe(false);
+  });
+});

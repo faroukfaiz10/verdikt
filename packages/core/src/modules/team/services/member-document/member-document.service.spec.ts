@@ -1,0 +1,580 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
+import {
+  MEMBER_DOCUMENT_COPIES,
+  type MemberDocumentCopiesPort,
+} from "@repo/core/modules/team/adapters/member-document-copies/member-document-copies.port";
+import { NodeMemberDocumentCopiesAdapter } from "@repo/core/modules/team/adapters/member-document-copies/node-member-document-copies.adapter";
+import {
+  MEMBER_DOCUMENT_COPY_REPOSITORY,
+  type MemberDocumentCopyRepositoryPort,
+} from "@repo/core/modules/team/database/member-document-copy/member-document-copy.repository.port";
+import { MemberDocumentCopyAggregate } from "@repo/core/modules/team/domain/member-document-copy/member-document-copy.aggregate";
+import { GetBoardQuery } from "@repo/core/modules/team/queries/get-board/get-board.query";
+import { ReadMemberDocumentQuery } from "@repo/core/modules/team/queries/read-member-document/read-member-document.query";
+import type { ReadMemberDocumentResponseDto } from "@repo/core/modules/team/queries/read-member-document/read-member-document.response.dto";
+import { BoardService } from "@repo/core/modules/team/services/board/board.service";
+import { MemberDocumentService } from "@repo/core/modules/team/services/member-document/member-document.service";
+import type { MemberDocumentKeepOutcome } from "@repo/core/modules/team/services/member-document/member-document.types";
+import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
+import {
+  bootTeam,
+  holdBackgroundCopies,
+  connectTeam,
+  pullTheirs,
+  scriptedMember,
+  shelveTheirDocument,
+  TEAM_ME,
+  TEAM_ORG,
+  type TeamBed,
+  THEIR_OWNER,
+  theirDocument,
+  theirTask,
+  theirTaskId,
+} from "@repo/core/test-utils/team-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const PLAN = "# Ship the sync\n\nThe server keeps every member's documents.\n";
+
+const NEW_PLAN = "# Ship the sync\n\nThe server keeps every document.\n";
+
+const EDITED = "2026-11-03T09:00:00.000Z";
+
+const EDITED_AGAIN = "2026-11-04T09:00:00.000Z";
+
+const FIVE_MIB = 5 * 1024 * 1024;
+
+const PLAN_PLACE = {
+  orgId: TEAM_ORG,
+  taskId: theirTaskId(1),
+  file: "repo/plan.md",
+};
+
+const TASK_FOLDER_PLAN = `.verdikt/tasks/${theirTaskId(1)}/plan.md`;
+
+function bytesOf(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+function hashOf(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+interface Reading {
+  bed: TeamBed;
+  read: (
+    taskId: string,
+    path?: string,
+  ) => Promise<ReadMemberDocumentResponseDto | null>;
+  goOffline: () => Promise<void>;
+  pullShelved: (
+    text: string,
+    change?: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
+}
+
+function readingOf(bed: TeamBed): Reading {
+  return {
+    bed,
+    read: (taskId, path = "plan.md") =>
+      bed.queries.execute(new ReadMemberDocumentQuery({ taskId, path })),
+    goOffline: () =>
+      bed.script(
+        [
+          ...scriptedMember(TEAM_ME, "Alex"),
+          ...scriptedMember(THEIR_OWNER, "Grace"),
+        ],
+        "unreachable",
+      ),
+    pullShelved: async (text, change = {}) => {
+      const document = {
+        ...(await shelveTheirDocument(bed, { index: 1, text })),
+        ...change,
+      };
+      await pullTheirs(bed, { tasks: [theirTask(1)], documents: [document] });
+      return document;
+    },
+  };
+}
+
+describe("MemberDocumentService, through the read member document query", () => {
+  let directory: string;
+  let bed: TeamBed;
+  let copies: MemberDocumentCopiesPort;
+  let copyRows: MemberDocumentCopyRepositoryPort;
+  let reading: Reading;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-member-document-"));
+    bed = await bootTeam({ directory });
+    holdBackgroundCopies(bed.module);
+    copies = bed.module.get<symbol, MemberDocumentCopiesPort>(
+      MEMBER_DOCUMENT_COPIES,
+    );
+    copyRows = bed.module.get<symbol, MemberDocumentCopyRepositoryPort>(
+      MEMBER_DOCUMENT_COPY_REPOSITORY,
+    );
+    reading = readingOf(bed);
+    await connectTeam(bed);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await bed.module.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  function pathOf(path = "plan.md"): Promise<string | null> {
+    return bed.module
+      .get(MemberDocumentService)
+      .pathOf({ taskId: theirTaskId(1), path });
+  }
+
+  it("reads a cold document from the server once, keeps it as a copy, then reads the copy", async () => {
+    await reading.pullShelved(PLAN);
+    const reads = vi.spyOn(bed.server, "readDocument");
+
+    const cold = await reading.read(theirTaskId(1));
+    const warm = await reading.read(theirTaskId(1));
+
+    expect(cold).toEqual({
+      kind: "markdown",
+      size: bytesOf(PLAN).length,
+      modifiedAt: EDITED,
+      content: PLAN,
+      fingerprint: hashOf(bytesOf(PLAN)),
+      tooLarge: false,
+    });
+    expect(warm).toEqual(cold);
+    expect(reads).toHaveBeenCalledTimes(1);
+    await expect(copies.read(PLAN_PLACE)).resolves.toEqual(bytesOf(PLAN));
+  });
+
+  it("keeps a document added to the repository under repo/ and its path", async () => {
+    await reading.pullShelved(PLAN, { path: "docs/notes.md" });
+
+    await reading.read(theirTaskId(1), "docs/notes.md");
+
+    await expect(
+      copies.read({ ...PLAN_PLACE, file: "repo/docs/notes.md" }),
+    ).resolves.toEqual(bytesOf(PLAN));
+  });
+
+  it("reads one document asked twice at once from the server once", async () => {
+    await reading.pullShelved(PLAN);
+    const reads = vi.spyOn(bed.server, "readDocument");
+    const writes = vi.spyOn(copies, "write");
+
+    const [one, other] = await Promise.all([
+      reading.read(theirTaskId(1)),
+      reading.read(theirTaskId(1)),
+    ]);
+
+    expect(one).toMatchObject({ content: PLAN });
+    expect(other).toEqual(one);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads again from the server and writes over its copy when the document changed", async () => {
+    await reading.pullShelved(PLAN);
+    await reading.read(theirTaskId(1));
+    const reads = vi.spyOn(bed.server, "readDocument");
+
+    await reading.pullShelved(NEW_PLAN, { updatedAt: EDITED_AGAIN });
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: NEW_PLAN,
+    });
+    expect(reads).toHaveBeenCalledTimes(1);
+    await expect(copies.read(PLAN_PLACE)).resolves.toEqual(bytesOf(NEW_PLAN));
+  });
+
+  it("reads again from the server a copy that was damaged, and writes it back", async () => {
+    await reading.pullShelved(PLAN);
+    await reading.read(theirTaskId(1));
+    await copies.write(PLAN_PLACE, bytesOf("# Ship the s"));
+    const reads = vi.spyOn(bed.server, "readDocument");
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: PLAN,
+    });
+    expect(reads).toHaveBeenCalledTimes(1);
+    await expect(copies.read(PLAN_PLACE)).resolves.toEqual(bytesOf(PLAN));
+  });
+
+  it("reads again from the server a copy that was removed from the disk", async () => {
+    await reading.pullShelved(PLAN);
+    await reading.read(theirTaskId(1));
+    await copies.removeTask(PLAN_PLACE);
+    const reads = vi.spyOn(bed.server, "readDocument");
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: PLAN,
+    });
+    expect(reads).toHaveBeenCalledTimes(1);
+    await expect(copies.read(PLAN_PLACE)).resolves.toEqual(bytesOf(PLAN));
+  });
+
+  it("reads from the server a document whose copy cannot be read", async () => {
+    await reading.pullShelved(PLAN);
+    await reading.read(theirTaskId(1));
+    vi.spyOn(copies, "read").mockRejectedValue(
+      Object.assign(new Error("permission denied"), { code: "EACCES" }),
+    );
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: PLAN,
+    });
+  });
+
+  it("reads a copied document while the server cannot be reached", async () => {
+    await reading.pullShelved(PLAN);
+    const online = await reading.read(theirTaskId(1));
+
+    await reading.goOffline();
+
+    await expect(reading.read(theirTaskId(1))).resolves.toEqual(online);
+  });
+
+  it("refuses with TEAM.DOCUMENT_UNAVAILABLE a document neither copied nor readable on the server", async () => {
+    await reading.pullShelved(PLAN);
+    await reading.goOffline();
+
+    await expect(reading.read(theirTaskId(1))).rejects.toMatchObject({
+      code: "TEAM.DOCUMENT_UNAVAILABLE",
+    });
+    await expect(pathOf()).resolves.toBeNull();
+  });
+
+  it("refuses content that does not match the row's hash, and writes none of it", async () => {
+    await reading.pullShelved(PLAN, {
+      contentHash: hashOf(bytesOf("# Another plan\n")),
+    });
+
+    await expect(reading.read(theirTaskId(1))).rejects.toMatchObject({
+      code: "TEAM.DOCUMENT_UNAVAILABLE",
+    });
+    await expect(pathOf()).resolves.toBeNull();
+    await expect(copies.kept()).resolves.toEqual([]);
+    await expect(copyRows.findAll()).resolves.toEqual([]);
+  });
+
+  async function keep(): Promise<MemberDocumentKeepOutcome> {
+    const detail = await bed.module.get(BoardService).task(theirTaskId(1));
+    const document = detail?.documents[0];
+    if (document === undefined) {
+      throw new Error("the pulled document is missing");
+    }
+    return bed.module
+      .get(MemberDocumentService)
+      .keep({ orgId: TEAM_ORG, taskId: theirTaskId(1), document });
+  }
+
+  it("answers kept once a document is copied, and kept again without asking the server", async () => {
+    await reading.pullShelved(PLAN);
+
+    await expect(keep()).resolves.toBe("kept");
+    const reads = vi.spyOn(bed.server, "readDocument");
+    await expect(keep()).resolves.toBe("kept");
+
+    expect(reads).not.toHaveBeenCalled();
+  });
+
+  it("answers skipped for a document gone from the server or whose content does not match", async () => {
+    await reading.pullShelved(PLAN, {
+      contentHash: hashOf(bytesOf("# Another plan\n")),
+    });
+
+    await expect(keep()).resolves.toBe("skipped");
+  });
+
+  it("answers write-failed when this Mac refuses to write the copy, and keeps no row", async () => {
+    await reading.pullShelved(PLAN);
+    vi.spyOn(copies, "write").mockRejectedValue(
+      Object.assign(new Error("no space left on device"), { code: "ENOSPC" }),
+    );
+
+    await expect(keep()).resolves.toBe("write-failed");
+    await expect(copyRows.findAll()).resolves.toEqual([]);
+  });
+
+  it("answers skipped when this Mac cannot hold a copy under the document's path, and keeps no row", async () => {
+    await reading.pullShelved(PLAN);
+    vi.spyOn(copies, "write").mockRejectedValue(
+      new ArgumentInvalidException("the name is too long"),
+    );
+
+    await expect(keep()).resolves.toBe("skipped");
+    await expect(copyRows.findAll()).resolves.toEqual([]);
+    expect(bed.logger.messages("warn")).toEqual([
+      "a member document could not be copied to this Mac",
+    ]);
+  });
+
+  it("reads a document of an archived task from the server each time, and keeps no copy of it", async () => {
+    await reading.pullShelved(PLAN);
+    await pullTheirs(bed, {
+      tasks: [
+        theirTask(1, { archivedAt: EDITED_AGAIN, updatedAt: EDITED_AGAIN }),
+      ],
+    });
+    const reads = vi.spyOn(bed.server, "readDocument");
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: PLAN,
+    });
+    await expect(pathOf()).resolves.toBeNull();
+
+    expect(reads).toHaveBeenCalledTimes(1);
+    await expect(copies.kept()).resolves.toEqual([]);
+    await expect(copyRows.findAll()).resolves.toEqual([]);
+  });
+
+  it("gives the path of a document's copy, and copies it first when it has none", async () => {
+    await reading.pullShelved(PLAN);
+
+    await expect(pathOf()).resolves.toBe(
+      `/fake/shared-documents/${TEAM_ORG}/${theirTaskId(1)}/repo/plan.md`,
+    );
+    await expect(pathOf("design.md")).resolves.toBeNull();
+  });
+
+  it("gives no path when the copy could not be written", async () => {
+    await reading.pullShelved(PLAN);
+    vi.spyOn(copies, "write").mockRejectedValue(new Error("the disk is full"));
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: PLAN,
+    });
+    await expect(pathOf()).resolves.toBeNull();
+  });
+
+  function holdNextServerRead(): {
+    asked: () => boolean;
+    release: () => void;
+  } {
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    const readDocument = bed.server.readDocument.bind(bed.server);
+    const reads = vi
+      .spyOn(bed.server, "readDocument")
+      .mockImplementationOnce(async (...args) => {
+        const answer = await readDocument(...args);
+        await gate;
+        return answer;
+      });
+    return { asked: () => reads.mock.calls.length > 0, release };
+  }
+
+  it("never writes an older content over the copy of a newer one", async () => {
+    await reading.pullShelved(PLAN);
+    const held = holdNextServerRead();
+    const older = reading.read(theirTaskId(1));
+    await vi.waitFor(() => {
+      expect(held.asked()).toBe(true);
+    });
+
+    await reading.pullShelved(NEW_PLAN, { updatedAt: EDITED_AGAIN });
+    await reading.read(theirTaskId(1));
+    held.release();
+
+    await expect(older).resolves.toMatchObject({ content: PLAN });
+    await expect(copies.read(PLAN_PLACE)).resolves.toEqual(bytesOf(NEW_PLAN));
+    expect(
+      (await copyRows.findAll()).map(({ contentHash }) => contentHash),
+    ).toEqual([hashOf(bytesOf(NEW_PLAN))]);
+  });
+
+  it.each([
+    ["archived", { archivedAt: EDITED_AGAIN, updatedAt: EDITED_AGAIN }],
+    ["deleted", { deletedAt: EDITED_AGAIN, updatedAt: EDITED_AGAIN }],
+  ])(
+    "leaves no copy of a document whose task was %s while it was read",
+    async (_name, change) => {
+      await reading.pullShelved(PLAN);
+      const held = holdNextServerRead();
+      const read = reading.read(theirTaskId(1));
+      await vi.waitFor(() => {
+        expect(held.asked()).toBe(true);
+      });
+
+      await pullTheirs(bed, { tasks: [theirTask(1, change)] });
+      held.release();
+
+      await expect(read).resolves.toMatchObject({ content: PLAN });
+      await expect(copies.read(PLAN_PLACE)).resolves.toBeNull();
+      await expect(copyRows.findAll()).resolves.toEqual([]);
+    },
+  );
+
+  it("takes back the copy it wrote when the task was archived while it wrote it", async () => {
+    await reading.pullShelved(PLAN);
+    const write = copies.write.bind(copies);
+    vi.spyOn(copies, "write").mockImplementationOnce(async (place, bytes) => {
+      await write(place, bytes);
+      await pullTheirs(bed, {
+        tasks: [
+          theirTask(1, { archivedAt: EDITED_AGAIN, updatedAt: EDITED_AGAIN }),
+        ],
+      });
+    });
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      content: PLAN,
+    });
+    await expect(copies.read(PLAN_PLACE)).resolves.toBeNull();
+    await expect(copyRows.findAll()).resolves.toEqual([]);
+  });
+
+  it("answers null for a path the task does not hold, a task it does not know, or a document gone from the server", async () => {
+    await reading.pullShelved(PLAN);
+    await pullTheirs(bed, {
+      tasks: [],
+      documents: [
+        theirDocument(2, {
+          path: "notes.md",
+          contentHash: hashOf(bytesOf("# Notes\n")),
+        }),
+      ],
+    });
+
+    await expect(reading.read(theirTaskId(1), "design.md")).resolves.toBeNull();
+    await expect(reading.read(theirTaskId(9))).resolves.toBeNull();
+    await expect(reading.read(theirTaskId(1), "notes.md")).resolves.toBeNull();
+  });
+
+  it("lets a server refusal other than unreachable or signed out pass with its own code", async () => {
+    await reading.pullShelved(PLAN);
+    vi.spyOn(bed.server, "readDocument").mockRejectedValue(
+      new Error("the answer could not be parsed"),
+    );
+
+    await expect(reading.read(theirTaskId(1))).rejects.toThrow(
+      "the answer could not be parsed",
+    );
+  });
+
+  it("answers a content larger than 5 MiB as too large, as the worktree reader does", async () => {
+    const bytes = bytesOf("a".repeat(FIVE_MIB + 1));
+    await pullTheirs(bed, {
+      tasks: [theirTask(1)],
+      documents: [
+        theirDocument(1, { contentHash: hashOf(bytes), size: bytes.length }),
+      ],
+    });
+    await copies.write(PLAN_PLACE, bytes);
+    await copyRows.save(
+      MemberDocumentCopyAggregate.keep({
+        orgId: TEAM_ORG,
+        taskId: theirTaskId(1),
+        path: "plan.md",
+        contentHash: hashOf(bytes),
+        at: new Date(EDITED),
+      }),
+    );
+
+    await expect(reading.read(theirTaskId(1))).resolves.toMatchObject({
+      kind: "markdown",
+      size: bytes.length,
+      content: null,
+      tooLarge: true,
+    });
+  });
+});
+
+describe("MemberDocumentService, on the disk of this Mac", () => {
+  let directory: string;
+  let root: string;
+  let bed: TeamBed;
+  let reading: Reading;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-member-document-"));
+    root = join(directory, "shared-documents");
+    bed = await bootTeam({
+      directory,
+      overrides: [
+        {
+          provide: MEMBER_DOCUMENT_COPIES,
+          useValue: new NodeMemberDocumentCopiesAdapter({
+            root,
+            legacyFolder: join(directory, "member-documents"),
+            logger: new FakeLoggerAdapter(),
+          }),
+        },
+      ],
+    });
+    holdBackgroundCopies(bed.module);
+    reading = readingOf(bed);
+    await connectTeam(bed);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await bed.module.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("writes a read document of the task folder as a read-only file under its own name, and reads it offline", async () => {
+    await reading.pullShelved(PLAN, { path: TASK_FOLDER_PLAN });
+    await reading.read(theirTaskId(1), TASK_FOLDER_PLAN);
+    const file = join(root, TEAM_ORG, theirTaskId(1), "plan.md");
+
+    await expect(readFile(file, "utf8")).resolves.toBe(PLAN);
+    expect((await stat(file)).mode & 0o777).toBe(0o444);
+    await expect(
+      readdir(join(root, TEAM_ORG, theirTaskId(1))),
+    ).resolves.toEqual(["plan.md"]);
+    await expect(
+      bed.module
+        .get(MemberDocumentService)
+        .pathOf({ taskId: theirTaskId(1), path: TASK_FOLDER_PLAN }),
+    ).resolves.toBe(file);
+
+    await reading.goOffline();
+    const reads = vi.spyOn(bed.server, "readDocument");
+
+    await expect(
+      reading.read(theirTaskId(1), TASK_FOLDER_PLAN),
+    ).resolves.toMatchObject({ content: PLAN });
+    expect(reads).not.toHaveBeenCalled();
+  });
+});
+
+describe("MemberDocumentService, on the fake team catalog", () => {
+  let directory: string;
+  let bed: TeamBed;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-member-document-"));
+    bed = await bootTeam({ directory, env: { VERDIKT_FAKE_TEAM: "20" } });
+    holdBackgroundCopies(bed.module);
+    await connectTeam(bed);
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("reads the fixed text of a catalog document, without the server", async () => {
+    const reads = vi.spyOn(bed.server, "readDocument");
+    const { cards } = await bed.queries.execute(new GetBoardQuery());
+    const [card] = cards;
+
+    const plan = await bed.queries.execute(
+      new ReadMemberDocumentQuery({
+        taskId: card?.taskId ?? "",
+        path: "plan.md",
+      }),
+    );
+
+    expect(plan).toMatchObject({ kind: "markdown", tooLarge: false });
+    expect(plan?.content).toMatch(/^# Plan\n/);
+    expect(reads).not.toHaveBeenCalled();
+  });
+});

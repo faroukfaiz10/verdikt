@@ -1,0 +1,246 @@
+import { randomUUID } from "node:crypto";
+
+import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
+import { EventBus } from "@nestjs/cqrs";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import {
+  DOCUMENT_REPOSITORY,
+  type DocumentRepositoryPort,
+} from "@repo/core/modules/document/database/document/document.repository.port";
+import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
+import { DocumentAggregate } from "@repo/core/modules/document/domain/document/document.aggregate";
+import type {
+  DocumentReadInput,
+  DocumentUploadScope,
+} from "@repo/core/modules/document/domain/document/document.types";
+import { ShareableDocumentDomainService } from "@repo/core/modules/document/domain/services/shareable-document/shareable-document.domain-service";
+import {
+  type DocumentFileStamp,
+  DocumentFilesService,
+} from "@repo/core/modules/document/services/document-files/document-files.service";
+import { DocumentOutboxService } from "@repo/core/modules/document/services/document-outbox/document-outbox.service";
+import {
+  DocumentSourceService,
+  type DocumentSourceFile,
+} from "@repo/core/modules/document/services/document-source/document-source.service";
+import {
+  type TaskFolderSignalHandler,
+  TaskFolderSignalService,
+} from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  PreferenceService,
+  type WriteIdentity,
+} from "@repo/core/modules/preference/preference.service";
+import {
+  type ShareableTask,
+  TaskService,
+} from "@repo/core/modules/task/task.service";
+
+const INVENTORY_BATCH = 20;
+
+interface TaskScan {
+  task: ShareableTask;
+  identity: WriteIdentity;
+  at: Date;
+}
+
+interface FileScan {
+  file: DocumentSourceFile;
+  known: DocumentFileStamp | null;
+  document: DocumentAggregate | null;
+  scan: TaskScan;
+}
+
+interface FileOutcome {
+  stamp: DocumentFileStamp;
+  write: DocumentAggregate | null;
+}
+
+@Injectable()
+export class DocumentScanService
+  implements TaskFolderSignalHandler, OnModuleInit
+{
+  private readonly logger: LoggerPort;
+
+  public constructor(
+    private readonly source: DocumentSourceService,
+    @Inject(DOCUMENT_REPOSITORY)
+    private readonly documents: DocumentRepositoryPort,
+    private readonly files: DocumentFilesService,
+    private readonly outbox: DocumentOutboxService,
+    private readonly tasks: TaskService,
+    private readonly preferences: PreferenceService,
+    private readonly clock: ClockService,
+    private readonly events: EventBus,
+    private readonly signals: TaskFolderSignalService,
+    private readonly shareable: ShareableDocumentDomainService,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "document" });
+  }
+
+  public onModuleInit(): void {
+    this.signals.handle(this);
+  }
+
+  public async rescan(taskId: string): Promise<void> {
+    try {
+      await this.scan(taskId);
+    } catch (error) {
+      this.logger.error("the documents of a task could not be scanned", {
+        err: error,
+      });
+    }
+  }
+
+  public turnOff(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  public async scan(taskId: string): Promise<void> {
+    if ((await this.outbox.target()) === null) {
+      return;
+    }
+    const archived = await this.tasks.isArchived(taskId);
+    await this.scanTask({ taskId, archived }, true);
+  }
+
+  public async inventory(scope: DocumentUploadScope): Promise<number> {
+    const shareable = await this.tasks.shareable();
+    for (let start = 0; start < shareable.length; start += INVENTORY_BATCH) {
+      const batch = shareable.slice(start, start + INVENTORY_BATCH);
+      await Promise.all(batch.map((task) => this.scanTask(task, false)));
+    }
+    return this.outbox.uploadCount(scope);
+  }
+
+  public async recheck(ids: readonly string[]): Promise<void> {
+    const found = await this.documents.findByIds(ids);
+    const taskIds = new Set(found.map((document) => document.taskId));
+    for (const taskId of taskIds) {
+      await this.scan(taskId);
+    }
+  }
+
+  public refuse({ taskId, path }: DocumentReadInput): Promise<void> {
+    return this.files.refuse(taskId, path);
+  }
+
+  public async forget(ids: readonly string[]): Promise<void> {
+    const found = await this.documents.findByIds(ids);
+    for (const taskId of new Set(found.map((document) => document.taskId))) {
+      await this.files.forget(
+        taskId,
+        found
+          .filter((document) => document.taskId === taskId)
+          .map(({ path }) => path),
+      );
+    }
+  }
+
+  private async scanTask(task: ShareableTask, queued: boolean): Promise<void> {
+    const files = await this.source.files(task);
+    if (files === null) {
+      return;
+    }
+    const at = this.clock.now();
+    const identity = await this.preferences.writeIdentity(at);
+    const scan = { task, identity, at };
+    const [stamps, documents] = await Promise.all([
+      this.files.stampsOf(task.taskId),
+      this.documents.findByTask(task.taskId),
+    ]);
+    const byPath = new Map(
+      documents.map((document) => [document.path, document]),
+    );
+    const outcomes: FileOutcome[] = [];
+    for (const file of files) {
+      const known = stamps.get(file.path) ?? null;
+      if (known?.stamp === file.stamp) {
+        continue;
+      }
+      const outcome = await this.scanFile({
+        file,
+        known,
+        document: byPath.get(file.path) ?? null,
+        scan,
+      });
+      if (outcome !== null) {
+        outcomes.push(outcome);
+      }
+    }
+    const kept = new Set(files.map((file) => file.path));
+    const gone = documents.filter(
+      (document) => !document.deleted && !kept.has(document.path),
+    );
+    for (const document of gone) {
+      document.remove({ identity, at });
+    }
+    const writes = [
+      ...outcomes.flatMap(({ write }) => (write === null ? [] : [write])),
+      ...gone,
+    ];
+    await (queued
+      ? this.documents.save(writes)
+      : this.documents.saveUnqueued(writes));
+    await this.files.stamp(
+      task.taskId,
+      outcomes.map(({ stamp }) => stamp),
+    );
+    await this.files.forget(
+      task.taskId,
+      [...stamps.keys()].filter((path) => !kept.has(path)),
+    );
+    if (writes.length > 0) {
+      this.events.publish(new DocumentSavedEvent(task.taskId));
+    }
+  }
+
+  private async scanFile({
+    file,
+    known,
+    document,
+    scan: { task, identity, at },
+  }: FileScan): Promise<FileOutcome | null> {
+    const maxBytes = this.shareable.maxBytesOf(file.path);
+    if (maxBytes === null) {
+      return null;
+    }
+    const read = await this.source.read({
+      taskId: task.taskId,
+      path: file.path,
+      maxBytes,
+    });
+    if (read === null) {
+      return null;
+    }
+    const stamp = { path: file.path, stamp: read.stamp };
+    const content = read.complete
+      ? await this.shareable.contentOf(file.path, read.bytes)
+      : null;
+    if (content === null) {
+      return { stamp: { ...stamp, state: "refused" }, write: null };
+    }
+    const tracked: DocumentFileStamp = { ...stamp, state: "tracked" };
+    if (document === null) {
+      return {
+        stamp: tracked,
+        write: DocumentAggregate.create({
+          id: randomUUID(),
+          taskId: task.taskId,
+          path: file.path,
+          ...content,
+          identity,
+          at,
+        }),
+      };
+    }
+    if (document.holds(content.contentHash) && known?.state === "tracked") {
+      return { stamp: tracked, write: null };
+    }
+    document.write(content, { identity, at });
+    return { stamp: tracked, write: document };
+  }
+}

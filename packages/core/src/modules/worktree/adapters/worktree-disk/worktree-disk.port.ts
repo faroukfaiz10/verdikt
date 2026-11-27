@@ -1,0 +1,129 @@
+import type { RemovalFacts } from "@repo/core/modules/worktree/domain/worktree/worktree.types";
+
+export const WORKTREE_DISK_PORT = Symbol("WORKTREE_DISK_PORT");
+
+export interface TaskFileInput {
+  worktree: string;
+  slug: string;
+  prompt: string;
+}
+
+export const INITIAL_PROMPT_FILE = "task.md";
+
+export interface TaskFolderInput {
+  worktree: string;
+  slug: string;
+  keep: (name: string) => boolean;
+  headBytes: number;
+}
+
+export interface TaskFolderNamesInput {
+  worktree: string;
+  slug: string;
+}
+
+export interface TaskFolderHead {
+  name: string;
+  head: string;
+  modifiedAt: Date;
+}
+
+export interface WorktreeFileInput {
+  worktree: string;
+  path: string;
+  maxBytes: number;
+  sniffBytes: number;
+}
+
+export interface WorktreeFileBytes {
+  size: number;
+  modifiedAt: Date;
+  bytes: Uint8Array;
+  complete: boolean;
+}
+
+export interface WorktreeProbeInput {
+  worktree: string;
+  paths: readonly string[];
+  sniffBytes: number;
+}
+
+export interface WorktreeResolveInput {
+  worktree: string;
+  path: string;
+}
+
+export type FolderPresence = "present" | "missing" | "unknown";
+
+export interface RemovalFactsInput {
+  path: string;
+  repoRoot: string;
+}
+
+export interface KeepDocumentsInput {
+  worktree: string;
+  taskId: string;
+  paths: readonly string[];
+}
+
+export type SkippedReason = "missing" | "outside" | "unreadable";
+
+export interface SkippedDocument {
+  path: string;
+  reason: SkippedReason;
+}
+
+export interface KeptDocuments {
+  kept: string[];
+  skipped: SkippedDocument[];
+}
+
+export interface KeptDocumentReadInput {
+  taskId: string;
+  path: string;
+  maxBytes: number;
+}
+
+export interface PutBackDocumentsInput {
+  worktree: string;
+  taskId: string;
+}
+
+export interface PutBackDocuments {
+  putBack: string[];
+  alreadyThere: string[];
+}
+
+export interface PutBackFile {
+  path: string;
+  content: Uint8Array;
+}
+
+export interface PutBackFilesInput {
+  worktree: string;
+  files: readonly PutBackFile[];
+}
+
+export interface WorktreeDiskPort {
+  worktreesFolder(): string;
+  osUserName(): string | null;
+  folders(path: string): Promise<string[]>;
+  writeTaskFile(input: TaskFileInput): Promise<void>;
+  restoreTaskFile(input: TaskFileInput): Promise<boolean>;
+  readTaskFolder(input: TaskFolderInput): Promise<TaskFolderHead[]>;
+  taskFolderNames(input: TaskFolderNamesInput): Promise<string[]>;
+  readFile(input: WorktreeFileInput): Promise<WorktreeFileBytes | null>;
+  probeFiles(input: WorktreeProbeInput): Promise<(Uint8Array | null)[]>;
+  resolveFolder(input: WorktreeResolveInput): Promise<string | null>;
+  locateFile(input: WorktreeResolveInput): Promise<string | null>;
+  presence(path: string): Promise<FolderPresence>;
+  realPath(path: string): Promise<string | null>;
+  removalFacts(input: RemovalFactsInput): Promise<RemovalFacts>;
+  keepDocuments(input: KeepDocumentsInput): Promise<KeptDocuments>;
+  keptDocuments(taskId: string): Promise<string[] | null>;
+  readKeptDocument(input: KeptDocumentReadInput): Promise<Uint8Array | null>;
+  putBackDocuments(
+    input: PutBackDocumentsInput,
+  ): Promise<PutBackDocuments | null>;
+  putBackFiles(input: PutBackFilesInput): Promise<PutBackDocuments>;
+}

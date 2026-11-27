@@ -1,0 +1,973 @@
+import type { TestingModule } from "@nestjs/testing";
+import type { ProcessRow } from "@repo/core/libs/process/process-tree";
+import { InMemoryProcessRegistryAdapter } from "@repo/core/modules/process/adapters/process-registry/in-memory-process-registry.adapter";
+import { PROCESS_REGISTRY_PORT } from "@repo/core/modules/process/adapters/process-registry/process-registry.port";
+import { FakeProcessAdapter } from "@repo/core/modules/process/adapters/process/fake-process.adapter";
+import { SysctlProcessTableClient } from "@repo/core/modules/process/adapters/process/sysctl-process-table.client";
+import { FakeWatchdogAdapter } from "@repo/core/modules/process/adapters/watchdog/fake-watchdog.adapter";
+import { WATCHDOG_PORT } from "@repo/core/modules/process/adapters/watchdog/watchdog.port";
+import { CoreProcessModule } from "@repo/core/modules/process/process.module";
+import { ProcessService } from "@repo/core/modules/process/process.service";
+import type { ShellReadResult } from "@repo/core/modules/shell-environment/adapters/shell-environment/shell-environment.port";
+import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
+import {
+  InMemoryDatabaseDialectAdapter,
+  type FakeLoggerAdapter,
+} from "@repo/core/test-utils/fake-adapters";
+import { holdTableReads } from "@repo/core/test-utils/hold-table-reads";
+import {
+  bootProcessService,
+  leftover,
+  PROCESS_TEST_CWD as CWD,
+  registryState as state,
+} from "@repo/core/test-utils/process-testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const INPUT = {
+  owner: { kind: "worktree" as const, id: "task-1" },
+  command: "agent",
+  args: [],
+  cwd: CWD,
+};
+
+const SESSION = { kind: "session" as const, id: "session-1" };
+
+const FIRST_SPAWNED_PID = 5000;
+
+const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
+
+describe("ProcessService", () => {
+  let module: TestingModule;
+  let logger: FakeLoggerAdapter;
+  let port: FakeProcessAdapter;
+  let registry: InMemoryProcessRegistryAdapter;
+  let watchdog: FakeWatchdogAdapter;
+  let service: ProcessService;
+  let shellReads: Promise<ShellReadResult>[] | null = null;
+
+  async function boot(
+    saved: InMemoryProcessRegistryAdapter["state"] = null,
+    prepare: (fake: FakeProcessAdapter) => void = () => {},
+  ): Promise<void> {
+    ({ module, logger, port, registry, watchdog, service } =
+      await bootProcessService({ saved, prepare, shellReads }));
+  }
+
+  function messages(): string[] {
+    return logger.entries.map((entry) => entry.message);
+  }
+
+  function bootReadingShell(reads: Promise<ShellReadResult>[]): Promise<void> {
+    shellReads = reads;
+    return boot();
+  }
+
+  afterEach(async () => {
+    shellReads = null;
+    await service.stopAll();
+    await module.close();
+  });
+
+  describe("the environment of a started process", () => {
+    it("is not started before the shell has answered", async () => {
+      const answer = Promise.withResolvers<ShellReadResult>();
+      await bootReadingShell([answer.promise]);
+
+      const starting = service.start(INPUT);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(port.spawned).toEqual([]);
+
+      answer.resolve({
+        ok: true,
+        env: { PATH: "/shell/bin", CLAUDE_CODE_OAUTH_TOKEN: "token" },
+      });
+      const started = await starting;
+
+      expect(port.spawned[0]?.env).toMatchObject({
+        CLAUDE_CODE_OAUTH_TOKEN: "token",
+        VERDIKT_PROCESS_ID: started.id,
+      });
+      expect(port.spawned[0]?.env.PATH?.split(":")[0]).toBe("/shell/bin");
+    });
+
+    it("lets the caller's variables win over the shell's", async () => {
+      await bootReadingShell([
+        Promise.resolve({
+          ok: true,
+          env: { PATH: "/shell/bin", MINE: "shell" },
+        }),
+      ]);
+
+      await service.start({ ...INPUT, env: { MINE: "caller" } });
+
+      expect(port.spawned[0]?.env.MINE).toBe("caller");
+    });
+
+    it("starts nothing when the app stops during the wait", async () => {
+      await bootReadingShell([
+        Promise.withResolvers<ShellReadResult>().promise,
+      ]);
+
+      const starting = service.start(INPUT);
+      await service.stopAll();
+
+      await expect(starting).rejects.toThrow("the process module is stopping");
+      expect(port.spawned).toEqual([]);
+    });
+
+    it("starts nothing when the caller stopped waiting during the wait", async () => {
+      const answer = Promise.withResolvers<ShellReadResult>();
+      await bootReadingShell([answer.promise]);
+      const caller = new AbortController();
+
+      const reading = service.readOutput({
+        owner: { kind: "claude-code", id: "version" },
+        command: "/usr/bin/claude",
+        args: ["--version"],
+        cwd: "/",
+        timeoutMs: 1000,
+        signal: caller.signal,
+      });
+      caller.abort();
+      answer.resolve({ ok: true, env: { PATH: "/shell/bin" } });
+
+      await expect(reading).rejects.toThrow("the caller stopped waiting");
+      expect(port.spawned).toEqual([]);
+    });
+
+    it("still starts when the shell could not be read", async () => {
+      const failed = Promise.resolve<ShellReadResult>({
+        ok: false,
+        reason: "timed-out",
+        detail: "no answer",
+        stderr: "",
+      });
+      await bootReadingShell([failed, failed]);
+
+      await service.start(INPUT);
+
+      expect(port.spawned[0]?.env.PATH).toContain("/opt/homebrew/bin");
+    });
+  });
+
+  describe("start", () => {
+    it("marks the process, tells the watchdog and records it", async () => {
+      await boot();
+
+      const started = await service.start(INPUT);
+
+      expect(port.spawned[0]?.env.VERDIKT_PROCESS_ID).toBe(started.id);
+      expect(watchdog.starts).toBe(1);
+      expect(watchdog.lastTrees?.map((tree) => tree.root.pid)).toEqual([
+        started.pid,
+      ]);
+      expect(registry.state?.processes.map((entry) => entry.id)).toEqual([
+        started.id,
+      ]);
+    });
+
+    it("starts only one watchdog for several processes", async () => {
+      await boot();
+
+      await service.start(INPUT);
+      await service.start(INPUT);
+
+      expect(watchdog.starts).toBe(1);
+    });
+
+    it("starts no watchdog while nothing runs", async () => {
+      await boot();
+
+      expect(watchdog.starts).toBe(0);
+    });
+
+    it("records descendants found by the scan, and tells the watchdog", async () => {
+      await boot();
+      const { pid } = await service.start(INPUT);
+
+      port.addRow({ pid: 7000, ppid: pid, pgid: 7000 });
+
+      await vi.waitFor(() => {
+        expect(registry.state?.processes[0]?.tree.members).toEqual([
+          { pid: 7000, startedAtSeconds: port.now },
+        ]);
+        expect(watchdog.lastTrees?.[0]?.members).toHaveLength(1);
+      });
+    });
+
+    it("follows what a process writes when asked, in the agent environment, under its owner, and keeps what it leaves once it exits", async () => {
+      await boot();
+      const pieces: string[] = [];
+
+      const started = await service.start({
+        ...INPUT,
+        owner: { kind: "worktree", id: "task-1" },
+        env: { VERDIKT_PORT: "4300" },
+        afterExit: "keep",
+        onOutput: (piece) =>
+          pieces.push(`${piece.stream}:${decode(piece.bytes)}`),
+      });
+      port.write(started.pid, { stream: "out", text: "ready\n" });
+      port.write(started.pid, { stream: "err", text: "warn\n" });
+      port.addRow({ pid: 7100, ppid: 1, pgid: started.pid });
+      port.exit(started.pid, { code: 0, signal: null, error: null });
+      await started.exited;
+
+      expect(pieces).toEqual(["out:ready\n", "err:warn\n"]);
+      expect(port.spawned[0]?.env).toMatchObject({
+        VERDIKT_PORT: "4300",
+        VERDIKT_PROCESS_ID: started.id,
+      });
+      expect(started.environment).toEqual(port.spawned[0]?.env);
+      expect(registry.state?.processes).toEqual([
+        expect.objectContaining({
+          id: started.id,
+          owner: { kind: "worktree", id: "task-1" },
+        }),
+      ]);
+      expect(port.rows.some((row) => row.pid === 7100)).toBe(true);
+    });
+
+    it("refuses to start once stopping", async () => {
+      await boot();
+      await service.stopAll();
+
+      await expect(service.start(INPUT)).rejects.toThrow("stopping");
+    });
+  });
+
+  describe("every way out goes through the reap", () => {
+    it("kills what is left when the process exits by itself", async () => {
+      await boot();
+      const { pid, exited } = await service.start(INPUT);
+      port.addRow({ pid: 7000, ppid: pid, pgid: pid });
+      await vi.waitFor(() => {
+        expect(registry.state?.processes[0]?.tree.members).toHaveLength(1);
+      });
+
+      port.exit(pid, { code: 0, signal: null, error: null });
+      await exited;
+
+      await vi.waitFor(() => {
+        expect(port.rows.some((row) => row.pid === 7000)).toBe(false);
+        expect(registry.state?.processes).toEqual([]);
+      });
+    });
+
+    it("kills what stayed in the group of a process that exited before any scan", async () => {
+      await boot();
+      const { pid, exited } = await service.start({
+        ...INPUT,
+        afterExit: "reap",
+      });
+      port.addRow({ pid: 7000, ppid: 1, pgid: pid });
+
+      port.exit(pid, { code: 0, signal: null, error: null });
+      await exited;
+
+      await vi.waitFor(() => {
+        expect(port.rows.some((row) => row.pid === 7000)).toBe(false);
+      });
+    });
+
+    it("kills an escapee no scan saw, by its marker, on a normal reap", async () => {
+      await boot();
+      const { id } = await service.start(INPUT);
+      port.addRow({ pid: 7000, ppid: 1, pgid: 7000 });
+      port.details.set(7000, { command: "x", cwd: "/elsewhere", marker: id });
+
+      await service.reap(id);
+
+      expect(port.rows.some((row) => row.pid === 7000)).toBe(false);
+    });
+
+    it("spares an orphan without the marker on a normal reap", async () => {
+      await boot();
+      const { id } = await service.start(INPUT);
+      port.addRow({ pid: 7000, ppid: 1, pgid: 7000 });
+      port.details.set(7000, { command: "x", cwd: CWD, marker: null });
+
+      await service.reap(id);
+
+      expect(port.rows.some((row) => row.pid === 7000)).toBe(true);
+    });
+
+    it("stops a start still in flight before shutting down", async () => {
+      await boot();
+      const table = Promise.withResolvers<ProcessRow[]>();
+      vi.spyOn(port, "readTable").mockReturnValueOnce(table.promise);
+      const starting = service.start(INPUT);
+      await vi.waitFor(() => {
+        expect(port.spawned).toHaveLength(1);
+      });
+
+      const stopped = service.stopAll();
+      table.resolve([...port.rows]);
+      const { pid } = await starting;
+      await stopped;
+
+      expect(port.rows.map((row) => row.pid)).not.toContain(pid);
+      expect(registry.state?.processes).toEqual([]);
+    });
+
+    it("stops a process whose start time cannot be read", async () => {
+      await boot();
+      const readTable = vi
+        .spyOn(port, "readTable")
+        .mockRejectedValue(new Error("no table"));
+
+      await expect(service.start(INPUT)).rejects.toThrow("cannot be read");
+
+      readTable.mockRestore();
+      expect(port.signals.at(-1)?.signal).toBe("SIGKILL");
+      expect(port.rows.map((row) => row.pid)).toEqual([4242]);
+    });
+
+    it("leaves what a launch script left, until its owner is stopped", async () => {
+      await boot();
+      const owner = { kind: "worktree" as const, id: "tree-1" };
+      const { pid, exited } = await service.start({
+        ...INPUT,
+        owner,
+        afterExit: "keep",
+      });
+      port.addRow({ pid: 7000, ppid: pid, pgid: 7000 });
+      await vi.waitFor(() => {
+        expect(registry.state?.processes[0]?.tree.members).toHaveLength(1);
+      });
+
+      port.exit(pid, { code: 0, signal: null, error: null });
+      await exited;
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+
+      expect(port.rows.some((row) => row.pid === 7000)).toBe(true);
+
+      await expect(service.reapOwner(owner)).resolves.toEqual(["killed"]);
+      expect(port.rows.some((row) => row.pid === 7000)).toBe(false);
+    });
+
+    it("forgets a kept process once nothing is left of it", async () => {
+      await boot();
+      const { pid, exited } = await service.start({
+        ...INPUT,
+        afterExit: "keep",
+      });
+
+      port.exit(pid, { code: 0, signal: null, error: null });
+      await exited;
+
+      await vi.waitFor(() => {
+        expect(registry.state?.processes).toEqual([]);
+      });
+    });
+
+    it("reaps on timeout", async () => {
+      await boot();
+      const { pid } = await service.start({ ...INPUT, timeoutMs: 5 });
+
+      await vi.waitFor(() => {
+        expect(port.rows.some((row) => row.pid === pid)).toBe(false);
+        expect(registry.state?.processes).toEqual([]);
+      });
+    });
+
+    it("stops everything on shutdown", async () => {
+      await boot();
+      const one = await service.start(INPUT);
+      const two = await service.start(INPUT);
+
+      await service.beforeApplicationShutdown();
+
+      expect(port.rows.map((row) => row.pid)).not.toContain(one.pid);
+      expect(port.rows.map((row) => row.pid)).not.toContain(two.pid);
+      expect(registry.state?.processes).toEqual([]);
+    });
+  });
+
+  describe("readOutput", () => {
+    const READ = {
+      owner: { kind: "open-in" as const, id: "detected-apps" },
+      command: "/usr/bin/osascript",
+      args: ["-l", "JavaScript"],
+      cwd: "/",
+      timeoutMs: 1000,
+    };
+
+    it("answers what the command wrote, with the process on record until it is gone", async () => {
+      await boot(null, (fake) => {
+        fake.answer(READ, "com.apple.finder\n");
+      });
+
+      const writes = vi.spyOn(registry, "write");
+
+      await expect(service.readOutput(READ)).resolves.toEqual({
+        exit: { code: 0, signal: null, error: null },
+        output: "com.apple.finder\n",
+      });
+      expect(
+        writes.mock.calls.some(([written]) =>
+          written.processes.some((entry) => entry.owner.kind === "open-in"),
+        ),
+      ).toBe(true);
+      expect(registry.state?.processes).toEqual([]);
+      expect(port.spawned[0]?.env.VERDIKT_PROCESS_ID).toEqual(
+        expect.any(String),
+      );
+    });
+
+    it("reaps the whole group of a command that outlives its time", async () => {
+      await boot();
+
+      const output = await service.readOutput({ ...READ, timeoutMs: 5 });
+
+      expect(output).toEqual({
+        exit: { code: null, signal: "SIGTERM", error: null },
+        output: "",
+      });
+      expect(port.signals[0]).toEqual({
+        target: { pgid: FIRST_SPAWNED_PID },
+        signal: "SIGTERM",
+      });
+      expect(registry.state?.processes).toEqual([]);
+    });
+  });
+
+  describe("openDialogue", () => {
+    const DIALOGUE = {
+      owner: { kind: "claude-code" as const, id: "models" },
+      command: "/usr/bin/claude",
+      args: ["-p"],
+      cwd: "/",
+      timeoutMs: 1000,
+    };
+
+    function open(exitsOnEnd: boolean): {
+      pieces: string[];
+      opening: ReturnType<ProcessService["openDialogue"]>;
+    } {
+      port.answerDialogue(DIALOGUE, {
+        reply: (line) => [{ stream: "out", text: `heard ${line}\n` }],
+        code: 0,
+        exitsOnEnd,
+      });
+      const pieces: string[] = [];
+      const opening = service.openDialogue({
+        ...DIALOGUE,
+        onOutput: (piece) => pieces.push(decode(piece.bytes)),
+      });
+      return { pieces, opening };
+    }
+
+    it("writes to the process, follows what it answers, and reaps it once it exits at the end of its input", async () => {
+      await boot();
+      const { pieces, opening } = open(true);
+      const dialogue = await opening;
+
+      dialogue.write("one\n");
+      await vi.waitFor(() => {
+        expect(pieces).toEqual(["heard one\n"]);
+      });
+      expect(service.isOwnerLive(DIALOGUE.owner)).toBe(true);
+      dialogue.end();
+
+      await expect(dialogue.exited).resolves.toEqual({
+        code: 0,
+        signal: null,
+        error: null,
+      });
+      expect(port.written(dialogue.pid)).toEqual(["one\n"]);
+      expect(registry.state?.processes).toEqual([]);
+      dialogue.write("late\n");
+      expect(port.written(dialogue.pid)).toEqual(["one\n"]);
+    });
+
+    it("keeps a process open past the end of its input until its caller reaps it", async () => {
+      await boot();
+      const dialogue = await open(false).opening;
+
+      dialogue.end();
+      await Promise.resolve();
+
+      expect(service.isOwnerLive(DIALOGUE.owner)).toBe(true);
+      await service.reap(dialogue.id);
+      await expect(dialogue.exited).resolves.toMatchObject({
+        signal: "SIGTERM",
+      });
+      expect(registry.state?.processes).toEqual([]);
+    });
+
+    it("reaps the whole group of a dialogue that outlives its time", async () => {
+      await boot();
+
+      const dialogue = await service.openDialogue({
+        ...DIALOGUE,
+        timeoutMs: 5,
+        onOutput: () => {},
+      });
+
+      await expect(dialogue.exited).resolves.toMatchObject({
+        signal: "SIGTERM",
+      });
+      expect(port.signals[0]).toEqual({
+        target: { pgid: FIRST_SPAWNED_PID },
+        signal: "SIGTERM",
+      });
+      expect(registry.state?.processes).toEqual([]);
+    });
+
+    it("refuses to open once stopping", async () => {
+      await boot();
+      await service.stopAll();
+
+      await expect(open(true).opening).rejects.toThrow("stopping");
+      expect(port.spawned).toEqual([]);
+    });
+  });
+
+  describe("run", () => {
+    const RUN = {
+      owner: { kind: "git" as const, id: "rev-parse" },
+      command: "/usr/bin/git",
+      args: ["rev-parse", "--show-toplevel"],
+      cwd: "/work/repo",
+      env: { PATH: "/usr/bin", GIT_TERMINAL_PROMPT: "0" },
+      timeoutMs: 1000,
+      maxBytes: 1024,
+    };
+
+    it("answers the exit code and both streams of a command that fails, with the process on record until it is gone", async () => {
+      await boot(null, (fake) => {
+        fake.answerRun(RUN, {
+          code: 128,
+          output: "",
+          stderr: "fatal: not a git repository",
+        });
+      });
+      const writes = vi.spyOn(registry, "write");
+
+      const output = await service.run(RUN);
+
+      expect({
+        exit: output.exit,
+        output: decode(output.output),
+        stderr: decode(output.stderr),
+        truncated: output.truncated,
+        timedOut: output.timedOut,
+      }).toEqual({
+        exit: { code: 128, signal: null, error: null },
+        output: "",
+        stderr: "fatal: not a git repository",
+        truncated: false,
+        timedOut: false,
+      });
+      expect(
+        writes.mock.calls.some(([written]) =>
+          written.processes.some((entry) => entry.owner.kind === "git"),
+        ),
+      ).toBe(true);
+      expect(registry.state?.processes).toEqual([]);
+    });
+
+    it("says it cut an output past the cap", async () => {
+      await boot(null, (fake) => {
+        fake.answerRun(RUN, { output: "x".repeat(2000) });
+      });
+
+      const output = await service.run(RUN);
+
+      expect(output.output).toHaveLength(1024);
+      expect(output.truncated).toBe(true);
+    });
+
+    it("reaps a command that outlives its time and says it timed out", async () => {
+      await boot();
+
+      const output = await service.run({ ...RUN, timeoutMs: 5 });
+
+      expect(output.exit).toEqual({
+        code: null,
+        signal: "SIGTERM",
+        error: null,
+      });
+      expect(output.timedOut).toBe(true);
+      expect(port.signals[0]).toEqual({
+        target: { pgid: FIRST_SPAWNED_PID },
+        signal: "SIGTERM",
+      });
+      expect(registry.state?.processes).toEqual([]);
+    });
+
+    it("reaps a command whose caller stopped waiting, without calling it a timeout", async () => {
+      await boot();
+      const caller = new AbortController();
+
+      const running = service.run({
+        ...RUN,
+        timeoutMs: 60_000,
+        signal: caller.signal,
+      });
+      await vi.waitUntil(() => port.spawned.length === 1);
+      caller.abort();
+      const output = await running;
+
+      expect(output.exit.signal).toBe("SIGTERM");
+      expect(output.timedOut).toBe(false);
+    });
+
+    it("refuses to start for a caller that already stopped waiting", async () => {
+      await boot();
+      const caller = new AbortController();
+      caller.abort();
+
+      await expect(
+        service.run({ ...RUN, signal: caller.signal }),
+      ).rejects.toThrow("the caller stopped waiting");
+      expect(port.spawned).toEqual([]);
+    });
+
+    it("gives the command the environment its caller chose and the registry marker, and nothing of the login shell", async () => {
+      await bootReadingShell([
+        Promise.resolve<ShellReadResult>({
+          ok: true,
+          env: { PATH: "/shell/bin", SECRET_FROM_SHELL: "leak" },
+        }),
+      ]);
+      port.answerRun(RUN, {});
+
+      await service.run(RUN);
+
+      expect(port.spawned[0]?.env).toEqual({
+        PATH: "/usr/bin",
+        GIT_TERMINAL_PROMPT: "0",
+        VERDIKT_PROCESS_ID: expect.any(String),
+      });
+    });
+  });
+
+  describe("reap", () => {
+    it("is idempotent", async () => {
+      await boot();
+      const { id } = await service.start(INPUT);
+      port.signals.length = 0;
+
+      const results = await Promise.all([service.reap(id), service.reap(id)]);
+
+      expect(results).toEqual(["killed", "killed"]);
+      expect(port.signals).toHaveLength(1);
+      await expect(service.reap(id)).resolves.toBe("dead");
+    });
+
+    it("only touches the owner it was asked to stop", async () => {
+      await boot();
+      const one = await service.start(INPUT);
+      const other = await service.start({
+        ...INPUT,
+        owner: { kind: "session", id: "session-2" },
+      });
+
+      await service.reapOwner(INPUT.owner);
+
+      expect(port.rows.map((row) => row.pid)).not.toContain(one.pid);
+      expect(port.rows.map((row) => row.pid)).toContain(other.pid);
+    });
+
+    it("sends SIGKILL to what ignores SIGTERM", async () => {
+      await boot();
+      const { id, pid } = await service.start(INPUT);
+      port.stubborn.add(pid);
+      port.signals.length = 0;
+
+      await expect(service.reap(id)).resolves.toBe("killed");
+
+      expect(port.signals.map((sent) => sent.signal)).toEqual([
+        "SIGTERM",
+        "SIGKILL",
+      ]);
+    });
+
+    it("keeps what it cannot confirm gone, and tells the watchdog", async () => {
+      await boot();
+      const { id, pid } = await service.start(INPUT);
+      port.unkillable.add(pid);
+
+      await expect(service.reap(id)).resolves.toBe("unconfirmed");
+
+      expect(registry.state?.processes.map((entry) => entry.id)).toEqual([id]);
+      expect(watchdog.lastTrees?.[0]?.root.pid).toBe(pid);
+      expect(messages()).toContain("process could not be confirmed gone");
+      port.unkillable.clear();
+    });
+
+    it("keeps saying unconfirmed while the process is still there", async () => {
+      await boot();
+      const { id, pid } = await service.start(INPUT);
+      port.unkillable.add(pid);
+
+      await expect(service.reap(id)).resolves.toBe("unconfirmed");
+      await expect(service.reap(id)).resolves.toBe("unconfirmed");
+
+      expect(port.rows.some((row) => row.pid === pid)).toBe(true);
+      port.unkillable.clear();
+    });
+
+    it("says unconfirmed for what the start-up cleanup could not stop", async () => {
+      const old = leftover(7000);
+      await boot(state([old]), (fake) => {
+        fake.addRow({ pid: 7000, startedAtSeconds: 1500 });
+        fake.unkillable.add(7000);
+      });
+
+      await expect(service.reap(old.id)).resolves.toBe("unconfirmed");
+      port.unkillable.clear();
+    });
+
+    it("says dead for an id it never knew", async () => {
+      await boot();
+
+      await expect(service.reap("never-started")).resolves.toBe("dead");
+    });
+
+    it("says dead once a stopped process has been forgotten", async () => {
+      await boot();
+      const { id } = await service.start(INPUT);
+
+      await expect(service.reap(id)).resolves.toBe("killed");
+      await expect(service.reap(id)).resolves.toBe("dead");
+    });
+
+    it("never collapses an unreadable table into dead", async () => {
+      await boot();
+      const { id } = await service.start(INPUT);
+      port.tableFailure = "no table";
+
+      await expect(service.reap(id)).resolves.toBe("unconfirmed");
+
+      expect(registry.state?.processes.map((entry) => entry.id)).toEqual([id]);
+      port.tableFailure = null;
+    });
+
+    it("does not signal a pid that was reused", async () => {
+      await boot();
+      const { id, pid } = await service.start(INPUT);
+      port.remove(pid);
+      port.addRow({ pid, startedAtSeconds: port.now + 100 });
+      port.signals.length = 0;
+
+      await expect(service.reap(id)).resolves.toBe("dead");
+
+      expect(port.signals).toEqual([]);
+    });
+  });
+
+  describe("a session's reap", () => {
+    it("hangs up first, which is enough for a process that obeys it", async () => {
+      await boot();
+      const { id } = await service.start({ ...INPUT, owner: SESSION });
+      port.signals.length = 0;
+
+      await expect(service.reap(id)).resolves.toBe("killed");
+
+      expect(port.signals.map((sent) => sent.signal)).toEqual(["SIGHUP"]);
+    });
+
+    it("hangs up, then stops politely, then kills what ignores both, through its owner", async () => {
+      await boot();
+      const { pid } = await service.start({ ...INPUT, owner: SESSION });
+      port.stubborn.add(pid);
+      port.signals.length = 0;
+
+      await expect(service.reapOwner(SESSION)).resolves.toEqual(["killed"]);
+
+      expect(port.signals.map((sent) => sent.signal)).toEqual([
+        "SIGHUP",
+        "SIGTERM",
+        "SIGKILL",
+      ]);
+    });
+
+    it("never hangs up another owner's process", async () => {
+      await boot();
+      const { pid } = await service.start(INPUT);
+      port.stubborn.add(pid);
+      port.signals.length = 0;
+
+      await service.reapOwner(INPUT.owner);
+
+      expect(port.signals.map((sent) => sent.signal)).toEqual([
+        "SIGTERM",
+        "SIGKILL",
+      ]);
+    });
+
+    it("never hangs up when the app stops", async () => {
+      await boot();
+      const { pid } = await service.start({ ...INPUT, owner: SESSION });
+      port.stubborn.add(pid);
+      port.signals.length = 0;
+
+      await service.stopAll();
+
+      expect(port.signals.map((sent) => sent.signal)).toEqual([
+        "SIGTERM",
+        "SIGKILL",
+      ]);
+    });
+
+    it("does not signal a pid that was reused", async () => {
+      await boot();
+      const { id, pid } = await service.start({ ...INPUT, owner: SESSION });
+      port.remove(pid);
+      port.addRow({ pid, startedAtSeconds: port.now + 100 });
+      port.signals.length = 0;
+
+      await expect(service.reap(id)).resolves.toBe("dead");
+
+      expect(port.signals).toEqual([]);
+    });
+  });
+
+  describe("stopping", () => {
+    it("does not wait for a longer reap already running", async () => {
+      await boot();
+      const { id, pid } = await service.start({ ...INPUT, afterExit: "keep" });
+      port.stubborn.add(pid);
+      let reapDone = false;
+      const reaping = service.reap(id, 2000).then((outcome) => {
+        reapDone = true;
+        return outcome;
+      });
+      await vi.waitFor(() => {
+        expect(port.signals).toHaveLength(1);
+      });
+
+      await service.stopAll();
+
+      expect(reapDone).toBe(false);
+      expect(registry.state?.processes.map((entry) => entry.id)).toEqual([id]);
+      port.exit(pid, { code: null, signal: "SIGTERM", error: null });
+      await expect(reaping).resolves.toBe("killed");
+    });
+
+    it("still stops what ignores SIGTERM within the shutdown budget", async () => {
+      await boot();
+      const { pid } = await service.start({ ...INPUT, afterExit: "keep" });
+      port.stubborn.add(pid);
+
+      await service.stopAll();
+
+      expect(port.signals.map((entry) => entry.signal)).toEqual([
+        "SIGTERM",
+        "SIGKILL",
+      ]);
+      expect(registry.state?.processes).toEqual([]);
+    });
+
+    it("does not scan again after a start that was in flight", async () => {
+      await boot();
+      const table = holdTableReads(port);
+      table.hold = 1;
+      const starting = service.start(INPUT);
+      await table.whenHeld(1);
+      const interval = vi.spyOn(globalThis, "setInterval");
+
+      const stopped = service.stopAll();
+      table.release();
+      await starting;
+      await stopped;
+
+      expect(interval).not.toHaveBeenCalled();
+      interval.mockRestore();
+    });
+
+    it("writes nothing once stopped during the start-up cleanup", async () => {
+      const old = leftover(7000);
+      await boot();
+      port.addRow({ pid: 7000, startedAtSeconds: 1500 });
+      port.stubborn.add(7000);
+      registry.state = state([old]);
+      const write = vi.spyOn(registry, "write");
+      service.onApplicationBootstrap();
+
+      await service.stopAll();
+      const writesAtStop = write.mock.calls.length;
+      await service.whenReady();
+
+      expect(write).toHaveBeenCalledTimes(writesAtStop);
+      expect(registry.state?.processes.map((entry) => entry.id)).toEqual([
+        old.id,
+      ]);
+    });
+  });
+
+  describe("the watchdog", () => {
+    it("is restarted when it dies, with the current list", async () => {
+      await boot();
+      const { pid } = await service.start(INPUT);
+      watchdog.forgetTrees();
+
+      watchdog.die();
+
+      await vi.waitFor(() => {
+        expect(watchdog.starts).toBe(2);
+      });
+      expect(watchdog.lastTrees?.map((tree) => tree.root.pid)).toEqual([pid]);
+      expect(port.rows.map((row) => row.pid)).toContain(pid);
+    });
+
+    it("keeps the session running when it cannot start", async () => {
+      await boot();
+      watchdog.failure = "spawn failed";
+
+      const { pid } = await service.start(INPUT);
+
+      expect(port.rows.map((row) => row.pid)).toContain(pid);
+      expect(messages()).toContain("process watchdog could not start");
+      watchdog.failure = null;
+    });
+  });
+
+  describe("bootstrap", () => {
+    it("has the real adapter loaded before it bootstraps", async () => {
+      const order: string[] = [];
+      vi.spyOn(SysctlProcessTableClient.prototype, "load").mockImplementation(
+        async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 5);
+          });
+          order.push("loaded");
+          throw new Error("koffi missing");
+        },
+      );
+      const bootstrap = ProcessService.prototype.onApplicationBootstrap;
+      vi.spyOn(
+        ProcessService.prototype,
+        "onApplicationBootstrap",
+      ).mockImplementation(function (this: ProcessService) {
+        order.push("bootstrapped");
+        bootstrap.call(this);
+      });
+      ({ module, logger } = await createCoreTestingModule({
+        dialect: new InMemoryDatabaseDialectAdapter(),
+        imports: [CoreProcessModule.forRoot({ watchdogArgs: [] })],
+        overrides: [
+          {
+            provide: PROCESS_REGISTRY_PORT,
+            useValue: new InMemoryProcessRegistryAdapter(),
+          },
+          { provide: WATCHDOG_PORT, useValue: new FakeWatchdogAdapter() },
+        ],
+      }));
+      service = module.get(ProcessService);
+
+      await module.init();
+      await service.whenReady();
+      vi.restoreAllMocks();
+
+      expect(order).toEqual(["loaded", "bootstrapped"]);
+      expect(messages()).toContain("process table falls back to ps");
+    });
+  });
+});

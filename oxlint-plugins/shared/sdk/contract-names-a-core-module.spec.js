@@ -3,7 +3,6 @@ import { contractNamesACoreModule as rule } from "./contract-names-a-core-module
 import { plantSdk } from "./sdk-sandbox.js";
 
 const inTree = plantSdk({ modules: ["system", "feature-flags"] });
-const withoutCore = plantSdk({});
 const says = {
   noModule:
     /names no core module: `packages\/core\/src\/modules\/sessions\/` does not exist/,
@@ -27,11 +26,6 @@ suite(rule, {
       title: "a file that is not a contract",
       file: inTree("electron-bridge.ts"),
       source: "export const DESKTOP_GLOBAL = 'verdiktDesktop';",
-    },
-    {
-      title: "any contract while the tree holds no packages/core",
-      file: withoutCore("sessions.contract.ts"),
-      source: "export const nothing = 1;",
     },
     {
       title: "a spec of a contract",

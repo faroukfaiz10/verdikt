@@ -1,0 +1,181 @@
+import {
+  type BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+  type OnApplicationBootstrap,
+  type OnApplicationShutdown,
+} from "@nestjs/common";
+import { uuidV7 } from "@repo/core/libs/ids/uuid-v7";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  SESSION_EVENT_REPOSITORY,
+  type SessionEventRepositoryPort,
+} from "@repo/core/modules/session/database/session-event/session-event.repository.port";
+import { SessionEventPayloadDomainService } from "@repo/core/modules/session/domain/services/session-event-payload/session-event-payload.domain-service";
+import { SessionEventAggregate } from "@repo/core/modules/session/domain/session-event/session-event.aggregate";
+import type { SessionStatus } from "@repo/core/modules/session/domain/session/session.types";
+import {
+  SESSION_EVENT_LOG_LIMITS,
+  type SessionEventLogLimits,
+} from "@repo/core/modules/session/services/session-event-log/session-event-log.config";
+
+export interface SessionEventRecord {
+  sessionId: string;
+  conversationId: string | null;
+  n: number;
+  event: string;
+  status: SessionStatus;
+  body: unknown;
+  bytes: number | null;
+  at: Date;
+}
+
+@Injectable()
+export class SessionEventLogService
+  implements
+    OnApplicationBootstrap,
+    BeforeApplicationShutdown,
+    OnApplicationShutdown
+{
+  private readonly logger: LoggerPort;
+  private buffer: SessionEventAggregate[] = [];
+  private timer: NodeJS.Timeout | null = null;
+  private writing: Promise<void> | null = null;
+  private sinceTrim = 0;
+  private dropped = 0;
+  private closed = false;
+  private late = 0;
+
+  public constructor(
+    @Inject(SESSION_EVENT_REPOSITORY)
+    private readonly events: SessionEventRepositoryPort,
+    private readonly payload: SessionEventPayloadDomainService,
+    @Inject(SESSION_EVENT_LOG_LIMITS)
+    private readonly limits: SessionEventLogLimits,
+    logging: LoggingService,
+  ) {
+    this.logger = logging.child({ context: "session-event-log" });
+  }
+
+  public async onApplicationBootstrap(): Promise<void> {
+    await this.trim();
+  }
+
+  public async beforeApplicationShutdown(): Promise<void> {
+    this.closed = true;
+    this.disarm();
+    await this.writing;
+    await this.write();
+  }
+
+  public onApplicationShutdown(): void {
+    if (this.late === 0) {
+      return;
+    }
+    this.logger.warn(
+      "session events arrived after the log closed and were lost",
+      { count: this.late },
+    );
+    this.late = 0;
+  }
+
+  public record(record: SessionEventRecord): void {
+    if (this.closed) {
+      this.late += 1;
+      return;
+    }
+    this.buffer.push(
+      SessionEventAggregate.record({
+        id: uuidV7(record.at),
+        sessionId: record.sessionId,
+        conversationId: record.conversationId,
+        n: record.n,
+        event: record.event,
+        status: record.status,
+        payload: this.payload.truncated(record.body),
+        payloadBytes: record.bytes ?? this.payload.bytesOf(record.body),
+        at: record.at,
+      }),
+    );
+    if (this.buffer.length > this.limits.buffered) {
+      this.buffer.shift();
+      this.dropped += 1;
+    }
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.writing !== null || this.buffer.length === 0) {
+      return;
+    }
+    if (this.buffer.length >= this.limits.batch) {
+      this.flush();
+      return;
+    }
+    this.timer ??= setTimeout(() => {
+      this.timer = null;
+      this.flush();
+    }, this.limits.waitMs).unref();
+  }
+
+  private flush(): void {
+    this.disarm();
+    this.writing = this.write().finally(() => {
+      this.writing = null;
+      if (!this.closed) {
+        this.schedule();
+      }
+    });
+  }
+
+  private disarm(): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private async write(): Promise<void> {
+    const batch = this.buffer;
+    this.buffer = [];
+    this.warnOfDropped();
+    if (batch.length === 0) {
+      return;
+    }
+    try {
+      await this.events.save(batch);
+    } catch (error) {
+      this.logger.error("a batch of session events could not be written", {
+        count: batch.length,
+        err: error,
+      });
+      return;
+    }
+    this.sinceTrim += batch.length;
+    if (this.sinceTrim >= this.limits.trimEvery) {
+      this.sinceTrim = 0;
+      await this.trim();
+    }
+  }
+
+  private warnOfDropped(): void {
+    if (this.dropped === 0) {
+      return;
+    }
+    this.logger.warn("session events were dropped while the log was busy", {
+      count: this.dropped,
+    });
+    this.dropped = 0;
+  }
+
+  private async trim(): Promise<void> {
+    try {
+      await this.events.deleteBeyond(this.limits.kept);
+    } catch (error) {
+      this.logger.error("the oldest session events could not be deleted", {
+        err: error,
+      });
+    }
+  }
+}

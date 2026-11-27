@@ -1,0 +1,134 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { CommandBus, CqrsModule, QueryBus } from "@nestjs/cqrs";
+import type { TestingModule } from "@nestjs/testing";
+import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
+import { CheckServerCommand } from "@repo/core/modules/server/commands/check-server/check-server.command";
+import { ConnectServerCommand } from "@repo/core/modules/server/commands/connect-server/connect-server.command";
+import { GetServerQuery } from "@repo/core/modules/server/queries/get-server/get-server.query";
+import { CoreServerModule } from "@repo/core/modules/server/server.module";
+import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
+import { InMemoryDatabaseDialectAdapter } from "@repo/core/test-utils/fake-adapters";
+import { withoutComputerName } from "@repo/core/test-utils/server-testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const MUTED = {
+  encrypt: () => Promise.resolve(null),
+  decrypt: () => Promise.resolve(null),
+};
+
+const SCRIPT = {
+  answers: "ok",
+  organisation: "Northwind",
+  release: "0.1.0",
+  protocol: 1,
+  appFloor: { protocol: 1, release: "0.1.0" },
+  accounts: [{ email: "alex@northwind.dev", password: "pw", role: "admin" }],
+};
+
+describe("GetServerQueryHandler", () => {
+  let directory: string;
+  let scriptFile: string;
+  let module: TestingModule;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-get-server-"));
+    scriptFile = join(directory, "test-server.json");
+    await writeFile(scriptFile, JSON.stringify(SCRIPT));
+    ({ module } = await createCoreTestingModule({
+      dialect: new InMemoryDatabaseDialectAdapter(),
+      env: { VERDIKT_HOST_ADAPTERS: "fake", VERDIKT_APP_VERSION: "0.1.0" },
+      imports: [
+        CqrsModule.forRoot(),
+        CoreSecretStoreModule.forRoot({ cipher: MUTED }),
+        CoreServerModule.forRoot({ scriptFile }),
+      ],
+      overrides: withoutComputerName(),
+    }));
+    await module.init();
+  });
+
+  afterEach(async () => {
+    await module.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("answers no connection while the app is solo", async () => {
+    await expect(
+      module.get(QueryBus).execute(new GetServerQuery()),
+    ).resolves.toEqual({ connection: null });
+  });
+
+  it("answers the organisation, the server and the account once connected", async () => {
+    await module.get(CommandBus).execute(
+      new ConnectServerCommand({
+        server: "https://verdikt.northwind.dev",
+        email: "alex@northwind.dev",
+        password: "pw",
+      }),
+    );
+
+    await expect(
+      module.get(QueryBus).execute(new GetServerQuery()),
+    ).resolves.toEqual({
+      connection: {
+        organisation: { name: "Northwind" },
+        server: {
+          origin: "https://verdikt.northwind.dev",
+          host: "verdikt.northwind.dev",
+        },
+        account: { email: "alex@northwind.dev", role: "admin" },
+        link: "reachable",
+        incompatibility: null,
+      },
+    });
+  });
+
+  async function connectedThenScripted(changes: object): Promise<void> {
+    await module.get(CommandBus).execute(
+      new ConnectServerCommand({
+        server: "https://verdikt.northwind.dev",
+        email: "alex@northwind.dev",
+        password: "pw",
+      }),
+    );
+    await writeFile(scriptFile, JSON.stringify({ ...SCRIPT, ...changes }));
+    await module.get(CommandBus).execute(new CheckServerCommand());
+  }
+
+  it("answers the app is too old once a check finds it so", async () => {
+    await connectedThenScripted({
+      appFloor: { protocol: 2, release: "0.4.0" },
+    });
+
+    await expect(
+      module.get(QueryBus).execute(new GetServerQuery()),
+    ).resolves.toMatchObject({
+      connection: {
+        incompatibility: {
+          outdated: "app",
+          version: "0.1.0",
+          neededVersion: "0.4.0",
+        },
+      },
+    });
+  });
+
+  it("answers the server is too old once a check finds it so", async () => {
+    await connectedThenScripted({ protocol: 0, release: "0.0.9" });
+
+    await expect(
+      module.get(QueryBus).execute(new GetServerQuery()),
+    ).resolves.toMatchObject({
+      connection: {
+        incompatibility: {
+          outdated: "server",
+          version: "0.0.9",
+          neededVersion: "0.1.0",
+        },
+      },
+    });
+  });
+});

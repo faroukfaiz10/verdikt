@@ -1,0 +1,71 @@
+# Sync
+
+Sync is how this Mac shares its tasks, documents and comments with the organisation it joined: the organisation it is attached to, the **Write identity** its writes go under, and how that sharing goes.
+
+`GetSyncModeQuery` answers the sync mode, which the page reads to hide what needs a team. `SYNC_PORT` is `SessionSelectedSyncAdapter`, which hands each question to `SyncSessionService`: it reads once per call whether the `server` module holds a session, and answers organisation and the **Write identity** of the organisation and the member the server named with one, solo and the **Local identity** without. A push names the organisation it is for, and comes back `detached` without reaching the server when the session no longer belongs to it. `SyncEngineService` attaches this Mac to the **Sync organisation** each time the `server` module publishes `ServerStateChangedEvent` or `ServerCheckedEvent`, and when the host starts: it opens, through `SyncLanesService`, the **Outbox** of the task, comment and document modules, sets the **Write identity** and restamps what was written under another; back to solo, it closes the outboxes and detaches, keeping what waits and the row (ADR-0096). Then it sends the **First upload** and drains the three **Outbox**es, then the **Resolution entries** of the comment module, as **Mutation**s through `SyncPort.push`, which `ServerService.pushMutations` carries, again at each `TaskSavedEvent`, `CommentThreadSavedEvent` and `DocumentSavedEvent`, never on a timer; each page holds at most 100 **Mutation**s and 4 MiB, a write too large for any page is dropped with a warning, and a push that fails, or whose answer leaves a **Mutation** out, waits for the next of these triggers (ADR-0097). After the drains it keeps one **Poke** socket open through `SyncPort.watch`, which `ServerService.watchPokes` carries, and pulls the **Change**s past its **Cursor** through `SyncPort.pull` and `ServerService.pullChanges`, page after page while the server says there is more: `SyncPullService` splits each page by owner: the task rows of its own member go through `TaskService.applyRemote`, the task and document rows of other members through `TeamService.applyRemote`, which keeps them as **Member tasks**, and every thread and comment through `CommentService.applyRemote`, which keeps those of other members apart; a row whose **Outbox** entry still waits and the echo of its own writes are left alone, no **Outbox** entry is written and the server's time is kept, and then the **Cursor** moves. A page that brings a **Member task** back into the **Sync window** makes the pass end with one **Replay** (ADR-0104). Once a day at most, a pass of an attached organisation first has `TeamService.passed` prune the **Member tasks** whose archive left the **Sync window**, and `CommentService` forget their threads; a prune that fails is logged and holds nothing back. A **Poke** past the **Cursor** makes it pull, and so does each socket it opens; a socket closed as signed out or lost makes `ServerService.check()` run, whose `ServerCheckedEvent` opens a new one, unless the socket was itself opened by such a check and closed before it heard a change, which then waits for the next trigger (ADR-0098). `WakeSyncCommand`, which the desktop sends when the Mac wakes from sleep and the page when the network comes back, closes the socket it presumes dead and checks the server. It refreshes the sync status after every run, and stops before the database closes when the host shuts down. `SyncProgressService` reads how far the engine got and what waits, for the sync status. `SyncStatusService` computes the sync status from the facts `SyncPort.status()` answers, again each time the `server` module publishes `ServerStateChangedEvent` or `ServerCheckedEvent`, and streams it to the page through `SyncService.watchStatus` (ADR-0095), with a count that grows at each pull that brought rows of its member or changed a comment thread, for the page to read its tasks and comments again. `DisconnectCommand` takes the app back to solo mode through `ServerService.disconnect()`, without waiting for the server (ADR-0095). `GetSyncAnnouncementQuery` answers the **Announcement**, which `SyncAnnouncementService` computes on demand, in the host. `SyncLanesService` holds the lanes of the task, comment and document modules: it opens and closes their outboxes, restamps them and counts the totals of the first upload. Before each push the engine carries the content of the rows of the document module's **Outbox** (**Carry**), through `SyncDocumentCarryService` and `SyncPort.putDocument`: a row whose file changed since its scan is left out and its task scanned again, a row whose content the server refuses is left out, counted as sent and marked refused until its file changes, a server out of reach holds the push back, and a row the push refuses is dropped from the outbox and sent again at the next scan of its task; and the first upload ends with the three **Document phases** (ADR-0100). `SyncPullService` leaves the `document` rows of its own member aside: on this Mac a document is its file. A **Restore from the server** is how those rows come back as files: `SyncService.putBackDocuments`, which the `documents` step of a restore calls, has `SyncRestoreService` list the task's documents, keep those the `document` module says belong to the task, read only those missing from the disk, skip a content the `document` module does not accept as the one listed, and have the `worktree` module write the rest without overwriting anything, skipping a file the disk refuses; solo, a server out of reach or an error answers nothing and never fails the restore (ADR-0102).
+
+## Language
+
+**Sync mode**:
+Whether the app runs solo, with no server, or shares its tasks with an organisation through a server.
+_Avoid_: connection mode, online mode, team mode
+
+**Sync status**:
+How the sync goes right now: solo, uploading, synced, offline (the server is unreachable) or paused (the versions differ, the server's **Sharing pause**).
+_Avoid_: sync state, connection status, server status
+
+**First upload**:
+The work a solo app already holds, which the organisation's server receives once the app connects.
+_Avoid_: initial sync, migration, import
+
+**Mutation**:
+One write of a task, a comment thread, a comment or a **Document row**, as the organisation's server receives it.
+_Avoid_: operation, event
+
+**Announcement**:
+The counts of the tasks, documents and comments a solo app already holds, as what connecting would share.
+_Avoid_: preview, summary, sync estimate
+
+**Sync organisation**:
+The organisation and member this Mac shares with, the **Client** it speaks as, and how far it got; it outlasts Disconnect, for the next connection to the same organisation (ADR-0096).
+_Avoid_: sync account, sync target, remote
+
+**Outbox**:
+The writes this Mac made while attached to an organisation that its server has not received yet (ADR-0096).
+_Avoid_: queue, pending changes, change log
+
+**Client**:
+The id this Mac speaks to an organisation's server as, minted once per **Sync organisation** and kept across Disconnect.
+_Avoid_: device, installation, session
+
+**Cursor**:
+How far in the organisation's changes this Mac has pulled.
+_Avoid_: offset, watermark, version
+
+**Push**:
+One page of **Mutation**s this Mac sends to the organisation's server, which answers which of them it applied.
+_Avoid_: flush, submit
+
+**Change**:
+A row of a synced table as the organisation's server last wrote it, which a pull brings past the **Cursor**.
+_Avoid_: diff, delta, record
+
+**Poke**:
+The signal the organisation's server sends over an open socket when its changes moved past a sequence number; it carries no data.
+_Avoid_: notification, ping
+
+**Carry**:
+The step that puts the content of the rows of an **Outbox** on the server before the engine pushes them.
+_Avoid_: upload, attach, preload
+
+**Document phases**:
+The last three phases of the **First upload**: the documents of the tasks a page shows, then every Markdown document, then every HTML document; the progress counts the last two.
+_Avoid_: document pass, document lane
+
+**Restore from the server**:
+The documents of a task the organisation's server holds that a restore writes onto a disk that lacks them, never over a file that is there.
+_Avoid_: download, pull documents, re-sync
+
+**Replay**:
+The one pull from a **Cursor** of 0 that brings back the rows skipped while a **Member task** was out of the **Sync window** (ADR-0104).
+_Avoid_: resync, rewind, full pull

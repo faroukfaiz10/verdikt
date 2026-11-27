@@ -1,0 +1,35 @@
+import type { AggregateID } from "@repo/core/libs/ddd/entity.base";
+import type { RepositoryPort } from "@repo/core/libs/ddd/repository.port";
+import type { CommentThreadAggregate } from "@repo/core/modules/comment/domain/comment-thread/comment-thread.aggregate";
+
+export interface StrayComment {
+  id: string;
+  orgId: string;
+  owner: string;
+  threadId: string;
+  body: string;
+  editedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  deletedAt: Date | null;
+}
+
+export interface PulledCommentThreads {
+  owner: string;
+  threads: readonly CommentThreadAggregate[];
+  strays: readonly StrayComment[];
+  away: readonly string[];
+}
+
+export const COMMENT_THREAD_REPOSITORY = Symbol("COMMENT_THREAD_REPOSITORY");
+
+export interface CommentThreadRepositoryPort extends RepositoryPort<CommentThreadAggregate> {
+  getByIdOrThrow(id: AggregateID): Promise<CommentThreadAggregate>;
+  findByDocument(
+    taskId: string,
+    path: string,
+  ): Promise<CommentThreadAggregate[]>;
+  findByTask(taskId: string): Promise<CommentThreadAggregate[]>;
+  applyRemote(pulled: PulledCommentThreads): Promise<void>;
+  forgetMemberTasks(taskIds: readonly string[]): Promise<void>;
+}

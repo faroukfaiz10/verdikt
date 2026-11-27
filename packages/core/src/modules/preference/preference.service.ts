@@ -1,0 +1,143 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { EventBus } from "@nestjs/cqrs";
+import {
+  VersionedJsonException,
+  VersionedJsonFromNewerVersionException,
+} from "@repo/core/libs/exceptions/exception";
+import { uuidV7 } from "@repo/core/libs/ids/uuid-v7";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import {
+  PREFERENCE_REPOSITORY,
+  type PreferenceRepositoryPort,
+} from "@repo/core/modules/preference/database/preference/preference.repository.port";
+import { PreferenceChangedEvent } from "@repo/core/modules/preference/domain/preference/preference-changed.event";
+import { PreferenceAggregate } from "@repo/core/modules/preference/domain/preference/preference.aggregate";
+import {
+  type LocalIdentity,
+  PREFERENCE_CATALOG,
+  type PreferenceName,
+  type PreferenceValues,
+  type WriteIdentity,
+} from "@repo/core/modules/preference/domain/preference/preference.catalog";
+
+export type {
+  Effort,
+  FirstLaunch,
+  LocalIdentity,
+  Model,
+  PermissionMode,
+  PreferenceName,
+  PreferenceValues,
+  StoredOpenIn,
+  Theme,
+  WriteIdentity,
+} from "@repo/core/modules/preference/domain/preference/preference.catalog";
+
+const FIRST_LAUNCH_SKIPPED: Partial<PreferenceValues> = {
+  firstLaunch: "done",
+};
+
+function isUnreadable(error: unknown): boolean {
+  return (
+    error instanceof VersionedJsonException ||
+    error instanceof VersionedJsonFromNewerVersionException
+  );
+}
+
+@Injectable()
+export class PreferenceService {
+  private readonly logger: LoggerPort;
+  private readonly imposed: Partial<PreferenceValues>;
+  private minting: Promise<NonNullable<LocalIdentity>> | null = null;
+
+  public constructor(
+    @Inject(PREFERENCE_REPOSITORY)
+    private readonly preferences: PreferenceRepositoryPort,
+    private readonly clock: ClockService,
+    private readonly events: EventBus,
+    logging: LoggingService,
+    config: CoreConfigService,
+  ) {
+    this.logger = logging.child({ context: "preference" });
+    this.imposed =
+      config.getFirstLaunchMode() === "skip" ? FIRST_LAUNCH_SKIPPED : {};
+  }
+
+  public async get<Name extends PreferenceName>(
+    name: Name,
+  ): Promise<PreferenceValues[Name]> {
+    const imposed = this.imposed[name];
+    if (imposed !== undefined) {
+      return imposed;
+    }
+    const fallback = PREFERENCE_CATALOG[name].defaultValue;
+    try {
+      const found = await this.preferences.getById(name);
+      return found?.isNamed(name) ? found.value() : fallback;
+    } catch (error) {
+      if (!isUnreadable(error)) {
+        throw error;
+      }
+      this.logger.error(
+        "a stored preference is unreadable, its default applies",
+        {
+          name,
+        },
+      );
+      return fallback;
+    }
+  }
+
+  public async set<Name extends PreferenceName>(
+    name: Name,
+    value: PreferenceValues[Name],
+  ): Promise<void> {
+    const preference = PreferenceAggregate.choose({
+      name,
+      value,
+      at: this.clock.now(),
+    });
+    if (preference.isDefault()) {
+      await this.preferences.delete(preference);
+    } else {
+      await this.preferences.save(preference);
+    }
+    this.events.publish(new PreferenceChangedEvent(name));
+  }
+
+  public localIdentity(at: Date): Promise<WriteIdentity> {
+    this.minting ??= this.readOrMintIdentity(at).catch((error: unknown) => {
+      this.minting = null;
+      throw error;
+    });
+    return this.minting;
+  }
+
+  public async writeIdentity(at: Date): Promise<WriteIdentity> {
+    const organisation = await this.get("organisationIdentity");
+    return organisation ?? this.localIdentity(at);
+  }
+
+  public attachOrganisation(identity: WriteIdentity): Promise<void> {
+    return this.set("organisationIdentity", identity);
+  }
+
+  public detachOrganisation(): Promise<void> {
+    return this.set("organisationIdentity", null);
+  }
+
+  private async readOrMintIdentity(
+    at: Date,
+  ): Promise<NonNullable<LocalIdentity>> {
+    const known = await this.get("localIdentity");
+    if (known !== null) {
+      return known;
+    }
+    const minted = { orgId: uuidV7(at), owner: uuidV7(at) };
+    await this.set("localIdentity", minted);
+    return minted;
+  }
+}

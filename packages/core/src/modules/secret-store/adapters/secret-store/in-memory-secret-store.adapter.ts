@@ -1,0 +1,51 @@
+import { once } from "node:events";
+
+import type {
+  SecretCipher,
+  SecretName,
+  SecretStorePort,
+  SecretWrite,
+} from "@repo/core/modules/secret-store/adapters/secret-store/secret-store.port";
+
+const OPEN_CIPHER: SecretCipher = {
+  encrypt: (plain) => Promise.resolve(plain),
+  decrypt: (cipher) => Promise.resolve(cipher),
+};
+
+const PROBE = "verdikt-keychain-probe";
+
+export class InMemorySecretStoreAdapter implements SecretStorePort {
+  private readonly kept = new Map<SecretName, string>();
+
+  public constructor(private readonly cipher: SecretCipher = OPEN_CIPHER) {}
+
+  public async read(name: SecretName): Promise<string | null> {
+    const cipher = this.kept.get(name) ?? null;
+    return cipher === null ? null : this.cipher.decrypt(cipher);
+  }
+
+  public async write(
+    name: SecretName,
+    { value, signal }: SecretWrite,
+  ): Promise<boolean> {
+    const cipher = await Promise.race([
+      this.cipher.encrypt(value),
+      once(signal, "abort").then(() => null),
+    ]);
+    if (cipher === null || signal.aborted) {
+      return false;
+    }
+    this.kept.set(name, cipher);
+    return true;
+  }
+
+  public forget(name: SecretName): Promise<void> {
+    this.kept.delete(name);
+    return Promise.resolve();
+  }
+
+  public async canKeep(): Promise<boolean> {
+    const sealed = await this.cipher.encrypt(PROBE);
+    return sealed !== null && (await this.cipher.decrypt(sealed)) === PROBE;
+  }
+}

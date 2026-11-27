@@ -1,0 +1,45 @@
+# Preference
+
+A preference is a value the app keeps for the whole app on this Mac, such as the theme, the first launch, the choices New task keeps (the last repo, the model, the permission mode and the fast mode), the default effort set in Settings, the Open in list, which the `open-in` module writes through this one, the local identity, which this module mints on first need, or the organisation's identity the sync module sets while attached; tasks and comments are written under the **Write identity** these two give. The host keeps it; the page may remember a passed first launch to skip a read. `PreferenceService` reads one, or its default when the user never changed it, and writes one; `GetPreferencesQuery` and `SetPreferenceCommand` serve the page, and `PreferenceChangedEvent` announces each write. Each preference is one row of a table only the host has (ADR-0025).
+
+## Language
+
+**Preference**:
+A value the app keeps for the whole app on this Mac, a choice of the user or a step they passed, with a default until it changes.
+_Avoid_: option, user setting
+
+**Theme**:
+The preference that picks the app's colours: System, which follows macOS, Light or Dark.
+_Avoid_: color scheme, dark mode
+
+**First launch**:
+The preference that records whether the user has passed the First launch screen on this Mac.
+_Avoid_: onboarding, setup wizard
+
+**Local identity**:
+The organisation and the owner this Mac minted once for itself, which it writes its tasks and comments under while solo; it is never overwritten.
+_Avoid_: account, user id, tenant
+
+**Write identity**:
+The organisation and the owner a new task or comment is written under: the organisation's ids while the sync module set them, the **Local identity** otherwise.
+_Avoid_: current user, active account, author
+
+**Last repo**:
+The preference that names the repo New task proposes, the one the user last chose or added.
+_Avoid_: default repo, current repo
+
+**Model**:
+The preference that picks the Claude model a new task's agent runs with, kept as the id Claude Code takes, such as `opus` or `claude-opus-5-5`.
+_Avoid_: engine, LLM
+
+**Effort**:
+The preference that picks how long the agent of a new session reasons unless its start picks another level: Low, Medium, High, Extra high or Max.
+_Avoid_: thinking level, reasoning budget
+
+**Permission mode**:
+The preference that picks what the agent of a new task may do without asking: the user's own Claude Code settings, Ask, Accept edits, Auto or Full access.
+_Avoid_: permissions preset, approval mode
+
+**Fast mode**:
+The preference that asks Claude Code to answer faster, on the models that support it, for every session started after it changes.
+_Avoid_: turbo, speed mode

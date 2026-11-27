@@ -1,0 +1,53 @@
+import type { MessagePortEnd } from "@repo/core/libs/process/message-port";
+import type { ProcessExit } from "@repo/core/modules/process/adapters/process/process.port";
+import type {
+  PtySize,
+  PtySpawnInput,
+} from "@repo/core/modules/pty/adapters/pty/pty.port";
+
+export const PTY_RUNTIME_PORT = Symbol("PTY_RUNTIME_PORT");
+
+export type TerminalPort = MessagePortEnd;
+
+export const PTY_STATUS_REPORTS = [
+  "idle",
+  "working",
+  "done",
+  "blocked",
+] as const;
+
+export type PtyStatusReport = (typeof PTY_STATUS_REPORTS)[number];
+
+export const PTY_PASTE_OUTCOMES = [
+  "pasted",
+  "not-bracketed",
+  "gone",
+  "unsafe",
+] as const;
+
+export type PtyPasteOutcome = (typeof PTY_PASTE_OUTCOMES)[number];
+
+export interface PtyExitFrame {
+  exit: { code: number | null; signal: string | null };
+}
+
+export interface PtyRuntimeSpawnInput extends PtySpawnInput {
+  terminalId: string;
+  terminalPort: TerminalPort;
+  onPortClosed: () => void;
+  onStatusReport?: ((report: PtyStatusReport) => void) | undefined;
+  onLastScreen?: ((screen: string) => void) | undefined;
+}
+
+export interface SpawnedPty {
+  pid: number;
+  exited: Promise<ProcessExit>;
+  resize(size: PtySize): void;
+  attach(terminalPort: TerminalPort): void;
+  dispose(): void;
+  paste(text: string): Promise<PtyPasteOutcome>;
+}
+
+export interface PtyRuntimePort {
+  spawn(input: PtyRuntimeSpawnInput): Promise<SpawnedPty>;
+}

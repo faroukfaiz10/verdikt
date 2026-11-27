@@ -1,0 +1,998 @@
+import { spawnSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+
+import { ArchiveRunAggregate } from "@repo/core/modules/archive/domain/archive-run/archive-run.aggregate";
+import type { RestoreRunResponseDto } from "@repo/core/modules/archive/queries/get-restore-run/get-restore-run.response.dto";
+import { RestoreWatchService } from "@repo/core/modules/archive/services/restore-run/restore-watch.service";
+import type { ScriptName } from "@repo/core/modules/script/script.config";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { SyncService } from "@repo/core/modules/sync/sync.service";
+import { TaskService } from "@repo/core/modules/task/task.service";
+import {
+  type WorktreeRecreation,
+  WorktreeService,
+} from "@repo/core/modules/worktree/worktree.service";
+import {
+  type ArchiveBed,
+  bootArchives,
+  bootRealArchives,
+  type RealArchiveBed,
+} from "@repo/core/test-utils/archive-run-testing";
+import {
+  bootRealProcessService,
+  type RealProcessBed,
+} from "@repo/core/test-utils/process-testing";
+import {
+  fakeScriptsOf,
+  SCRIPT_TEST_WORKTREES,
+  scriptTaskId,
+} from "@repo/core/test-utils/script-testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const ROOT = "/code/platform";
+const TASK = scriptTaskId(1);
+const SLUG = "fix-the-login";
+const WORKTREE = `${SCRIPT_TEST_WORKTREES}/${SLUG}`;
+const SHOWN = `~/Verdikt/worktrees/platform/${SLUG}`;
+const LAUNCH = "#!/bin/sh\npnpm dev &\n";
+const TEARDOWN = "#!/bin/sh\ndocker compose down\n";
+const FIRST_PID = 5000;
+const TEARDOWN_MS = 200;
+const EXITED = { code: 0, signal: null, error: null };
+
+type ScriptView = Awaited<ReturnType<ArchiveBed["views"]["view"]>>;
+
+function stepsOf(seen: (RestoreRunResponseDto | null)[]): (string | null)[] {
+  return seen.map((run) =>
+    run === null ? null : `${run.step}${run.failure === null ? "" : "!"}`,
+  );
+}
+
+function launchCounts(seen: (RestoreRunResponseDto | null)[]): unknown[] {
+  return seen.flatMap((run) =>
+    run?.step === "launch" ? [run.documents.count] : [],
+  );
+}
+
+describe("ArchiveService.restore", () => {
+  let bed: ArchiveBed;
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  async function boot(): Promise<void> {
+    bed = await bootArchives({ teardownMs: TEARDOWN_MS });
+    const removeWorktree = bed.git.removeWorktree.bind(bed.git);
+    vi.spyOn(bed.git, "removeWorktree").mockImplementation(async (input) => {
+      const removal = await removeWorktree(input);
+      bed.disk.dropFolder(input.path);
+      return removal;
+    });
+  }
+
+  async function scriptIs(
+    script: ScriptName,
+    statuses: string[],
+  ): Promise<ScriptView> {
+    let view: ScriptView | null = null;
+    await vi.waitFor(async () => {
+      view = await bed.views.view(TASK, script);
+      expect(statuses).toContain(view.state.status);
+    });
+    if (view === null) throw new Error("no view was read");
+    return view;
+  }
+
+  async function readyTask(index = 1, title = "Fix the login"): Promise<void> {
+    await bed.createTask({ index, title });
+    await vi.waitFor(async () => {
+      await expect(
+        bed.module.get(WorktreeService).placeOf(scriptTaskId(index)),
+      ).resolves.not.toBeNull();
+    });
+  }
+
+  async function approve(script: ScriptName): Promise<void> {
+    const asked = await scriptIs(script, ["waiting"]);
+    await bed.service.approve({
+      taskId: TASK,
+      script,
+      fingerprint: asked.state.question?.fingerprint ?? "",
+    });
+  }
+
+  async function archived(): Promise<void> {
+    await bed.archive(1);
+    await expect(bed.settled(1)).resolves.toEqual({ outcome: "done" });
+  }
+
+  function worktrees(): WorktreeService {
+    return bed.module.get(WorktreeService);
+  }
+
+  function worktreePaths(): string[] {
+    return bed.git.worktreesOf(ROOT).map((worktree) => worktree.path);
+  }
+
+  function launches(): number {
+    return bed.processes.spawned.filter((spawned) =>
+      spawned.args.includes(".verdikt/launch.sh"),
+    ).length;
+  }
+
+  function published(): (RestoreRunResponseDto | null)[] {
+    const seen: (RestoreRunResponseDto | null)[] = [];
+    const watch = bed.module.get(RestoreWatchService);
+    const publish = watch.publish.bind(watch);
+    vi.spyOn(watch, "publish").mockImplementation((taskId, run) => {
+      seen.push(run);
+      publish(taskId, run);
+    });
+    return seen;
+  }
+
+  function holdRecreation(): {
+    calls: ReturnType<typeof vi.spyOn>;
+    release: (answer?: WorktreeRecreation) => void;
+  } {
+    const service = worktrees();
+    const recreate = service.recreate.bind(service);
+    const held = Promise.withResolvers<WorktreeRecreation | null>();
+    const calls = vi
+      .spyOn(service, "recreate")
+      .mockImplementationOnce(async (input) => {
+        const answer = await held.promise;
+        return answer ?? recreate(input);
+      });
+    return {
+      calls,
+      release: (answer) => {
+        held.resolve(answer ?? null);
+      },
+    };
+  }
+
+  async function sessionStates(): Promise<string[]> {
+    const sessions = await bed.module.get(SessionService).forTasks([TASK]);
+    return (sessions.get(TASK) ?? []).map((session) => session.state);
+  }
+
+  it("answers the task first, off and on top, then replays its four steps and is done at the worktree's path", async () => {
+    await boot();
+    await readyTask(1);
+    await readyTask(2, "Add billing");
+    await archived();
+    const seen = published();
+    const held = holdRecreation();
+
+    const restored = await bed.restore(1);
+
+    expect(restored.task).toMatchObject({ id: TASK, state: "off" });
+    expect(restored.sessionId).toBe(restored.task.sessions[0]?.id);
+    expect((await bed.listedIds())[0]).toBe(TASK);
+    expect(worktreePaths()).not.toContain(WORKTREE);
+    held.release();
+
+    await expect(bed.restoreSettled(1)).resolves.toEqual({
+      outcome: "done",
+      path: WORKTREE,
+      shown: SHOWN,
+    });
+    expect(stepsOf(seen)).toEqual([
+      "worktree",
+      "documents",
+      "launch",
+      "resume",
+      null,
+    ]);
+    expect(seen[0]).toMatchObject({
+      sessionId: restored.sessionId,
+      worktree: {
+        path: WORKTREE,
+        shown: SHOWN,
+        branch: expect.stringContaining(SLUG),
+      },
+      documents: { count: null, folder: `.verdikt/tasks/${SLUG}` },
+    });
+    expect(worktreePaths()).toContain(WORKTREE);
+    await expect(bed.module.get(TaskService).stateOf(TASK)).resolves.toBe("on");
+    await expect(sessionStates()).resolves.toEqual(["on"]);
+    await expect(bed.restoreRuns.findAll()).resolves.toEqual([]);
+    await expect(bed.restoreRun(1)).resolves.toMatchObject({ run: null });
+    await expect(bed.restoreSettled(1)).resolves.toEqual({
+      outcome: "done",
+      path: WORKTREE,
+      shown: SHOWN,
+    });
+  });
+
+  it("counts the documents it put back", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    const seen = published();
+
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+
+    const counts = seen.flatMap((run) =>
+      run?.step === "launch" ? [run.documents.count] : [],
+    );
+    expect(counts[0]).toBeGreaterThan(0);
+  });
+
+  function taskFile(): string | undefined {
+    return bed.disk.files.get(`${WORKTREE}/.verdikt/tasks/${SLUG}/task.md`);
+  }
+
+  async function missingWorktree(): Promise<void> {
+    await boot();
+    await readyTask();
+    bed.disk.dropFolder(WORKTREE);
+    bed.git.dropFolder(WORKTREE);
+  }
+
+  it("writes task.md back from the first prompt when no copy was kept and a solo sync answers nothing, and counts it", async () => {
+    await missingWorktree();
+    expect(taskFile()).toBeUndefined();
+    const fetched = vi.spyOn(bed.module.get(SyncService), "putBackDocuments");
+    const seen = published();
+
+    await bed.restoreWorktree(1, "kept");
+    await bed.restoreSettled(1);
+
+    await expect(fetched.mock.results[0]?.value).resolves.toBeNull();
+    expect(taskFile()).toContain("Fix the login");
+    expect(launchCounts(seen)[0]).toBe(1);
+  });
+
+  it("counts the task.md it writes with the documents a copy without it put back", async () => {
+    await missingWorktree();
+    vi.spyOn(worktrees(), "putBackDocuments").mockResolvedValueOnce({
+      putBack: ["plan.md"],
+      alreadyThere: ["notes.md"],
+    });
+    const seen = published();
+
+    await bed.restoreWorktree(1, "kept");
+    await bed.restoreSettled(1);
+
+    expect(taskFile()).toContain("Fix the login");
+    expect(launchCounts(seen)[0]).toBe(3);
+  });
+
+  it("counts no document when there is no copy and no session", async () => {
+    await missingWorktree();
+    vi.spyOn(bed.module.get(SessionService), "firstPromptOf").mockResolvedValue(
+      null,
+    );
+    const seen = published();
+
+    await bed.restoreWorktree(1, "kept");
+    await bed.restoreSettled(1);
+
+    expect(taskFile()).toBeUndefined();
+    expect(launchCounts(seen)[0]).toBeNull();
+  });
+
+  it("keeps the task.md the copy put back, and counts each document once", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    const kept = await worktrees().keptDocuments(TASK);
+    const restoreTaskFile = vi.spyOn(worktrees(), "restoreTaskFile");
+    const seen = published();
+
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+
+    await expect(restoreTaskFile.mock.results[0]?.value).resolves.toBe(false);
+    expect(taskFile()).toContain("Fix the login");
+    expect(launchCounts(seen)[0]).toBe(kept?.length);
+  });
+
+  it("puts back the server's copy of a document rewritten since the last archive, not the older kept copy", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+    bed.disk.dropFolder(WORKTREE);
+    bed.git.dropFolder(WORKTREE);
+    const rewritten = `.verdikt/tasks/${SLUG}/task.md`;
+    vi.spyOn(
+      bed.module.get(SyncService),
+      "putBackDocuments",
+    ).mockImplementationOnce((taskId) => {
+      const path = `${WORKTREE}/${rewritten}`;
+      if (!bed.disk.files.has(path)) {
+        bed.disk.writeFile({ path, content: "# The plan, rewritten" });
+      }
+      return Promise.resolve(taskId === TASK ? [rewritten, "rates.md"] : []);
+    });
+    const seen = published();
+
+    await bed.restoreWorktree(1, "kept");
+    await bed.restoreSettled(1);
+
+    expect(taskFile()).toBe("# The plan, rewritten");
+    const copy = await worktrees().keptDocuments(TASK);
+    expect(launchCounts(seen)[0]).toBe((copy?.length ?? 0) + 1);
+  });
+
+  it("counts each path once across the kept copy, the server and task.md", async () => {
+    await missingWorktree();
+    vi.spyOn(worktrees(), "putBackDocuments").mockResolvedValueOnce({
+      putBack: ["plan.md"],
+      alreadyThere: ["notes.md"],
+    });
+    vi.spyOn(
+      bed.module.get(SyncService),
+      "putBackDocuments",
+    ).mockResolvedValueOnce(["plan.md", "notes.md", "rates.md"]);
+    const seen = published();
+
+    await bed.restoreWorktree(1, "kept");
+    await bed.restoreSettled(1);
+
+    expect(taskFile()).toContain("Fix the login");
+    expect(launchCounts(seen)[0]).toBe(4);
+  });
+
+  it("counts what the server alone put back, without a copy or a session", async () => {
+    await missingWorktree();
+    vi.spyOn(bed.module.get(SessionService), "firstPromptOf").mockResolvedValue(
+      null,
+    );
+    vi.spyOn(
+      bed.module.get(SyncService),
+      "putBackDocuments",
+    ).mockResolvedValueOnce(["rates.md"]);
+    const seen = published();
+
+    await bed.restoreWorktree(1, "kept");
+    await bed.restoreSettled(1);
+
+    expect(taskFile()).toBeUndefined();
+    expect(launchCounts(seen)[0]).toBe(1);
+  });
+
+  it("runs one sequence for two restores at once, and answers both the same", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    const recreate = vi.spyOn(worktrees(), "recreate");
+
+    const [first, second] = await Promise.all([bed.restore(1), bed.restore(1)]);
+    await bed.restoreSettled(1);
+
+    expect(second.sessionId).toBe(first.sessionId);
+    expect(second.task.id).toBe(TASK);
+    expect(recreate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<{
+    recreation: WorktreeRecreation;
+    cause: string;
+    detail: string | null;
+  }>([
+    {
+      recreation: { kind: "path-occupied" },
+      cause: "path-occupied",
+      detail: null,
+    },
+    {
+      recreation: { kind: "already-registered", branch: "main" },
+      cause: "path-occupied",
+      detail: null,
+    },
+    {
+      recreation: { kind: "already-registered", branch: null },
+      cause: "path-occupied",
+      detail: null,
+    },
+    {
+      recreation: { kind: "branch-elsewhere", path: "/code/platform-other" },
+      cause: "branch-elsewhere",
+      detail: "/code/platform-other",
+    },
+    {
+      recreation: {
+        kind: "branch-elsewhere",
+        path: "/fake/home/code/platform-other",
+      },
+      cause: "branch-elsewhere",
+      detail: "~/code/platform-other",
+    },
+    {
+      recreation: { kind: "locked-by-other" },
+      cause: "locked-by-other",
+      detail: null,
+    },
+    {
+      recreation: { kind: "branch-missing" },
+      cause: "branch-missing",
+      detail: null,
+    },
+    {
+      recreation: { kind: "branch-ambiguous" },
+      cause: "branch-unavailable",
+      detail: null,
+    },
+    {
+      recreation: { kind: "branch-unavailable" },
+      cause: "branch-unavailable",
+      detail: null,
+    },
+    {
+      recreation: { kind: "repo-missing" },
+      cause: "repo-missing",
+      detail: null,
+    },
+    { recreation: { kind: "git-missing" }, cause: "git-missing", detail: null },
+    { recreation: { kind: "git-too-old" }, cause: "git-too-old", detail: null },
+    { recreation: { kind: "timed-out" }, cause: "timed-out", detail: null },
+    {
+      recreation: { kind: "base-missing" },
+      cause: "base-missing",
+      detail: null,
+    },
+    { recreation: { kind: "no-worktree" }, cause: "unknown", detail: null },
+    { recreation: { kind: "unknown" }, cause: "unknown", detail: null },
+  ])(
+    "fails at the worktree on $recreation.kind as $cause, keeps the task restored and its documents kept",
+    async ({ recreation, cause, detail }) => {
+      await boot();
+      await readyTask();
+      await archived();
+      const kept = await worktrees().keptDocuments(TASK);
+      expect(kept?.length).toBeGreaterThan(0);
+      vi.spyOn(worktrees(), "recreate").mockResolvedValueOnce(recreation);
+
+      await bed.restore(1);
+
+      await expect(bed.restoreSettled(1)).resolves.toEqual({
+        outcome: "failed",
+        step: "worktree",
+      });
+      await expect(bed.restoreRun(1)).resolves.toMatchObject({
+        run: { step: "worktree", failure: { cause, detail } },
+      });
+      await expect(worktrees().keptDocuments(TASK)).resolves.toEqual(kept);
+      expect(await bed.listedIds()).toContain(TASK);
+      await expect(bed.module.get(TaskService).stateOf(TASK)).resolves.toBe(
+        "off",
+      );
+    },
+  );
+
+  it("is done with a worktree already registered on its own branch", async () => {
+    await boot();
+    await readyTask();
+    const branch = (await worktrees().forTasks([TASK])).get(TASK)?.branch;
+    await archived();
+    vi.spyOn(worktrees(), "recreate").mockResolvedValueOnce({
+      kind: "already-registered",
+      branch: branch ?? null,
+    });
+
+    await bed.restore(1);
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+  });
+
+  it("fails as repo-missing when the repo is gone, and as unknown when a step throws", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    vi.spyOn(worktrees(), "placeOf").mockResolvedValueOnce(null);
+
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+    await expect(bed.restoreRun(1)).resolves.toMatchObject({
+      run: { failure: { cause: "repo-missing" } },
+    });
+
+    vi.spyOn(worktrees(), "putBackDocuments").mockRejectedValueOnce(
+      new Error("disk unplugged"),
+    );
+    await bed.restore(1);
+
+    await expect(bed.restoreSettled(1)).resolves.toEqual({
+      outcome: "failed",
+      step: "documents",
+    });
+    await expect(bed.restoreRun(1)).resolves.toMatchObject({
+      run: { step: "documents", failure: { cause: "unknown", detail: null } },
+    });
+  });
+
+  it("replays every step from the worktree when it is tried again", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    vi.spyOn(worktrees(), "recreate").mockResolvedValueOnce({
+      kind: "locked-by-other",
+    });
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+    const seen = published();
+
+    await bed.restore(1);
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+    expect(stepsOf(seen)).toEqual([
+      "worktree",
+      "documents",
+      "launch",
+      "resume",
+      null,
+    ]);
+    expect(worktreePaths()).toContain(WORKTREE);
+  });
+
+  it("waits for the archive's cleaning before it recreates the worktree", async () => {
+    await boot();
+    bed.scripts.write(`${WORKTREE}/.verdikt/teardown.sh`, TEARDOWN);
+    await readyTask();
+    await scriptIs("launch", ["absent"]);
+    await bed.turnTask({ index: 1, state: "off" });
+    await approve("teardown");
+    bed.processes.exit(FIRST_PID, EXITED);
+    await scriptIs("teardown", ["passed"]);
+    await bed.turnTask({ index: 1, state: "on" });
+    const order: string[] = [];
+    const service = worktrees();
+    const remove = service.remove.bind(service);
+    const recreate = service.recreate.bind(service);
+    vi.spyOn(service, "remove").mockImplementation(async (input) => {
+      order.push("remove");
+      return remove(input);
+    });
+    vi.spyOn(service, "recreate").mockImplementation(async (input) => {
+      order.push("recreate");
+      return recreate(input);
+    });
+
+    await bed.archive(1);
+    await bed.restore(1);
+    bed.processes.exit(FIRST_PID + 1, EXITED);
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+    expect(order).toEqual(["remove", "recreate"]);
+    expect(worktreePaths()).toContain(WORKTREE);
+  });
+
+  it("deletes the archive run a failed cleaning left", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    await bed.runs.save(
+      ArchiveRunAggregate.start({
+        taskId: TASK,
+        repoRoot: ROOT,
+        at: bed.clock.now(),
+      }),
+    );
+
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+
+    await expect(bed.runs.findAll()).resolves.toEqual([]);
+  });
+
+  it("stops a restore under way when the task is archived again, and deletes its run", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    const held = holdRecreation();
+    await bed.restore(1);
+    await vi.waitFor(() => {
+      expect(held.calls).toHaveBeenCalled();
+    });
+    const seen = published();
+
+    const archiving = bed.archive(1);
+    held.release({ kind: "recreated", from: "local" });
+    await archiving;
+
+    await expect(bed.module.get(TaskService).isArchived(TASK)).resolves.toBe(
+      true,
+    );
+    await expect(bed.restoreRuns.findAll()).resolves.toEqual([]);
+    expect(seen.at(-1)).toBeNull();
+    await expect(bed.restoreSettled(1)).resolves.toEqual({ outcome: "none" });
+  });
+
+  it("answers a task that is not archived as it is and replays no step", async () => {
+    await boot();
+    await readyTask();
+    const recreate = vi.spyOn(worktrees(), "recreate");
+
+    const restored = await bed.restore(1);
+
+    expect(restored.task).toMatchObject({ id: TASK, state: "on" });
+    expect(restored.sessionId).toBe(restored.task.sessions[0]?.id);
+    await expect(bed.restoreSettled(1)).resolves.toEqual({ outcome: "none" });
+    await expect(bed.restoreRun(1)).resolves.toEqual({ run: null, next: 0 });
+    expect(recreate).not.toHaveBeenCalled();
+  });
+
+  it("waits at launch while launch asks, and is done once it is approved and passes", async () => {
+    await boot();
+    bed.scripts.write(bed.launchOf(WORKTREE), LAUNCH);
+    await readyTask();
+    await scriptIs("launch", ["waiting"]);
+    await archived();
+
+    await bed.restore(1);
+    await vi.waitFor(async () => {
+      await expect(bed.restoreRun(1)).resolves.toMatchObject({
+        run: { step: "launch", failure: null },
+      });
+    });
+    await approve("launch");
+    bed.processes.exit(FIRST_PID, EXITED);
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+    expect(launches()).toBe(1);
+  });
+
+  it("stops without a failure when the task is turned off while launch asks", async () => {
+    await boot();
+    bed.scripts.write(bed.launchOf(WORKTREE), LAUNCH);
+    await readyTask();
+    await scriptIs("launch", ["waiting"]);
+    await archived();
+
+    await bed.restore(1);
+    await vi.waitFor(async () => {
+      await expect(bed.restoreRun(1)).resolves.toMatchObject({
+        run: { step: "launch" },
+      });
+    });
+    await bed.turnTask({ index: 1, state: "off" });
+
+    await expect(bed.restoreSettled(1)).resolves.toEqual({ outcome: "none" });
+    await expect(bed.restoreRuns.findAll()).resolves.toEqual([]);
+    await expect(bed.restoreRun(1)).resolves.toMatchObject({ run: null });
+  });
+
+  it("stops a restore waiting at launch when the task is archived again", async () => {
+    await boot();
+    bed.scripts.write(bed.launchOf(WORKTREE), LAUNCH);
+    await readyTask();
+    await scriptIs("launch", ["waiting"]);
+    await archived();
+    await bed.restore(1);
+    await vi.waitFor(async () => {
+      await expect(bed.restoreRun(1)).resolves.toMatchObject({
+        run: { step: "launch", failure: null },
+      });
+    });
+
+    await bed.archive(1);
+
+    await expect(bed.module.get(TaskService).isArchived(TASK)).resolves.toBe(
+      true,
+    );
+    await expect(bed.restoreRuns.findAll()).resolves.toEqual([]);
+    await expect(bed.restoreSettled(1)).resolves.toEqual({ outcome: "none" });
+  });
+
+  it("runs launch itself when the task was turned on before the launch step", async () => {
+    await boot();
+    bed.scripts.write(bed.launchOf(WORKTREE), LAUNCH);
+    await readyTask();
+    await approve("launch");
+    bed.processes.exit(FIRST_PID, EXITED);
+    await scriptIs("launch", ["passed"]);
+    await archived();
+    const held = holdRecreation();
+    await bed.restore(1);
+    await vi.waitFor(() => {
+      expect(held.calls).toHaveBeenCalled();
+    });
+
+    await bed.turnTask({ index: 1, state: "on" });
+    held.release();
+    await vi.waitFor(() => {
+      expect(launches()).toBe(2);
+    });
+    bed.processes.exit(FIRST_PID + 1, EXITED);
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+    expect(launches()).toBe(2);
+  });
+
+  it("resumes no session for a task without one, and is not failed by a session that cannot turn on", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    vi.spyOn(bed.module.get(SessionService), "turn").mockRejectedValueOnce(
+      new Error("the session is gone"),
+    );
+
+    await bed.restore(1);
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+
+    await bed.archive(1);
+    await bed.settled(1);
+    vi.spyOn(bed.module.get(SessionService), "forTasks").mockResolvedValue(
+      new Map(),
+    );
+    const turn = vi.spyOn(bed.module.get(SessionService), "turn");
+    turn.mockClear();
+    const restored = await bed.restore(1);
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+    });
+
+    expect(restored.sessionId).toBeNull();
+    expect(turn).not.toHaveBeenCalled();
+  });
+
+  it("answers the run it has from the stream, then from the table after it forgot it", async () => {
+    await boot();
+    await readyTask();
+    await archived();
+    vi.spyOn(worktrees(), "recreate").mockResolvedValueOnce({
+      kind: "timed-out",
+    });
+    await bed.restore(1);
+    await bed.restoreSettled(1);
+
+    const snapshot = await bed.restoreRun(1);
+    const watched = bed.archives.watchRestore({ taskId: TASK, after: 0 });
+
+    await expect(watched.next()).resolves.toEqual({
+      done: false,
+      value: snapshot,
+    });
+    await watched.return(undefined);
+  });
+});
+
+const SETUP_ENV = {
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  HOME: process.env.HOME ?? tmpdir(),
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync("git", args, { cwd, env: SETUP_ENV });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr)}`);
+  }
+  return String(result.stdout);
+}
+
+describe("ArchiveService.restore on this Mac's git and disk", () => {
+  let processes: RealProcessBed;
+  let bed: RealArchiveBed;
+  let top: string;
+
+  afterEach(async () => {
+    await bed.module.close();
+    await processes.close();
+    await rm(top, { recursive: true, force: true });
+  });
+
+  it("answers the task on top first, then recreates the worktree at its path on the kept branch, puts back and counts the documents, runs launch again and turns the session on once", async () => {
+    top = await realpath(await mkdtemp(join(tmpdir(), "verdikt-restore-")));
+    const root = join(top, "platform");
+    git(top, "init", "--quiet", "--initial-branch=main", root);
+    git(root, "config", "user.name", "Ada Lovelace");
+    await writeFile(join(root, "README.md"), "# Platform\n");
+    git(root, "add", "README.md");
+    git(root, "commit", "--quiet", "-m", "first");
+    processes = await bootRealProcessService();
+    bed = await bootRealArchives({
+      processes: processes.service,
+      path: SETUP_ENV.PATH,
+      keptDocuments: join(top, "archived-documents"),
+    });
+    const fakes = fakeScriptsOf(bed.module);
+    const scripts = bed.module.get(ScriptService);
+    const repoId = await bed.seedRepo(root);
+    await bed.createTask({ repoId, index: 1, title: "Fix the login" });
+    let path = "";
+    await vi.waitFor(async () => {
+      const place = await bed.module.get(WorktreeService).placeOf(TASK);
+      expect(place).not.toBeNull();
+      path = place?.path ?? "";
+    });
+    await bed.createTask({ repoId, index: 2, title: "Add billing" });
+    const taskFolder = join(path, ".verdikt", "tasks", SLUG);
+    await mkdir(taskFolder, { recursive: true });
+    await writeFile(join(taskFolder, "plan.md"), "# Plan\n");
+    fakes.scripts.write(join(path, ".verdikt", "launch.sh"), LAUNCH);
+    const asked = await scripts.run(TASK, "launch");
+    await scripts.approve({
+      taskId: TASK,
+      script: "launch",
+      fingerprint: asked.state.question?.fingerprint ?? "",
+    });
+    const passed = scripts.launchEnded(TASK, {
+      signal: new AbortController().signal,
+      start: () => Promise.resolve(),
+    });
+    fakes.processes.exit(FIRST_PID, EXITED);
+    await expect(passed).resolves.toBe("passed");
+    await bed.archive(1);
+    await expect(bed.settled(1)).resolves.toEqual({ outcome: "done" });
+    const turn = vi.spyOn(bed.module.get(SessionService), "turn");
+    const service = bed.module.get(WorktreeService);
+    const recreate = service.recreate.bind(service);
+    const held = Promise.withResolvers<void>();
+    const recreating = vi
+      .spyOn(service, "recreate")
+      .mockImplementationOnce(async (input) => {
+        await held.promise;
+        return recreate(input);
+      });
+    const seen: (RestoreRunResponseDto | null)[] = [];
+    const watch = bed.module.get(RestoreWatchService);
+    const publish = watch.publish.bind(watch);
+    vi.spyOn(watch, "publish").mockImplementation((taskId, run) => {
+      seen.push(run);
+      publish(taskId, run);
+    });
+
+    const restored = await bed.restore(1);
+    expect(restored.task.state).toBe("off");
+    expect((await bed.listedIds())[0]).toBe(TASK);
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(
+      `worktree ${path}\n`,
+    );
+    held.resolve();
+    await vi.waitFor(() => {
+      expect(fakes.processes.spawned).toHaveLength(2);
+    });
+    fakes.processes.exit(FIRST_PID + 1, EXITED);
+
+    await expect(bed.restoreSettled(1)).resolves.toEqual({
+      outcome: "done",
+      path,
+      shown: path,
+    });
+    expect(recreating).toHaveBeenCalledTimes(1);
+    const listed = git(root, "worktree", "list", "--porcelain");
+    expect(listed).toContain(`worktree ${path}`);
+    expect(listed).toContain("branch refs/heads/ada/fix-the-login");
+    await expect(readFile(join(taskFolder, "plan.md"), "utf8")).resolves.toBe(
+      "# Plan\n",
+    );
+    expect((await readdir(taskFolder)).toSorted()).toEqual([
+      "plan.md",
+      "task.md",
+    ]);
+    expect(
+      seen.flatMap((run) =>
+        run?.step === "launch" ? [run.documents.count] : [],
+      )[0],
+    ).toBe(2);
+    expect(turn).toHaveBeenCalledTimes(1);
+    expect(turn).toHaveBeenCalledWith(restored.sessionId, "on");
+  });
+});
+
+describe("ArchiveService.restoreWorktree on this Mac's git and disk", () => {
+  let processes: RealProcessBed;
+  let bed: RealArchiveBed;
+  let top: string;
+  let root: string;
+  let path: string;
+  let branch: string;
+
+  afterEach(async () => {
+    await bed.module.close();
+    await processes.close();
+    await rm(top, { recursive: true, force: true });
+  });
+
+  async function deletedWorktree(): Promise<void> {
+    top = await realpath(await mkdtemp(join(tmpdir(), "verdikt-restore-")));
+    root = join(top, "platform");
+    git(top, "init", "--quiet", "--initial-branch=main", root);
+    git(root, "config", "user.name", "Ada Lovelace");
+    await writeFile(join(root, "README.md"), "# Platform\n");
+    git(root, "add", "README.md");
+    git(root, "commit", "--quiet", "-m", "first");
+    processes = await bootRealProcessService();
+    bed = await bootRealArchives({
+      processes: processes.service,
+      path: SETUP_ENV.PATH,
+      keptDocuments: join(top, "archived-documents"),
+    });
+    const repoId = await bed.seedRepo(root);
+    await bed.createTask({ repoId, index: 1, title: "Fix the login" });
+    await vi.waitFor(async () => {
+      const place = await bed.module.get(WorktreeService).placeOf(TASK);
+      expect(place).not.toBeNull();
+      path = place?.path ?? "";
+    });
+    const views = await bed.module.get(WorktreeService).forTasks([TASK]);
+    branch = views.get(TASK)?.branch ?? "";
+    await rm(path, { recursive: true, force: true });
+  }
+
+  function blockOf(): string[] {
+    return (
+      git(root, "worktree", "list", "--porcelain")
+        .split("\n\n")
+        .find((block) => block.startsWith(`worktree ${path}\n`))
+        ?.split("\n") ?? []
+    );
+  }
+
+  it("brings a deleted worktree back at its path, locked, on the kept branch, with its task.md", async () => {
+    await deletedWorktree();
+    await expect(bed.worktreePresence(1)).resolves.toMatchObject({
+      kind: "missing",
+      branch: { name: branch, state: "kept", base: "main" },
+    });
+
+    await bed.restoreWorktree(1, "kept");
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+      path,
+    });
+    expect(blockOf()).toContain(`branch refs/heads/${branch}`);
+    expect(blockOf().some((line) => line.startsWith("locked"))).toBe(true);
+    await expect(
+      readFile(
+        join(path, ".verdikt", "tasks", basename(path), "task.md"),
+        "utf8",
+      ),
+    ).resolves.toContain("Fix the login");
+    await expect(bed.worktreePresence(1)).resolves.toEqual({ kind: "present" });
+  });
+
+  it("starts the branch again from the base when its ref was deleted too", async () => {
+    await deletedWorktree();
+    git(root, "update-ref", "-d", `refs/heads/${branch}`);
+    await expect(bed.worktreePresence(1)).resolves.toMatchObject({
+      branch: { state: "gone", base: "main" },
+    });
+
+    await bed.restoreWorktree(1, "new-from-base");
+
+    await expect(bed.restoreSettled(1)).resolves.toMatchObject({
+      outcome: "done",
+      path,
+    });
+    expect(blockOf()).toContain(`branch refs/heads/${branch}`);
+    expect(git(root, "rev-parse", branch)).toBe(git(root, "rev-parse", "main"));
+  });
+});

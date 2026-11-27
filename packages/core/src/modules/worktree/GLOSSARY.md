@@ -1,0 +1,81 @@
+# Worktree
+
+A worktree is the folder of its own in which one task works on a repo, on a branch of its own. `WorktreeService` carries the context, from the making of a task's worktree to its removal and recreation, with the files and the task folder it holds and the documents kept while it is gone. Each worktree is one row of a table only the host has (ADR-0025).
+
+## Language
+
+**Worktree**:
+The folder of its own in which one task works on a repo, on the task's own branch.
+_Avoid_: clone, sandbox, copy
+
+**Worktree state**:
+Where the making of a task's worktree stands: creating, ready or failed.
+_Avoid_: status code, phase, step
+
+**Branch name**:
+The name of a task's branch, its first name and its slug joined by a slash, unique in the repo.
+_Avoid_: ref, branch label
+
+**First name**:
+The name of the user that starts every branch Verdikt makes, taken from their git name in the repo or else from their name on this Mac.
+_Avoid_: username, author, prefix
+
+**Slug**:
+The short form of a task's title that names its branch and its folders.
+_Avoid_: handle, key, short name
+
+**Task folder**:
+The folder of a worktree that holds the task's documents, starting with its prompt, and that git does not see.
+_Avoid_: docs folder, notes folder
+
+**Task folder watch**:
+The attention Verdikt keeps on one task folder, and on nothing else of its worktree, while its task is on and a page looks at its documents.
+_Avoid_: folder listener, folder monitor
+
+**Worktree file**:
+A file of a task's worktree, named by its path relative to the worktree, which never leads outside it, not even through a link.
+_Avoid_: repo file
+
+**Worktree file list**:
+The relative paths of every file of a worktree, its task folder included, but its git files and the worktrees made inside it, up to a bound, which it says when it cuts.
+_Avoid_: file index, file tree
+
+**Lock**:
+The mark git keeps on a worktree from the moment it exists, naming the task it belongs to, so that git never drops it on its own.
+_Avoid_: pin, hold
+
+**Removal**:
+A task's worktree taken off the disk and out of git's books (ADR-0088).
+_Avoid_: deletion, cleanup, prune
+
+**Loss inventory**:
+The uncommitted files a removal would lose, with the lines each adds and removes (ADR-0088).
+_Avoid_: dirty files, diff, changes
+
+**Recreation**:
+A task's worktree brought back at its same path, locked for its task: one Verdikt removed at archive (ADR-0088), or one whose folder went missing outside Verdikt, on its kept branch or on a new branch from the base when that branch is gone too (ADR-0092). It is the worktree's step of the user's restore, not the whole of it.
+_Avoid_: restore, re-add, rebuild
+
+**Missing worktree**:
+A ready task's worktree whose folder is no longer on the disk, while the task is not archived and no restore of it is under way (ADR-0092).
+_Avoid_: deleted worktree, lost worktree, broken worktree
+
+**Kept documents**:
+The copy of a task's chosen documents, kept in the app's data outside every worktree, whole or not at all, so that they outlive its removal and are put back in its recreated worktree without overwriting a file already there (ADR-0088). A path left out is skipped as missing, outside the worktree, or unreadable (ADR-0090).
+_Avoid_: backup, snapshot
+
+**Worktree failure**:
+Why a worktree could not be made, as one of a closed set of reasons kept with the worktree; a worktree is never made again on its own.
+_Avoid_: error, crash
+
+**Interrupted**:
+The worktree failure of a worktree whose host stopped while it was being made.
+_Avoid_: aborted, cancelled
+
+**Place**:
+The worktree a task works in once it is ready, seen from outside the worktree module.
+_Avoid_: location, cwd
+
+**Shared folder**:
+The folder of a worktree that holds read-only copies of the documents of the **Member task** its task was started from.
+_Avoid_: shared documents, colleague folder

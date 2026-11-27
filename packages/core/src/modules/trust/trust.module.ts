@@ -1,0 +1,20 @@
+import { Module } from "@nestjs/common";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { TRUST_DB } from "@repo/core/modules/trust/database/trust.tables";
+import { TrustedScriptRepository } from "@repo/core/modules/trust/database/trusted-script/trusted-script.repository";
+import { TRUSTED_SCRIPT_REPOSITORY } from "@repo/core/modules/trust/database/trusted-script/trusted-script.repository.port";
+import { FingerprintDomainService } from "@repo/core/modules/trust/domain/services/fingerprint/fingerprint.domain-service";
+import { ScriptDiffDomainService } from "@repo/core/modules/trust/domain/services/script-diff/script-diff.domain-service";
+import { TrustService } from "@repo/core/modules/trust/trust.service";
+
+@Module({
+  providers: [
+    CoreDatabaseModule.provideTables(TRUST_DB),
+    { provide: TRUSTED_SCRIPT_REPOSITORY, useClass: TrustedScriptRepository },
+    FingerprintDomainService,
+    ScriptDiffDomainService,
+    TrustService,
+  ],
+  exports: [TrustService],
+})
+export class CoreTrustModule {}

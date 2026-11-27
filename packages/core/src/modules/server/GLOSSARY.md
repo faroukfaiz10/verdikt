@@ -1,0 +1,85 @@
+# Server
+
+The organisation's server, as this Mac sees it: the session that connects the app to it, and whether the app and the server can still work together. `ServerService` connects and disconnects the app, keeps the session in the secret store through `SessionSecretService`, which reads it and writes it one change at a time, and learns the link at each call; `AccessLinkService` holds the access link the page opened and exchanges it for a session; `MemberService` lists, removes and resets the members, and issues and revokes their access links; `MemberDirectoryService` keeps the **Member directory** of the organisation, which `ServerService.memberNames()`, `members()` and `learnMembers()` serve to the other modules; `GetServerQuery`, `ListDevicesQuery`, `ConnectServerCommand`, `CheckServerCommand`, `SignOutDeviceCommand`, `GetAccessLinkQuery`, `OpenAccessLinkCommand`, `AcceptAccessLinkCommand`, `DismissAccessLinkCommand`, `ListMembersQuery`, `RemoveMemberCommand`, `ResetMemberPasswordCommand`, `CreateInvitationLinkCommand`, `CreateResetLinkCommand` and `RevokeAccessLinkCommand` serve the page; `CompatibilityDomainService` compares the two sides' floors, `ServerAnswerDomainService` turns a refused or unreachable answer into the value or the exception each call names for it, and `ServerApiPort` is how the app calls the server. `ServerService.putDocument`, `listDocuments` and `readDocument` carry the content of documents for the `sync` module, under the same session (ADR-0100). `ServerFeaturesService` keeps the features a compatible server named when the app connected to it, then at each check, forgotten with the session, which `ServerService.offers` reads; `ServerService.putConversationChunk` sends a chunk of a conversation copy for the `conversation-upload` module under the same session. `ServerService` publishes `ServerStateChangedEvent` when the session or the link changes, and `ServerCheckedEvent` after each check of the server. `MemberDirectoryChangedEvent` announces that a refresh of the **Member directory** changed who is listed or how they are named.
+
+## Language
+
+**Server**:
+The organisation's self-hosted Verdikt server, which the app connects to by its address.
+_Avoid_: backend, cloud, instance
+
+**Server address**:
+The https origin the user types to reach the server, with http accepted on this Mac only.
+_Avoid_: server URL, endpoint
+
+**Session**:
+The sign-in of one account on this Mac, which the server granted as a token. The host keeps it in `secrets.json`, encrypted by the keychain, until it ends.
+_Avoid_: login, auth state
+
+**Disconnect**:
+Leaving the organisation on this Mac: the app drops its session and goes back to solo mode, and the work stays on the Mac.
+_Avoid_: leave, log out, unlink
+
+**Connection**:
+What the page shows of the session: the organisation, the server and the account.
+_Avoid_: membership, server status
+
+**Organisation**:
+The team that owns the server, whose name the app shows once connected.
+_Avoid_: company, workspace, tenant
+
+**Account**:
+The email and role the session signed in with.
+_Avoid_: user, profile
+
+**Role**:
+What the account may do in the organisation: owner, admin or member.
+_Avoid_: permission, rank
+
+**Member**:
+A person of the organisation that an owner or an admin sees in Settings, with their role and how many devices they are signed in on.
+_Avoid_: teammate, seat, colleague
+
+**Member directory**:
+The id and name of every member of the organisation, as this Mac last learned them from the server. A member the server no longer lists stays in it, so their comments still show their name.
+_Avoid_: colleague list, roster, address book
+
+**Access link**:
+A link the server issues once, as an invitation, a first admin's link or a reset, that lets one person set or replace their password and opens a session.
+_Avoid_: invite link, magic link, join link
+
+**Document link**:
+A link that points at one document of one task on one organisation's server.
+_Avoid_: share link, permalink
+
+**Link**:
+Whether the server answered the last call this launch: unchecked, reachable or unreachable.
+_Avoid_: connection status, connectivity, online
+
+**Check**:
+The call to the server that learns whether the versions go together, the link, and whether the session still holds.
+_Avoid_: ping, heartbeat, poll
+
+**Device**:
+A Mac signed in to the account, each with its own session.
+_Avoid_: machine, client, computer
+
+**Device name**:
+The name the user gave this Mac, which the server shows beside the session. The server may know no name for a device, which the app then shows as "Unnamed device".
+_Avoid_: hostname, machine name
+
+**Protocol**:
+The number each side announces for the shape of what crosses between the app and the server.
+_Avoid_: API version, schema version
+
+**Floor**:
+The lowest protocol of the other side that one side still works with, with the release that brings it.
+_Avoid_: minimum version, baseline
+
+**Incompatibility**:
+The verdict, from the server's last readable compatibility answer, that one side's protocol is under the other's floor, naming which side is too old and the release it needs.
+_Avoid_: version mismatch, version conflict
+
+**Sharing pause**:
+The state of the app while an incompatibility holds, in which only the work that needs the server stops and local work goes on.
+_Avoid_: lock, block, read-only mode

@@ -1,0 +1,203 @@
+import { z } from "zod";
+
+import { serverProcedure } from "./access.js";
+import { DOCUMENT_PATH_MAX } from "./document-path.js";
+import { contentHashSchema } from "./documents.contract.js";
+import { syncErrors } from "./errors.js";
+
+export const SYNC_PUSH_MAX_MUTATIONS = 100;
+
+export const SYNC_MUTATION_NAMES = {
+  TASK_SAVE: "task.save",
+  COMMENT_THREAD_SAVE: "commentThread.save",
+  COMMENT_THREAD_RESOLVE: "commentThread.resolve",
+  COMMENT_SAVE: "comment.save",
+  DOCUMENT_SAVE: "document.save",
+} as const;
+
+export type SyncMutationName =
+  (typeof SYNC_MUTATION_NAMES)[keyof typeof SYNC_MUTATION_NAMES];
+
+export const SYNC_TASK_TITLE_MAX = 120;
+
+export const SYNC_NAME_MAX = 255;
+
+export const SYNC_PATH_MAX = DOCUMENT_PATH_MAX;
+
+export const SYNC_ANCHOR_EXACT_MAX = 1_048_576;
+
+export const SYNC_ANCHOR_CONTEXT_MAX = 32;
+
+export const SYNC_COMMENT_BODY_MAX = 10_000;
+
+const syncedIdSchema = z.uuid();
+
+const memberIdSchema = z.string().min(1).max(64);
+
+const instantSchema = z.iso.datetime();
+
+const visibilitySchema = z.enum(["private", "organization"]);
+
+const syncedRowSchema = {
+  id: syncedIdSchema,
+  visibility: visibilitySchema,
+  createdAt: instantSchema,
+  updatedAt: instantSchema,
+  deletedAt: instantSchema.nullable(),
+};
+
+export const taskSaveArgsSchema = z.object({
+  ...syncedRowSchema,
+  title: z.string().min(1).max(SYNC_TASK_TITLE_MAX),
+  repoName: z.string().min(1).max(SYNC_NAME_MAX),
+  branch: z.string().min(1).max(SYNC_NAME_MAX).nullable(),
+  position: z.number(),
+  state: z.enum(["on", "off", "archived"]),
+  pinned: z.boolean(),
+  archivedAt: instantSchema.nullable(),
+  archivedDocuments: z.number().int().min(0).nullable(),
+});
+
+export const commentAnchorSchema = z.object({
+  unit: z.enum(["block", "list-item", "table-cell", "code", "change"]),
+  exact: z.string().min(1).max(SYNC_ANCHOR_EXACT_MAX),
+  prefix: z.string().max(SYNC_ANCHOR_CONTEXT_MAX).nullable(),
+  suffix: z.string().max(SYNC_ANCHOR_CONTEXT_MAX).nullable(),
+});
+
+export const commentThreadSaveArgsSchema = z.object({
+  ...syncedRowSchema,
+  taskId: syncedIdSchema,
+  path: z.string().min(1).max(SYNC_PATH_MAX),
+  anchor: commentAnchorSchema,
+  resolvedAt: instantSchema.nullable(),
+  resolvedBy: memberIdSchema.nullable(),
+});
+
+export const commentThreadResolveArgsSchema = z.object({
+  id: syncedIdSchema,
+  resolvedAt: instantSchema.nullable(),
+  updatedAt: instantSchema,
+});
+
+export const commentSaveArgsSchema = z.object({
+  ...syncedRowSchema,
+  threadId: syncedIdSchema,
+  body: z.string().max(SYNC_COMMENT_BODY_MAX),
+  editedAt: instantSchema.nullable(),
+});
+
+export const documentSaveArgsSchema = z.object({
+  ...syncedRowSchema,
+  taskId: syncedIdSchema,
+  path: z.string().min(1).max(SYNC_PATH_MAX),
+  contentHash: contentHashSchema,
+  size: z.number().int().min(0),
+});
+
+export const syncMutationArgs = {
+  [SYNC_MUTATION_NAMES.TASK_SAVE]: taskSaveArgsSchema,
+  [SYNC_MUTATION_NAMES.COMMENT_THREAD_SAVE]: commentThreadSaveArgsSchema,
+  [SYNC_MUTATION_NAMES.COMMENT_THREAD_RESOLVE]: commentThreadResolveArgsSchema,
+  [SYNC_MUTATION_NAMES.COMMENT_SAVE]: commentSaveArgsSchema,
+  [SYNC_MUTATION_NAMES.DOCUMENT_SAVE]: documentSaveArgsSchema,
+} as const;
+
+export const pushedMutationSchema = z.object({
+  id: z.number().int().min(1),
+  name: z.string().min(1).max(64),
+  args: z.record(z.string(), z.unknown()),
+});
+
+export const pushInputSchema = z.object({
+  clientId: z.uuid(),
+  mutations: z.array(pushedMutationSchema).min(1).max(SYNC_PUSH_MAX_MUTATIONS),
+});
+
+export const pushResultSchema = z.object({
+  id: z.number().int(),
+  status: z.enum(["applied", "already-applied", "refused"]),
+  code: z.string().nullable(),
+});
+
+export const pushOutputSchema = z.object({
+  results: z.array(pushResultSchema),
+  lastMutationId: z.number().int(),
+  reached: z.number().int(),
+});
+
+export const SYNC_PULL_MAX_CHANGES = 1000;
+
+export const SYNC_PULL_DEFAULT_CHANGES = 500;
+
+export const SYNCED_TABLE_NAMES = [
+  "task",
+  "comment_thread",
+  "comment",
+  "document",
+] as const;
+
+export type SyncedTableName = (typeof SYNCED_TABLE_NAMES)[number];
+
+export const pullInputSchema = z.object({
+  after: z.number().int().min(0),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(SYNC_PULL_MAX_CHANGES)
+    .default(SYNC_PULL_DEFAULT_CHANGES),
+});
+
+export const syncedChangeSchema = z.object({
+  seq: z.number().int(),
+  table: z.enum(SYNCED_TABLE_NAMES),
+  row: z.record(z.string(), z.unknown()),
+});
+
+export const pullOutputSchema = z.object({
+  changes: z.array(syncedChangeSchema),
+  cursor: z.number().int(),
+  reached: z.number().int(),
+  more: z.boolean(),
+});
+
+export const syncContract = {
+  push: serverProcedure
+    .meta({ access: "member" })
+    .route({ method: "POST", path: "/sync/push" })
+    .errors(syncErrors)
+    .input(pushInputSchema)
+    .output(pushOutputSchema),
+  pull: serverProcedure
+    .meta({ access: "member" })
+    .route({ method: "POST", path: "/sync/pull" })
+    .input(pullInputSchema)
+    .output(pullOutputSchema),
+};
+
+export type TaskSaveArgs = z.infer<typeof taskSaveArgsSchema>;
+
+export type CommentThreadSaveArgs = z.infer<typeof commentThreadSaveArgsSchema>;
+
+export type CommentThreadResolveArgs = z.infer<
+  typeof commentThreadResolveArgsSchema
+>;
+
+export type CommentSaveArgs = z.infer<typeof commentSaveArgsSchema>;
+
+export type DocumentSaveArgs = z.infer<typeof documentSaveArgsSchema>;
+
+export type PushedMutation = z.infer<typeof pushedMutationSchema>;
+
+export type PushInput = z.infer<typeof pushInputSchema>;
+
+export type PushResult = z.infer<typeof pushResultSchema>;
+
+export type Pushed = z.infer<typeof pushOutputSchema>;
+
+export type PullInput = z.infer<typeof pullInputSchema>;
+
+export type SyncedChange = z.infer<typeof syncedChangeSchema>;
+
+export type Pulled = z.infer<typeof pullOutputSchema>;

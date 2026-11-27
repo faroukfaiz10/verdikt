@@ -17,6 +17,7 @@ const FILES = new Set([
 
 const world: World = {
   scripts: new Set(["lint", "lint:adr", "test:boot"]),
+  packageNames: new Set(["@repo/host"]),
   rules: new Map([["verdikt-style", new Set(["no-comments"])]]),
   topLevel: new Set(["scripts", "docs", ".agents", "packages", "packages/sdk"]),
   agents: new Set(["context-reviewer"]),
@@ -60,6 +61,15 @@ describe("referenceProblems", () => {
         "1: `docs/agents/issue-tracker.md`: no such file or folder",
         "2: link to ./gone.md: no such file",
       ],
+    );
+  });
+
+  test("checks a script filtered to a package of the tree, and leaves one filtered to a package not there yet alone", () => {
+    assert.deepEqual(
+      reasons(
+        "`pnpm --filter @repo/host gone` and `pnpm --filter desktop test:e2e:packaged`.",
+      ),
+      ["1: `pnpm gone`: no package.json defines this script"],
     );
   });
 

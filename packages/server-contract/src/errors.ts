@@ -1,0 +1,175 @@
+import { z } from "zod";
+
+export const SERVER_ERROR_CODES = {
+  AUTH_UNAUTHORIZED: "AUTH.UNAUTHORIZED",
+  AUTH_FORBIDDEN: "AUTH.FORBIDDEN",
+  AUTH_ORIGIN_REFUSED: "AUTH.ORIGIN_REFUSED",
+  SERVER_MIGRATING: "SERVER.MIGRATING",
+  SERVER_RATE_LIMITED: "SERVER.RATE_LIMITED",
+  LINK_NOT_FOUND: "LINK.NOT_FOUND",
+  LINK_USED: "LINK.USED",
+  LINK_EXPIRED: "LINK.EXPIRED",
+  MEMBER_EMAIL_TAKEN: "MEMBER.EMAIL_TAKEN",
+  MEMBER_EMAIL_REQUIRED: "MEMBER.EMAIL_REQUIRED",
+  MEMBER_NOT_FOUND: "MEMBER.NOT_FOUND",
+  MEMBER_PROTECTED: "MEMBER.PROTECTED",
+  DEVICE_NOT_FOUND: "DEVICE.NOT_FOUND",
+  SYNC_MUTATION_OUT_OF_ORDER: "SYNC.MUTATION_OUT_OF_ORDER",
+  SYNC_CLIENT_NOT_YOURS: "SYNC.CLIENT_NOT_YOURS",
+  DOCUMENTS_HASH_MISMATCH: "DOCUMENTS.HASH_MISMATCH",
+  DOCUMENTS_NOT_TEXT: "DOCUMENTS.NOT_TEXT",
+  DOCUMENTS_NOT_FOUND: "DOCUMENTS.NOT_FOUND",
+  CONVERSATIONS_HASH_MISMATCH: "CONVERSATIONS.HASH_MISMATCH",
+  CONVERSATIONS_TOO_LARGE: "CONVERSATIONS.TOO_LARGE",
+  CONVERSATIONS_CONFLICT: "CONVERSATIONS.CONFLICT",
+  CONVERSATIONS_STORE_FULL: "CONVERSATIONS.STORE_FULL",
+} as const;
+
+export type ServerErrorCode =
+  (typeof SERVER_ERROR_CODES)[keyof typeof SERVER_ERROR_CODES];
+
+export const RETRY_AFTER_SECONDS = 2;
+
+export const retryLaterSchema = z.object({
+  retryAfterSeconds: z.number().int().min(0),
+});
+
+export type RetryLater = z.infer<typeof retryLaterSchema>;
+
+export const commonErrors = {
+  [SERVER_ERROR_CODES.AUTH_UNAUTHORIZED]: {
+    status: 401,
+    message: "Sign in to the server first.",
+  },
+  [SERVER_ERROR_CODES.AUTH_FORBIDDEN]: {
+    status: 403,
+    message: "Your role does not allow this.",
+  },
+  [SERVER_ERROR_CODES.SERVER_MIGRATING]: {
+    status: 503,
+    message: "The server is updating its database. Try again shortly.",
+    data: retryLaterSchema,
+  },
+  [SERVER_ERROR_CODES.SERVER_RATE_LIMITED]: {
+    status: 429,
+    message: "Too many attempts. Try again shortly.",
+    data: retryLaterSchema,
+  },
+} as const;
+
+export const signInErrors = {
+  [SERVER_ERROR_CODES.AUTH_ORIGIN_REFUSED]: {
+    status: 403,
+    message: "This server refuses a sign-in sent by a page of another site.",
+  },
+} as const;
+
+export const linkErrors = {
+  [SERVER_ERROR_CODES.LINK_NOT_FOUND]: {
+    status: 404,
+    message: "This link does not exist on this server.",
+  },
+  [SERVER_ERROR_CODES.LINK_USED]: {
+    status: 409,
+    message: "This link was already used.",
+  },
+  [SERVER_ERROR_CODES.LINK_EXPIRED]: {
+    status: 410,
+    message: "This link has expired.",
+  },
+} as const;
+
+export const memberErrors = {
+  [SERVER_ERROR_CODES.MEMBER_EMAIL_TAKEN]: {
+    status: 409,
+    message: "A member of this organization already uses this email.",
+  },
+  [SERVER_ERROR_CODES.MEMBER_EMAIL_REQUIRED]: {
+    status: 400,
+    message: "This invitation needs the email of the person who joins.",
+  },
+  [SERVER_ERROR_CODES.MEMBER_NOT_FOUND]: {
+    status: 404,
+    message: "This member is not in the organization.",
+  },
+  [SERVER_ERROR_CODES.MEMBER_PROTECTED]: {
+    status: 403,
+    message: "Nobody can do this to themselves or to the owner.",
+  },
+} as const;
+
+export const deviceErrors = {
+  [SERVER_ERROR_CODES.DEVICE_NOT_FOUND]: {
+    status: 404,
+    message: "This device is not signed in to your account.",
+  },
+} as const;
+
+export const mutationOutOfOrderSchema = z.object({
+  lastMutationId: z.number().int().min(0),
+});
+
+export type MutationOutOfOrder = z.infer<typeof mutationOutOfOrderSchema>;
+
+export const syncErrors = {
+  [SERVER_ERROR_CODES.SYNC_MUTATION_OUT_OF_ORDER]: {
+    status: 409,
+    message:
+      "These mutations do not follow the last one the server applied for this client.",
+    data: mutationOutOfOrderSchema,
+  },
+  [SERVER_ERROR_CODES.SYNC_CLIENT_NOT_YOURS]: {
+    status: 403,
+    message: "This sync client belongs to another member.",
+  },
+} as const;
+
+export const documentUploadErrors = {
+  [SERVER_ERROR_CODES.DOCUMENTS_HASH_MISMATCH]: {
+    status: 400,
+    message: "This content does not have the hash it was sent under.",
+  },
+  [SERVER_ERROR_CODES.DOCUMENTS_NOT_TEXT]: {
+    status: 400,
+    message: "A document must be UTF-8 text without a NUL character.",
+  },
+} as const;
+
+export const documentReadErrors = {
+  [SERVER_ERROR_CODES.DOCUMENTS_NOT_FOUND]: {
+    status: 404,
+    message: "This document does not exist or you cannot read it.",
+  },
+} as const;
+
+export const conversationChunkErrors = {
+  [SERVER_ERROR_CODES.CONVERSATIONS_HASH_MISMATCH]: {
+    status: 400,
+    message:
+      "This chunk does not unzip to bytes with the hash it was sent under.",
+  },
+  [SERVER_ERROR_CODES.CONVERSATIONS_TOO_LARGE]: {
+    status: 400,
+    message:
+      "This chunk or the conversation it belongs to is larger than the server keeps.",
+  },
+  [SERVER_ERROR_CODES.CONVERSATIONS_CONFLICT]: {
+    status: 409,
+    message: "This chunk does not follow the copy it names: start a new copy.",
+  },
+  [SERVER_ERROR_CODES.CONVERSATIONS_STORE_FULL]: {
+    status: 507,
+    message: "The server keeps no more conversations: its cap is reached.",
+  },
+} as const;
+
+export const SYNC_REFUSAL_CODES = {
+  UNKNOWN_MUTATION: "SYNC.UNKNOWN_MUTATION",
+  INVALID_ARGUMENTS: "SYNC.INVALID_ARGUMENTS",
+  NOT_OWNER: "SYNC.NOT_OWNER",
+  PARENT_NOT_FOUND: "SYNC.PARENT_NOT_FOUND",
+  BLOB_NOT_FOUND: "SYNC.BLOB_NOT_FOUND",
+} as const;
+
+export type SyncRefusalCode =
+  (typeof SYNC_REFUSAL_CODES)[keyof typeof SYNC_REFUSAL_CODES];

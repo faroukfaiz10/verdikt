@@ -1,0 +1,26 @@
+export const CURRENT_PROTOCOL = 1;
+
+export const MIN_APP_PROTOCOL = 1;
+
+export const MIN_SERVER_PROTOCOL = 1;
+
+export interface ProtocolFloor {
+  protocol: number;
+  firstAppVersion: string;
+  firstServerVersion: string;
+}
+
+export const PROTOCOL_FLOORS: readonly [ProtocolFloor, ...ProtocolFloor[]] = [
+  { protocol: 1, firstAppVersion: "0.1.0", firstServerVersion: "0.1.0" },
+];
+
+export function floorOf(protocol: number): ProtocolFloor {
+  return (
+    PROTOCOL_FLOORS.findLast((floor) => floor.protocol <= protocol) ??
+    PROTOCOL_FLOORS[0]
+  );
+}
+
+export const FEATURES: readonly string[] = ["sync"];
+
+export const CONVERSATIONS_FEATURE = "conversations";

@@ -39,8 +39,11 @@ permissions:
 catalog:
   "@orpc/client": ^1.16.1
   "@orpc/contract": ^1.16.1
+  "@orpc/openapi": 1.16.1
   "@orpc/server": ^1.16.1
+  "@orpc/zod": 1.16.1
   "@types/node": ^24.19.2
+  testcontainers: ^12.2.1
   tsx: ^4.23.13
   typescript: 7.0.2
   vitest: ^5.0.5

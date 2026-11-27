@@ -1,0 +1,23 @@
+import { accountContract } from "./account.contract.js";
+import { compatibilityContract } from "./compatibility.contract.js";
+import { conversationsContract } from "./conversations.contract.js";
+import { devicesContract } from "./devices.contract.js";
+import { documentsContract } from "./documents.contract.js";
+import { linksContract } from "./links.contract.js";
+import { membersContract } from "./members.contract.js";
+import { syncContract } from "./sync.contract.js";
+
+export const SERVER_API_PREFIX = "/api/v1";
+
+export const serverContract = {
+  compatibility: compatibilityContract,
+  account: accountContract,
+  links: linksContract,
+  devices: devicesContract,
+  members: membersContract,
+  sync: syncContract,
+  documents: documentsContract,
+  conversations: conversationsContract,
+};
+
+export type ServerContract = typeof serverContract;

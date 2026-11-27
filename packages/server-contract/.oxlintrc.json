@@ -1,0 +1,62 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/node.json"],
+  "jsPlugins": ["../../oxlint-plugins/shared/server-contract/index.js"],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/server-contract/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/server-contract/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": [
+              "*",
+              "!@orpc/contract",
+              "!@orpc/contract/**",
+              "!./*",
+              "!zod",
+              "!zod/**"
+            ],
+            "message": "@repo/server-contract imports only @orpc/contract, zod and its own files, because the server and the app's host both compile it and anything else would carry one side's code into the other."
+          }
+        ]
+      }
+    ],
+    "verdikt-server-contract/procedure-declares-route-and-output": "error",
+    "verdikt-server-contract/schema-stays-describable": "error"
+  },
+  "overrides": [
+    // These import patterns guard what the package ships; its scripts, its specs and its tool configs run on the developer's machine, generate or check the OpenAPI document, and ship nothing.
+    {
+      "files": ["scripts/**", "test/**", "**/*.spec.ts", "vitest.config.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    }
+  ]
+}

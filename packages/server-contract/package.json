@@ -1,0 +1,37 @@
+{
+  "name": "@repo/server-contract",
+  "version": "0.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/server-contract/.oxlintrc.json packages/server-contract",
+    "openapi:write": "tsx scripts/write-openapi.ts snapshot",
+    "openapi:freeze": "tsx scripts/write-openapi.ts baseline"
+  },
+  "dependencies": {
+    "@orpc/contract": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@orpc/openapi": "catalog:",
+    "@orpc/server": "catalog:",
+    "@orpc/zod": "catalog:",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "testcontainers": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

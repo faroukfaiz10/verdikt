@@ -33,6 +33,7 @@ const PNPM_COMMANDS = new Set([
 
 export type World = {
   scripts: ReadonlySet<string>;
+  packageNames: ReadonlySet<string>;
   rules: ReadonlyMap<string, ReadonlySet<string>>;
   topLevel: ReadonlySet<string>;
   agents: ReadonlySet<string>;
@@ -47,14 +48,27 @@ const RULE = /(?<![@\w/-])((?:verdikt-[a-z-]+|eslint-core)\/[a-z0-9-]+)/g;
 const PLACEHOLDER = /[*<>{}$|]|NNNN/;
 const NAMED = /`\/?([a-z][a-z0-9-]*)` (skill|sub-agent|agent)\b/g;
 
-function scriptOf(command: string): string | null {
+function scriptOf(
+  command: string,
+  world: World,
+): { script: string | null; filterAbsent: boolean } {
   const words = command.split(/\s+/);
   let index = 0;
+  let filterAbsent = false;
   while (words[index]?.startsWith("-") === true || words[index] === "run") {
-    index += words[index] === "--filter" ? 2 : 1;
+    if (words[index] === "--filter") {
+      const filter = words[index + 1] ?? "";
+      if (/^[@\w/-]+$/.test(filter) && !world.packageNames.has(filter))
+        filterAbsent = true;
+      index += 2;
+    } else index += 1;
   }
   const word = words[index] ?? "";
-  return /^[a-z][\w:-]*$/.test(word) && !PNPM_COMMANDS.has(word) ? word : null;
+  return {
+    script:
+      /^[a-z][\w:-]*$/.test(word) && !PNPM_COMMANDS.has(word) ? word : null,
+    filterAbsent,
+  };
 }
 
 function isRepoPath(token: string, world: World): boolean {
@@ -85,8 +99,8 @@ function spanReasons(content: string, world: World): string[] {
   return [...content.matchAll(CODE_SPAN)].flatMap(([, span = ""]) => {
     const reasons: string[] = [];
     if (span.startsWith("pnpm ")) {
-      const script = scriptOf(span.slice(5));
-      if (script !== null && !world.scripts.has(script))
+      const { script, filterAbsent } = scriptOf(span.slice(5), world);
+      if (script !== null && !filterAbsent && !world.scripts.has(script))
         reasons.push(`\`pnpm ${script}\`: no package.json defines this script`);
     } else if (isRepoPath(span, world)) {
       const path = span
@@ -173,14 +187,15 @@ function isIgnored(path: string): boolean {
 async function loadWorld(): Promise<{ world: World; pluginFolders: string[] }> {
   const tracked = git(["ls-files", "-z"]).split("\0").filter(Boolean);
   const scripts = new Set<string>();
+  const packageNames = new Set<string>();
   for (const manifest of tracked.filter((path) =>
     path.endsWith("package.json"),
   )) {
-    const own = objectField(
-      parseJsonObject(readFileSync(manifest, "utf8"), manifest),
-      "scripts",
-    );
-    for (const script of Object.keys(own)) scripts.add(script);
+    const parsed = parseJsonObject(readFileSync(manifest, "utf8"), manifest);
+    for (const script of Object.keys(objectField(parsed, "scripts")))
+      scripts.add(script);
+    const name = stringField(parsed, "name");
+    if (name !== null) packageNames.add(name);
   }
   const indexes = globSync("oxlint-plugins/*/*/index.js").toSorted();
   const rules = new Map<string, Set<string>>();
@@ -196,6 +211,7 @@ async function loadWorld(): Promise<{ world: World; pluginFolders: string[] }> {
   return {
     world: {
       scripts,
+      packageNames,
       rules,
       topLevel: new Set(
         tracked.flatMap((path) => {

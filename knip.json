@@ -3,6 +3,9 @@
   "rules": {
     "duplicates": "off"
   },
+  "ignoreIssues": {
+    "packages/server-contract/scripts/openapi-document.ts": ["exports"]
+  },
   "workspaces": {
     ".": {
       "entry": [
@@ -18,6 +21,9 @@
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]
+    },
+    "packages/server-contract": {
+      "ignoreDependencies": ["testcontainers"]
     }
   }
 }

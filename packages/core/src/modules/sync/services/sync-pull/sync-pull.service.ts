@@ -10,14 +10,11 @@ import type {
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
 import { ServerService } from "@repo/core/modules/server/server.service";
 import {
-  SYNC_PORT,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
-import {
   SYNC_ORGANISATION_REPOSITORY,
   type SyncOrganisationRepositoryPort,
 } from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
 import type { SyncOrganisationAggregate } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.aggregate";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import { TeamService } from "@repo/core/modules/team/team.service";
@@ -41,7 +38,7 @@ export class SyncPullService {
   private readonly logger: LoggerPort;
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     @Inject(SYNC_ORGANISATION_REPOSITORY)
     private readonly organisations: SyncOrganisationRepositoryPort,
     private readonly tasks: TaskService,

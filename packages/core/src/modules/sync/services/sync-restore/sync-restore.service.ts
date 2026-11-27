@@ -7,11 +7,8 @@ import type {
 } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
-import {
-  SYNC_PORT,
-  type ServerDocument,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
+import type { ServerDocument } from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import {
   type PutBackDocuments,
   type PutBackFile,
@@ -41,7 +38,7 @@ export class SyncRestoreService {
   private readonly logger: Pick<LoggerPort, "warn" | "error">;
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     @Inject(DocumentService) private readonly documents: RestoreDocuments,
     @Inject(WorktreeService) private readonly worktrees: RestoreWorktrees,
     @Inject(LoggingService) logging: RestoreLogging,
@@ -51,7 +48,7 @@ export class SyncRestoreService {
 
   public async putBack(taskId: string): Promise<string[] | null> {
     try {
-      const snapshot = await this.sync.organisation();
+      const snapshot = await this.sync.snapshot();
       if (snapshot.mode === "solo" || snapshot.identity === null) {
         return null;
       }

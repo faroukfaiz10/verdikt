@@ -132,7 +132,6 @@ describe("HostModule", () => {
         "FakePtyRuntimeAdapter",
         "FakeProcessAdapter",
         "InMemoryDatabaseDialectAdapter",
-        "FakeSyncAdapter",
         "FakeDetectedAppsAdapter",
         "FakeLauncherAdapter",
         "InMemoryOpenInDiskAdapter",

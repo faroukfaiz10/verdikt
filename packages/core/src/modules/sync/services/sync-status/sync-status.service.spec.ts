@@ -10,25 +10,16 @@ import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-st
 import { ServerCheckedEvent } from "@repo/core/modules/server/domain/server/server-checked.event";
 import { ServerStateChangedEvent } from "@repo/core/modules/server/domain/server/server-state-changed.event";
 import { CoreServerModule } from "@repo/core/modules/server/server.module";
-import {
-  type PokeWatch,
-  type PullResult,
-  SYNC_PORT,
-  type SyncAnswer,
-  type SyncFacts,
-  type SyncMode,
-  type SyncPort,
-  type SyncPortStatus,
-  type SyncPushed,
-  type SyncSnapshot,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
 import type {
+  SyncFacts,
   SyncLinkFacts,
   SyncProgress,
 } from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
 import type { GetSyncStatusResponseDto } from "@repo/core/modules/sync/queries/get-sync-status/get-sync-status.response.dto";
 import { SyncEngineService } from "@repo/core/modules/sync/services/sync-engine/sync-engine.service";
 import { SyncProgressService } from "@repo/core/modules/sync/services/sync-progress/sync-progress.service";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
+import type { SyncSessionStatus } from "@repo/core/modules/sync/services/sync-session/sync-session.types";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
 import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
 import {
@@ -73,7 +64,7 @@ class ScriptedProgress {
   public progress: SyncProgress = NO_PROGRESS;
 }
 
-function playedBy(facts: SyncLinkFacts | SyncFacts): SyncPortStatus {
+function playedBy(facts: SyncLinkFacts | SyncFacts): SyncSessionStatus {
   const { connected, link, compatible } = facts;
   return {
     connected,
@@ -90,44 +81,12 @@ function playedBy(facts: SyncLinkFacts | SyncFacts): SyncPortStatus {
   };
 }
 
-class ScriptedSyncPort implements SyncPort {
+class ScriptedSyncSession {
   public facts: SyncLinkFacts | SyncFacts = SYNCED;
   public fails = false;
   public reads = 0;
 
-  public mode(): Promise<SyncMode> {
-    return Promise.resolve(this.facts.connected ? "organisation" : "solo");
-  }
-
-  public organisation(): Promise<SyncSnapshot> {
-    return Promise.resolve({ mode: "organisation", identity: null });
-  }
-
-  public push(): Promise<SyncAnswer<SyncPushed>> {
-    return Promise.resolve({ ok: false, failure: "unreachable" });
-  }
-
-  public pull(): Promise<SyncAnswer<PullResult>> {
-    return Promise.resolve({ ok: false, failure: "unreachable" });
-  }
-
-  public watch(): PokeWatch {
-    return { close: () => undefined };
-  }
-
-  public putDocument(): Promise<SyncAnswer<boolean>> {
-    return Promise.resolve({ ok: false, failure: "unreachable" });
-  }
-
-  public documents(): Promise<SyncAnswer<never[]>> {
-    return Promise.resolve({ ok: false, failure: "unreachable" });
-  }
-
-  public readDocument(): Promise<SyncAnswer<null>> {
-    return Promise.resolve({ ok: false, failure: "unreachable" });
-  }
-
-  public status(): Promise<SyncPortStatus> {
+  public status(): Promise<SyncSessionStatus> {
     this.reads += 1;
     return this.fails
       ? Promise.reject(new Error("the keychain did not answer"))
@@ -139,13 +98,13 @@ describe("SyncStatusService", () => {
   let module: TestingModule;
   let clock: CoreTestingModule["clock"];
   let logger: CoreTestingModule["logger"];
-  let port: ScriptedSyncPort;
+  let port: ScriptedSyncSession;
   let engine: ScriptedProgress;
   let statuses: SyncStatusService;
   let left: AbortController;
 
   beforeEach(async () => {
-    port = new ScriptedSyncPort();
+    port = new ScriptedSyncSession();
     engine = new ScriptedProgress();
     ({ module, clock, logger } = await createCoreTestingModule({
       dialect: new InMemoryDatabaseDialectAdapter(),
@@ -164,7 +123,7 @@ describe("SyncStatusService", () => {
       ],
       overrides: [
         ...withoutComputerName(),
-        { provide: SYNC_PORT, useValue: port },
+        { provide: SyncSessionService, useValue: port },
         { provide: SyncEngineService, useValue: {} },
         {
           provide: SyncProgressService,

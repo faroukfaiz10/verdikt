@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { inBatches } from "@repo/core/libs/async/in-batches";
 import {
   type DocumentSaveArgs,
@@ -7,11 +7,8 @@ import {
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
-import {
-  SYNC_PORT,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
 import type { Carried } from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import { documentContentHash } from "@repo/server-contract/document-content";
 
 const UPLOADS_AT_ONCE = 4;
@@ -28,7 +25,7 @@ export class SyncDocumentCarryService {
   private readonly logger: LoggerPort;
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     private readonly documents: DocumentService,
     logging: LoggingService,
   ) {

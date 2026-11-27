@@ -1,13 +1,12 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
-import type { PokeClosure } from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import type {
+  PokeClosure,
+  PokeWatch,
+} from "@repo/core/modules/server/adapters/server-api/server-api.port";
 import { ServerService } from "@repo/core/modules/server/server.service";
-import {
-  SYNC_PORT,
-  type PokeWatch,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 
 const CHECKED_ON: ReadonlySet<PokeClosure> = new Set(["signed-out", "lost"]);
 
@@ -37,7 +36,7 @@ export class SyncPokeService {
   private retrying: Retrying | null = null;
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     private readonly server: ServerService,
     logging: LoggingService,
   ) {

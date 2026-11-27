@@ -24,6 +24,7 @@ import {
   ServerTooManyAttemptsException,
 } from "@repo/core/modules/server/domain/server/server.exceptions";
 import { ServerService } from "@repo/core/modules/server/server.service";
+import type { SyncLinkFacts } from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
 import type {
   SyncAnswer,
   SyncDocumentPutInput,
@@ -35,8 +36,8 @@ import type {
   SyncPushed,
   SyncPushInput,
   SyncSnapshot,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
-import type { SyncLinkFacts } from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
+  SyncSessionStatus,
+} from "@repo/core/modules/sync/services/sync-session/sync-session.types";
 
 export type SyncServer = Pick<
   ServerService,
@@ -267,7 +268,11 @@ export class SyncSessionService {
     };
   }
 
-  public async facts(): Promise<SyncLinkFacts> {
+  public async status(): Promise<SyncSessionStatus> {
+    return { ...(await this.facts()), played: null };
+  }
+
+  private async facts(): Promise<SyncLinkFacts> {
     const connected = await this.server.hasSession();
     const incompatibility = await this.server.incompatibility();
     const named = !connected || (await this.server.membership()) !== null;

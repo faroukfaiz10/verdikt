@@ -4,8 +4,8 @@ import type {
   PokeListener,
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
 import type { ServerService } from "@repo/core/modules/server/server.service";
-import type { SyncPort } from "@repo/core/modules/sync/adapters/sync/sync.port";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
+import type { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,7 +55,7 @@ describe("SyncPokeService", () => {
       },
     };
     pokes = new SyncPokeService(
-      sockets as unknown as SyncPort,
+      sockets as unknown as SyncSessionService,
       server as unknown as ServerService,
       new LoggingService(new FakeLoggerAdapter()),
     );

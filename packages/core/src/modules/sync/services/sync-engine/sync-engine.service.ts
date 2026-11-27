@@ -25,10 +25,6 @@ import type {
 import { ServerCheckedEvent } from "@repo/core/modules/server/domain/server/server-checked.event";
 import { ServerStateChangedEvent } from "@repo/core/modules/server/domain/server/server-state-changed.event";
 import {
-  SYNC_PORT,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
-import {
   SYNC_ORGANISATION_REPOSITORY,
   type SyncOrganisationRepositoryPort,
 } from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
@@ -52,6 +48,7 @@ import type {
 import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
 import { SyncPullService } from "@repo/core/modules/sync/services/sync-pull/sync-pull.service";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
 import { TaskSavedEvent } from "@repo/core/modules/task/domain/task/task-saved.event";
 
@@ -113,7 +110,7 @@ export class SyncEngineService
   private closed = false;
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     @Inject(SYNC_ORGANISATION_REPOSITORY)
     private readonly organisations: SyncOrganisationRepositoryPort,
     private readonly outboxes: SyncOutboxesService,
@@ -165,7 +162,7 @@ export class SyncEngineService
 
   private async run(): Promise<void> {
     const attached = await this.organisations.findAttached();
-    const { mode, identity } = await this.sync.organisation();
+    const { mode, identity } = await this.sync.snapshot();
     if (mode === "solo") {
       this.pokes.close();
       await this.detach(attached);

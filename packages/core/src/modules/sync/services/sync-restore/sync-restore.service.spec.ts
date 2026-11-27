@@ -4,7 +4,6 @@ import type {
   DocumentContent,
   ServerDocument,
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
-import { FakeSyncAdapter } from "@repo/core/modules/sync/adapters/sync/fake-sync.adapter";
 import {
   type RestoreDocuments,
   type RestoreWorktrees,
@@ -130,12 +129,9 @@ function restores(): SyncRestoreService {
     warn: (message: string) => bed.warnings.push(message),
     error: (message: string) => bed.warnings.push(message),
   };
-  return new SyncRestoreService(
-    new FakeSyncAdapter(sessionOf()),
-    documents,
-    worktrees,
-    { child: () => logger },
-  );
+  return new SyncRestoreService(sessionOf(), documents, worktrees, {
+    child: () => logger,
+  });
 }
 
 function givenPaths(): string[] {

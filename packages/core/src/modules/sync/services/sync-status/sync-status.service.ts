@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { EventsHandler, type IEventHandler } from "@nestjs/cqrs";
 import { VersionedStream } from "@repo/core/libs/async/versioned-stream";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
@@ -6,14 +6,11 @@ import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logg
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import { ServerCheckedEvent } from "@repo/core/modules/server/domain/server/server-checked.event";
 import { ServerStateChangedEvent } from "@repo/core/modules/server/domain/server/server-state-changed.event";
-import {
-  SYNC_PORT,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
 import { SyncStatusDomainService } from "@repo/core/modules/sync/domain/services/sync-status/sync-status.domain-service";
 import type { SyncStatus } from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
 import type { GetSyncStatusResponseDto } from "@repo/core/modules/sync/queries/get-sync-status/get-sync-status.response.dto";
 import { SyncProgressService } from "@repo/core/modules/sync/services/sync-progress/sync-progress.service";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 
 export const PROGRESS_INTERVAL_MS = 250;
 
@@ -57,7 +54,7 @@ export class SyncStatusService implements IEventHandler<
   private refreshing: Promise<void> = Promise.resolve();
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     private readonly progress: SyncProgressService,
     private readonly statuses: SyncStatusDomainService,
     private readonly clock: ClockService,

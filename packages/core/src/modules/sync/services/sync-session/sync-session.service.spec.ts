@@ -27,14 +27,17 @@ import type {
   ServerLink,
   ServerService,
 } from "@repo/core/modules/server/server.service";
-import { FakeSyncAdapter } from "@repo/core/modules/sync/adapters/sync/fake-sync.adapter";
-import type { FakeSyncScriptInput } from "@repo/core/modules/sync/adapters/sync/fake-sync.schema";
-import { SessionSelectedSyncAdapter } from "@repo/core/modules/sync/adapters/sync/session-selected-sync.adapter";
-import type {
-  SyncPort,
-  SyncPushInput,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
-import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
+import {
+  type FakeSyncScriptInput,
+  FakeSyncSessionService,
+} from "@repo/core/modules/sync/services/sync-session/fake-sync-session.service";
+import {
+  type SyncLogging,
+  type SyncPreferences,
+  type SyncServer,
+  SyncSessionService,
+} from "@repo/core/modules/sync/services/sync-session/sync-session.service";
+import type { SyncPushInput } from "@repo/core/modules/sync/services/sync-session/sync-session.types";
 import { FakeClockAdapter } from "@repo/core/test-utils/fake-adapters";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -95,9 +98,16 @@ const CONNECTED: ServerState = {
   membership: MEMBERSHIP,
 };
 
-function sessionOf(state: ServerState): SyncSessionService {
-  return new SyncSessionService(
-    {
+interface SessionParts {
+  server: SyncServer;
+  preferences: SyncPreferences;
+  clock: ClockService;
+  logging: SyncLogging;
+}
+
+function partsOf(state: ServerState): SessionParts {
+  return {
+    server: {
       hasSession: () => {
         const session = state.session;
         state.session = session && state.disconnectsOnRead !== true;
@@ -118,14 +128,23 @@ function sessionOf(state: ServerState): SyncSessionService {
         Promise.resolve(taskId === TASK_ID ? [SERVER_DOCUMENT] : []),
       readDocument: (id) => (state.read ?? (() => Promise.resolve(PLAN)))(id),
     },
-    { localIdentity: () => Promise.resolve(LOCAL) },
-    new ClockService(new FakeClockAdapter()),
-    {
+    preferences: { localIdentity: () => Promise.resolve(LOCAL) },
+    clock: new ClockService(new FakeClockAdapter()),
+    logging: {
       child: () => ({
         warn: (message, fields) => warnings.push({ message, fields }),
       }),
     },
-  );
+  };
+}
+
+function sessionOf(state: ServerState): SyncSessionService {
+  const { server, preferences, clock, logging } = partsOf(state);
+  return new SyncSessionService(server, preferences, clock, logging);
+}
+
+function fakeOf(state: ServerState): FakeSyncSessionService {
+  return new FakeSyncSessionService({ ...partsOf(state), scriptFile });
 }
 
 function storedByServer(_upload: DocumentUpload): Promise<boolean> {
@@ -192,22 +211,12 @@ afterEach(async () => {
 });
 
 describe.each([
+  { name: "SyncSessionService", create: sessionOf },
   {
-    name: "SessionSelectedSyncAdapter",
-    create: (state: ServerState): SyncPort =>
-      new SessionSelectedSyncAdapter(sessionOf(state)),
+    name: "FakeSyncSessionService with a script that plays nothing",
+    create: fakeOf,
   },
-  {
-    name: "FakeSyncAdapter",
-    create: (state: ServerState): SyncPort =>
-      new FakeSyncAdapter(sessionOf(state)),
-  },
-  {
-    name: "FakeSyncAdapter with a script that plays nothing",
-    create: (state: ServerState): SyncPort =>
-      new FakeSyncAdapter(sessionOf(state), scriptFile),
-  },
-])("$name keeps the sync port's contract", ({ create }) => {
+])("$name keeps the sync session's contract", ({ create }) => {
   it("runs solo when no server is connected", async () => {
     const sync = create({ ...CONNECTED, session: false });
 
@@ -549,19 +558,17 @@ describe.each([
 
     await expect(sync.mode()).resolves.toBe(await sync.mode());
     await expect(sync.status()).resolves.toEqual(await sync.status());
-    await expect(sync.organisation()).resolves.toEqual(
-      await sync.organisation(),
-    );
+    await expect(sync.snapshot()).resolves.toEqual(await sync.snapshot());
   });
 
   it("answers the local identity while solo", async () => {
     await expect(
-      create({ ...CONNECTED, session: false }).organisation(),
+      create({ ...CONNECTED, session: false }).snapshot(),
     ).resolves.toEqual({ mode: "solo", identity: LOCAL });
   });
 
   it("answers the organisation and the member the server names once connected", async () => {
-    await expect(create(CONNECTED).organisation()).resolves.toEqual({
+    await expect(create(CONNECTED).snapshot()).resolves.toEqual({
       mode: "organisation",
       identity: MEMBER,
     });
@@ -569,20 +576,20 @@ describe.each([
 
   it("names no identity while the server named no ids", async () => {
     await expect(
-      create({ ...CONNECTED, membership: null }).organisation(),
+      create({ ...CONNECTED, membership: null }).snapshot(),
     ).resolves.toEqual({ mode: "organisation", identity: null });
   });
 
   it("never answers the local identity with the organisation's mode when the session ends while it reads", async () => {
     await expect(
-      create({ ...CONNECTED, disconnectsOnRead: true }).organisation(),
+      create({ ...CONNECTED, disconnectsOnRead: true }).snapshot(),
     ).resolves.toEqual({ mode: "organisation", identity: null });
   });
 });
 
-describe("FakeSyncAdapter", () => {
+describe("FakeSyncSessionService", () => {
   it("plays the upload its script describes, read again at every question", async () => {
-    const sync = new FakeSyncAdapter(sessionOf(CONNECTED), scriptFile);
+    const sync = fakeOf(CONNECTED);
     await writeFile(scriptFile, JSON.stringify(UPLOAD));
 
     await expect(sync.status()).resolves.toMatchObject({
@@ -618,9 +625,9 @@ describe("FakeSyncAdapter", () => {
       }),
     );
 
-    await expect(
-      new FakeSyncAdapter(sessionOf(CONNECTED), scriptFile).status(),
-    ).resolves.toMatchObject({ played: { upload: null } });
+    await expect(fakeOf(CONNECTED).status()).resolves.toMatchObject({
+      played: { upload: null },
+    });
   });
 
   it.each([
@@ -632,9 +639,7 @@ describe("FakeSyncAdapter", () => {
       await writeFile(scriptFile, text);
     }
 
-    await expect(
-      new FakeSyncAdapter(sessionOf(CONNECTED), scriptFile).status(),
-    ).resolves.toEqual({
+    await expect(fakeOf(CONNECTED).status()).resolves.toEqual({
       connected: true,
       link: "reachable",
       compatible: true,

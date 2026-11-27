@@ -1,15 +1,17 @@
-import { type DynamicModule, Global, Module } from "@nestjs/common";
+import {
+  type DynamicModule,
+  Global,
+  Module,
+  type Provider,
+} from "@nestjs/common";
+import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
-import { CoreConfigService } from "@repo/core/modules/config/config.service";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
 import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import { CorePreferenceModule } from "@repo/core/modules/preference/preference.module";
-import { FakeSyncAdapter } from "@repo/core/modules/sync/adapters/sync/fake-sync.adapter";
-import { SessionSelectedSyncAdapter } from "@repo/core/modules/sync/adapters/sync/session-selected-sync.adapter";
-import {
-  SYNC_PORT,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+import { ServerService } from "@repo/core/modules/server/server.service";
 import { DisconnectCommandHandler } from "@repo/core/modules/sync/commands/disconnect/disconnect.command-handler";
 import { WakeSyncCommandHandler } from "@repo/core/modules/sync/commands/wake-sync/wake-sync.command-handler";
 import { SyncOrganisationRepository } from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository";
@@ -28,6 +30,7 @@ import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync
 import { SyncProgressService } from "@repo/core/modules/sync/services/sync-progress/sync-progress.service";
 import { SyncPullService } from "@repo/core/modules/sync/services/sync-pull/sync-pull.service";
 import { SyncRestoreService } from "@repo/core/modules/sync/services/sync-restore/sync-restore.service";
+import { FakeSyncSessionService } from "@repo/core/modules/sync/services/sync-session/fake-sync-session.service";
 import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
 import { SyncService } from "@repo/core/modules/sync/sync.service";
@@ -39,20 +42,27 @@ export interface SyncModuleOptions {
   scriptFile: string | null;
 }
 
-interface SyncAdapterInput {
-  config: CoreConfigService;
-  session: SyncSessionService;
-  scriptFile: string | null;
-}
-
-function createSyncAdapter({
-  config,
-  session,
-  scriptFile,
-}: SyncAdapterInput): SyncPort {
-  return config.getAdapterMode() === "fake" || scriptFile !== null
-    ? new FakeSyncAdapter(session, scriptFile)
-    : new SessionSelectedSyncAdapter(session);
+function provideSyncSession(scriptFile: string | null): Provider {
+  if (scriptFile === null) {
+    return SyncSessionService;
+  }
+  return {
+    provide: SyncSessionService,
+    useFactory: (
+      server: ServerService,
+      preferences: PreferenceService,
+      clock: ClockService,
+      logging: LoggingService,
+    ): SyncSessionService =>
+      new FakeSyncSessionService({
+        server,
+        preferences,
+        clock,
+        logging,
+        scriptFile,
+      }),
+    inject: [ServerService, PreferenceService, ClockService, LoggingService],
+  };
 }
 
 @Global()
@@ -75,15 +85,7 @@ export class CoreSyncModule {
           provide: SYNC_ORGANISATION_REPOSITORY,
           useClass: SyncOrganisationRepository,
         },
-        {
-          provide: SYNC_PORT,
-          useFactory: (
-            config: CoreConfigService,
-            session: SyncSessionService,
-          ): SyncPort => createSyncAdapter({ config, session, scriptFile }),
-          inject: [CoreConfigService, SyncSessionService],
-        },
-        SyncSessionService,
+        provideSyncSession(scriptFile),
         SyncEngineService,
         SyncOutboxesService,
         SyncDocumentCarryService,

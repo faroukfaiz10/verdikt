@@ -1,14 +1,11 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import { ServerService } from "@repo/core/modules/server/server.service";
-import {
-  SYNC_PORT,
-  type SyncPort,
-} from "@repo/core/modules/sync/adapters/sync/sync.port";
 import { WakeSyncCommand } from "@repo/core/modules/sync/commands/wake-sync/wake-sync.command";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
+import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
 
 @CommandHandler(WakeSyncCommand)
 @Injectable()
@@ -16,7 +13,7 @@ export class WakeSyncCommandHandler implements ICommandHandler<WakeSyncCommand> 
   private readonly logger: LoggerPort;
 
   public constructor(
-    @Inject(SYNC_PORT) private readonly sync: SyncPort,
+    private readonly sync: SyncSessionService,
     private readonly pokes: SyncPokeService,
     private readonly server: ServerService,
     logging: LoggingService,

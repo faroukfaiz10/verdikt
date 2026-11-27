@@ -103,23 +103,20 @@ export function menuGroups(
   })).filter((group) => group.items.length > 0);
 }
 
+export function preparedWithin(lists: MenuLists, ms: number): boolean {
+  const end = performance.now() + ms;
+  return prepareSlice(restingContextOf(lists), () => performance.now() < end);
+}
+
 export function prepareWhenIdle(
-  { tasks, archived }: MenuLists,
+  lists: MenuLists,
   onPrepared: () => void,
 ): () => void {
-  const context: MenuContext = {
-    tasks,
-    archived,
-    onScreen: null,
-    recent: [],
-    rowContext: RESTING_ROW_CONTEXT,
-    shownDocument: null,
-  };
+  const context = restingContextOf(lists);
   const pending = { cancel: () => {} };
   const slice = () => {
     const end = performance.now() + SLICE_MS;
-    const more = () => performance.now() < end;
-    if (LISTINGS.every((listing) => listing.prepare(context, more))) {
+    if (prepareSlice(context, () => performance.now() < end)) {
       onPrepared();
     } else {
       pending.cancel = whenIdle(slice);
@@ -159,6 +156,21 @@ export function keepMenuPrepared(queryClient: QueryClient): () => void {
     unsubscribe();
     preparing.stop();
   };
+}
+
+function restingContextOf({ tasks, archived }: MenuLists): MenuContext {
+  return {
+    tasks,
+    archived,
+    onScreen: null,
+    recent: [],
+    rowContext: RESTING_ROW_CONTEXT,
+    shownDocument: null,
+  };
+}
+
+function prepareSlice(context: MenuContext, more: () => boolean): boolean {
+  return LISTINGS.every((listing) => listing.prepare(context, more));
 }
 
 function listingOf<Row extends object>(

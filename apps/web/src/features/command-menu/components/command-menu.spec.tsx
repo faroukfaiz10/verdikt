@@ -40,6 +40,20 @@ const host = vi.hoisted(() => ({
   notify: vi.fn<(code: string, values?: Record<string, string>) => void>(),
 }));
 
+const idle = vi.hoisted(() => new Set<() => void>());
+
+vi.mock("~/lib/when-idle", () => ({
+  whenIdle: (run: () => void) => {
+    const slot = () => {
+      run();
+    };
+    idle.add(slot);
+    return () => {
+      idle.delete(slot);
+    };
+  },
+}));
+
 vi.mock("~/lib/notify", () => ({
   notify: host.notify,
   notifySaveRefused: vi.fn(),
@@ -84,6 +98,7 @@ type MenuOptions = {
   recent?: Place[];
   opener?: HTMLElement | null;
   agentMissing?: boolean;
+  prepared?: boolean;
 };
 
 const scrollIntoView = Object.getOwnPropertyDescriptor(
@@ -151,6 +166,7 @@ beforeEach(() => {
   });
   localStorage.clear();
   vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  idle.clear();
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -195,6 +211,7 @@ async function renderMenu({
   recent = [],
   opener = null,
   agentMissing = false,
+  prepared = true,
 }: MenuOptions = {}) {
   const shown = { open: true };
   const onOpenChange = vi.fn((open: boolean) => {
@@ -274,6 +291,9 @@ async function renderMenu({
   );
   const field = await screen.findByRole("combobox");
   await screen.findByRole("group", { name: "Go to" });
+  if (prepared) {
+    prepareAtRest();
+  }
   return {
     field,
     onOpenChange,
@@ -302,6 +322,13 @@ function ShownMenu({
       }}
     />
   );
+}
+
+function prepareAtRest(): void {
+  for (const slot of idle) {
+    idle.delete(slot);
+    act(slot);
+  }
 }
 
 function expectGroups(names: string[]): void {
@@ -474,6 +501,31 @@ it("searches tasks then sessions, five and four at most, the found letters in bo
   ).toHaveLength(5);
 });
 
+it("leaves the tasks out of a keystroke that would index them all, says nothing is missing, and shows them once indexed", async () => {
+  const { field } = await renderMenu({
+    tasks: TASKS.map((listed) => ({ ...listed })),
+    prepared: false,
+  });
+  const clock = { now: performance.now() };
+  const spent = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (clock.now += 1000));
+
+  type(field, "rate limt");
+  spent.mockRestore();
+
+  expect(
+    screen.queryByRole("group", { name: "Tasks" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+  prepareAtRest();
+
+  expect(groupRows("Tasks")).toEqual([
+    "Rate limiting on the public APIplatform",
+  ]);
+});
+
 it("opens the task chosen on Enter", async () => {
   const { field, onOpenChange, pathname } = await renderMenu({
     tasks: TASKS,
@@ -516,9 +568,10 @@ it("reads the task list once when the cache is empty, and searches it", async ()
 
   type(field, "middleware");
 
-  expect(
-    await screen.findByRole("group", { name: "Sessions" }),
-  ).toBeInTheDocument();
+  await vi.waitFor(() => {
+    prepareAtRest();
+    expect(screen.getByRole("group", { name: "Sessions" })).toBeInTheDocument();
+  });
   expect(host.list).toHaveBeenCalledOnce();
 });
 

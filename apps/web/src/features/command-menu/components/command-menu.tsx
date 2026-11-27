@@ -23,6 +23,7 @@ import {
   keepMenuPrepared as keepRowsPrepared,
   type MenuGroup,
   menuGroups,
+  preparedWithin,
   prepareWhenIdle,
 } from "~/features/command-menu/lib/commands";
 import { linkGroup } from "~/features/command-menu/lib/link-source";
@@ -69,6 +70,8 @@ type CommandMenuBodyProps = {
 const NO_TASKS: readonly Task[] = [];
 
 const NO_GROUPS: readonly MenuGroup[] = [];
+
+const KEYSTROKE_INDEXING_MS = 4;
 
 const PLACEHOLDER = "Go to a task, a session, a document, or run a command…";
 
@@ -229,14 +232,22 @@ function CommandMenuBody({
 }: CommandMenuBodyProps) {
   const [query, setQuery] = useState("");
   const [recent] = useState(recentPlaces);
-  const [searchable, setSearchable] = useState<ArchivedList | null>(null);
+  const [prepared, setPrepared] = useState<{
+    tasks: readonly Task[];
+    archived: ArchivedList | null;
+  } | null>(null);
+  const searchable = prepared?.archived ?? null;
   const tasks = useCachedTaskList().data?.tasks ?? NO_TASKS;
   const listed = useDeferredValue(true, false);
   const pasted = parseDocUrl(query);
   const target = useDocLinkTarget(pasted);
   const link = target === null ? null : pasted;
+  const indexed =
+    query.trim() === "" ||
+    prepared?.tasks === tasks ||
+    preparedWithin({ tasks, archived: searchable }, KEYSTROKE_INDEXING_MS);
   const groups =
-    listed && link === null
+    listed && link === null && indexed
       ? menuGroups(query, {
           tasks,
           archived: searchable,
@@ -250,7 +261,7 @@ function CommandMenuBody({
   useEffect(
     () =>
       prepareWhenIdle({ tasks, archived }, () => {
-        setSearchable(archived);
+        setPrepared({ tasks, archived });
       }),
     [tasks, archived],
   );
@@ -274,7 +285,7 @@ function CommandMenuBody({
         ) : (
           <LinkResults link={link} target={target} onChoose={onChoose} />
         )}
-        {listed && link === null && groups.length === 0 && (
+        {listed && indexed && link === null && groups.length === 0 && (
           <CommandEmpty query={query.trim()} />
         )}
       </CommandList>

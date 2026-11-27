@@ -4,7 +4,7 @@ import { noDirectQueryHooks as rule } from "./no-direct-query-hooks.js";
 const sessionList =
   "apps/web/src/features/sessions/components/session-list.tsx";
 const advice =
-  /Call it in the slice's container and hand the result down through props, or put it behind a hook living in a `\*\.queries\.ts` or `\*\.mutations\.ts` file under `api\/`\.$/;
+  /Call it in the slice's container and hand the result down through props, or put it behind a hook living in a `\*\.queries\.ts` or `\*\.mutations\.ts` file under `api\/`\. A hook that several features share lives in `apps\/web\/src\/api\/<name>\.queries\.ts`\.$/;
 const startsWith = (hook) =>
   new RegExp(`^${hook} is called from a file other than a container`);
 

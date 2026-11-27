@@ -27,7 +27,7 @@ export const rpcMapperReturnsLiteral = {
       notTyped:
         "Annotate `{{name}}` with the type `@repo/sdk` infers from the procedure's output schema, as in `(info: GetHostInfoResponseDto): HostInfo`, so the compiler checks every field against the contract.",
       notALiteral:
-        "`{{name}}` returns one object literal, or `null`, written in a single `return`, after at most an `if (param === null) return null;` for a nullable output: a literal built field by field is the only shape where the compiler rejects a field the contract does not have.",
+        "`{{name}}` returns one object literal, or `null`, written in a single `return`, after at most an `if (param === null) return null;` for a nullable output: a literal built field by field is the only shape where the compiler rejects a field the contract does not have. For a union output, write one mapper per member and pick the member in the literal of the mapper that calls them; to reuse the projection of another module, re-export its mapper from this file under an alias, as in `export { toFileRead as toTeamDocument } from ...`.",
       spread:
         "Name each field instead of spreading: `...` copies whatever the other side adds into this one, and the mapper stops choosing what crosses the boundary.",
       messageNotTyped:

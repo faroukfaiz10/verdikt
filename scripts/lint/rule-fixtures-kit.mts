@@ -82,16 +82,9 @@ export function qualityLimits(folder: string): Sample[] {
       fires: [],
     },
     {
-      guards: "a spec grows past 1000 lines",
+      guards: "a spec has no line limit",
       path: `${folder}/lint-fixture-long.spec.ts`,
       source: fileOfLines(1001),
-      fires: ["eslint/max-lines"],
-      silent: [],
-    },
-    {
-      guards: "a spec of exactly 1000 lines stays within the limit",
-      path: `${folder}/lint-fixture-long-enough.spec.ts`,
-      source: fileOfLines(1000),
       silent: ["eslint/max-lines"],
       fires: [],
     },

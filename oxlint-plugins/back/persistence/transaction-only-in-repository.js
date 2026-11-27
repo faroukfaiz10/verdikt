@@ -26,7 +26,7 @@ export const transactionOnlyInRepository = {
         if (!TRANSACTION_METHODS.has(method)) return;
         context.report({
           node,
-          message: `\`.${method}()\` opens a database transaction outside a repository. A transaction belongs to the repository that writes the aggregate (ADR-0018): a handler calls one repository method, and two writes that must land together become one repository method named after the operation, such as \`supersede(previous, next)\`, which opens the transaction itself. Move this code into a *.repository.ts file.`,
+          message: `\`.${method}()\` opens a database transaction outside a repository. A transaction belongs to the repository that writes the aggregate (ADR-0018): a handler calls one repository method, and two writes that must land together become one repository method named after the operation, such as \`supersede(previous, next)\`, which opens the transaction itself. Move this code into a *.repository.ts file. A module table that is no aggregate has no repository and no transaction: a service that injects \`<MODULE>_DB\` runs one query per call on it.`,
         });
       },
     };

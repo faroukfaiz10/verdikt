@@ -25,7 +25,7 @@ export const routerHandlerMapsResponse = {
       notMapped:
         "Return the core result through the mapper of `{{namespace}}`, as in `return toX(await context.queryBus.execute(...))`, so the contract stays a projection of core that a strict mapper builds field by field.",
       wrongMapper:
-        "`{{name}}` is not imported from `{{expected}}`. Each procedure of `{{namespace}}` maps its result with a function of that module's mapper file, so the projection of each module reads in one place.",
+        "`{{name}}` is not imported from `{{expected}}`. Each procedure of `{{namespace}}` maps its result with a function of that module's mapper file, so the projection of each module reads in one place. To reuse the projection of another module, re-export its mapper from `{{expected}}` under an alias and import it from there.",
       outputValidation:
         "oRPC checks every output against the contract's strict schema, which is what catches a mapper that drifts from it. Never set `disableOutputValidation`.",
     },

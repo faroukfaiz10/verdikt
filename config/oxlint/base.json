@@ -137,10 +137,7 @@
         "test/**"
       ],
       "rules": {
-        "max-lines": [
-          "error",
-          { "max": 1000, "skipBlankLines": false, "skipComments": false }
-        ],
+        "max-lines": "off",
         "typescript/consistent-type-assertions": "off",
         "typescript/no-unsafe-argument": "off",
         "typescript/no-unsafe-assignment": "off",

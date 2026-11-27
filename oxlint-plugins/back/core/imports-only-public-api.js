@@ -31,13 +31,13 @@ export const importsOnlyPublicApi = {
     schema: [],
     messages: {
       privateFile:
-        "`{{source}}` is private to core module `{{module}}`: its handlers, adapters, clients, domain, mappers, repositories and schemas can change without notice. From {{importer}}, a core module is reached only through {{surface}}. Ask the module's service for what you need, listen to its event, or, when the thing is a shared type, move it to the module's port and import that type.",
+        "`{{source}}` is private to core module `{{module}}`: its handlers, adapters, clients, domain, mappers, repositories and schemas can change without notice. From {{importer}}, a core module is reached only through {{surface}}. Ask the module's service for what you need, listen to its event, or, when the thing is a shared type, move it to the module's port and import that type.{{fromSpec}}",
       portValue:
-        "`{{source}}` is a port: another core module may read its types, never its token or its values, since only the module that owns the port binds an adapter to it. Write `import type`, and reach the capability through the service `{{module}}` exports.",
+        "`{{source}}` is a port: another core module may read its types, never its token or its values, since only the module that owns the port binds an adapter to it. Write `import type`, and reach the capability through the service `{{module}}` exports.{{fromSpec}}",
       messageBetweenModules:
-        "Two core modules never exchange commands or queries: `{{source}}` belongs to the bus of `{{module}}`, which only `packages/host` and `apps/server` use. Call the service `{{module}}` exports, or react to one of its events.",
+        "Two core modules never exchange commands or queries: `{{source}}` belongs to the bus of `{{module}}`, which only `packages/host` and `apps/server` use. Call the service `{{module}}` exports, or react to one of its events.{{fromSpec}}",
       appOnly:
-        "`{{source}}` is open to `packages/host` and `apps/server` only: a runner starts a module in a process of its own, so no other core module imports it. Call the service `{{module}}` exports instead.",
+        "`{{source}}` is open to `packages/host` and `apps/server` only: a runner starts a module in a process of its own, so no other core module imports it. Call the service `{{module}}` exports instead.{{fromSpec}}",
       testHarness:
         "`@repo/core/test-utils/` is the test harness: it reaches inside modules to build fakes, so only specs import it. Production code takes the module's public files instead.",
     },
@@ -68,6 +68,9 @@ export const importsOnlyPublicApi = {
           module: target.module,
           importer: describeImporter(importer),
           surface: describeSurface(importer),
+          fromSpec: spec
+            ? " From a spec, build what the test needs with a helper of `@repo/core/test-utils/` instead, adding one there when none fits."
+            : "",
         },
       });
     });

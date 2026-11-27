@@ -79,7 +79,7 @@ Each plugin is an oxlint JS plugin in `oxlint-plugins/<side>/<family>/`, built w
 
 `import/default` and `import/no-named-as-default-member` are off in `packages/core/src/modules/pty/adapters/pty-screen/xterm-pty-screen.adapter.ts` alone: `@xterm/headless` and `@xterm/addon-serialize` are CommonJS, from which Node ESM reads no named exports, so the adapter imports their default export and takes `Terminal` and `SerializeAddon` out of it. A named import passes vitest and the tsdown bundle but throws under plain Node or tsx.
 
-`complexity` is 20 and `max-lines` is 500 raw lines, 1000 in specs, for every package. Suppressing a rule takes a reason: `verdikt-style/no-comments` wants `-- why` after `oxlint-disable`, `eslint-disable` or `single-consumer-lib-disable`, and `typescript/ban-ts-comment` wants a description after `@ts-expect-error` and refuses `@ts-ignore` and `@ts-nocheck`.
+`complexity` is 20 and `max-lines` is 500 raw lines for every package, and a spec has no line limit. Suppressing a rule takes a reason: `verdikt-style/no-comments` wants `-- why` after `oxlint-disable`, `eslint-disable` or `single-consumer-lib-disable`, and `typescript/ban-ts-comment` wants a description after `@ts-expect-error` and refuses `@ts-ignore` and `@ts-nocheck`.
 
 ## How the repo is typechecked
 

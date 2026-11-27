@@ -21,7 +21,7 @@ export const noNonEntityRepositoryReturn = {
       if (!returnsDomainShape(returnType, { genericNames, bindings })) {
         context.report({
           node: member,
-          message: `Repository method ${name} hands back a type that is no domain entity. Return an entity or aggregate brought in from a *.entity or *.aggregate module, optionally inside a Paginated, Promise, Array or ReadonlyArray wrapper, or in a union with null or undefined; void and boolean are accepted as well. Ids, DTOs, projections and raw rows let storage details escape the aggregate: give back the entity, rebuild it with the mapper, or move this query into the adapter of a port made for it.`,
+          message: `Repository method ${name} hands back a type that is no domain entity. Return an entity or aggregate brought in from a *.entity or *.aggregate module, optionally inside a Paginated, Promise, Array or ReadonlyArray wrapper, or in a union with null or undefined; void and boolean are accepted as well. Ids, DTOs, projections and raw rows let storage details escape the aggregate: give back the entity, rebuild it with the mapper, or move this query into the adapter of a port made for it. A module table that is no aggregate, such as a registry or an outbox, has no repository: a service that injects \`<MODULE>_DB\` reads and writes it, one query per call and no transaction.`,
         });
         return;
       }

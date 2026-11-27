@@ -86,7 +86,7 @@ function checkOperand({ operand, name, report, context, outer }) {
   if (context.sourceCode.getText(target).startsWith(outer)) return;
   report(
     target,
-    `This transaction awaits something other than a query on \`${name ?? "its transaction"}\`. On the host, SQLite runs one query at a time on one connection, so while the transaction is open every other query of the app waits for it: awaiting a file, a process, the network or another service here freezes the host, and a query on the outer connection waits for a transaction that waits for it, forever. Do that work before the transaction opens and pass its result in, then build every awaited query on \`${name ?? "the transaction"}\`.`,
+    `This transaction awaits something other than a query on \`${name ?? "its transaction"}\`. On the host, SQLite runs one query at a time on one connection, so while the transaction is open every other query of the app waits for it: awaiting a file, a process, the network or another service here freezes the host, and a query on the outer connection waits for a transaction that waits for it, forever. Do that work before the transaction opens and pass its result in, then build every awaited query on \`${name ?? "the transaction"}\`. To share a query between repository methods, write the shared part as a fragment that takes a query builder and chain it on the transaction, as in \`${name ?? "trx"}.insertInto(...).$call(upsertStamp).execute()\`, or pass it as the \`onConflict\` callback.`,
   );
 }
 

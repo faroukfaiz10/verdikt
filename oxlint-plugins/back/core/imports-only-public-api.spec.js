@@ -121,7 +121,21 @@ suite(rule, {
       file: core("terminal/terminal.service.ts"),
       source:
         'import { PtyRunnerService } from "@repo/core/modules/pty/services/pty-runner/pty-runner.service";',
-      problems: [{ says: /is private to core module `pty`/ }],
+      problems: [
+        { says: /is private to core module `pty`[^]*import that type\.$/ },
+      ],
+    },
+    {
+      title:
+        "an internal service of another module, from a spec that gets pointed at the test harness",
+      file: core("terminal/terminal.service.spec.ts"),
+      source:
+        'import { PtyRunnerService } from "@repo/core/modules/pty/services/pty-runner/pty-runner.service";',
+      problems: [
+        {
+          says: /is private to core module `pty`[^]*From a spec, build what the test needs with a helper of `@repo\/core\/test-utils\/`/,
+        },
+      ],
     },
     {
       title: "a service file named after another module",

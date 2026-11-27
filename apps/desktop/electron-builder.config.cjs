@@ -15,6 +15,7 @@ if (channelName === "test" && !testBuild) {
   );
 }
 const updateUrl = process.env.VERDIKT_UPDATE_URL;
+const arch = process.env.VERDIKT_TARGET_ARCH ?? process.arch;
 const notarize = Boolean(
   process.env.APPLE_TEAM_ID &&
   (process.env.APPLE_API_KEY || process.env.APPLE_ID),
@@ -58,10 +59,11 @@ module.exports = {
   },
   mac: {
     category: "public.app-category.developer-tools",
-    identity: null,
+    identity: "-",
+    artifactName: "${productName}-${version}-${arch}.${ext}",
     target: [
-      { target: "dmg", arch: ["arm64"] },
-      { target: "zip", arch: ["arm64"] },
+      { target: "dmg", arch: [arch] },
+      { target: "zip", arch: [arch] },
     ],
     hardenedRuntime: true,
     gatekeeperAssess: false,

@@ -1,0 +1,17 @@
+---
+status: accepted
+---
+
+# 0117 — Releases are cut by release-please and signed ad hoc
+
+Verdikt goes public before the project holds an Apple Developer ID, so a release can neither be signed with a certificate nor notarized, and the repository holds several packages that ship together.
+
+**One version for the whole repository.** release-please runs in manifest mode on `main` with a single package at the root: it keeps one release pull request open, bumps a `0.x` version from the Conventional Commits merged since the last release (a `feat` bumps the minor, anything else the patch, until 1.0), writes `CHANGELOG.md`, and copies the version into `apps/desktop/package.json`, which the app reads as its own. Merging the pull request tags `vX.Y.Z` and publishes the GitHub Release. The history starts at the first commit of the public repository. release-please writes with a token of its own, `RELEASE_PLEASE_TOKEN`: what the repository's own token creates starts no workflow, so the release pull request would get no CI and the release no builds.
+
+**The published release starts the builds.** `release.yml` runs when a release is published, or by hand for a tag, and only once the repository is public (ADR-0116). It builds the macOS app as a dmg and a zip for arm64 on a `macos-15` runner and for x64 on a `macos-15-intel` runner, since `apps/desktop/scripts/stage.ts` copies the native modules pnpm installed for the machine it runs on, uploads them with a `SHA256SUMS.txt`, and appends the install steps of `.github/release-install.md` to the notes. The same text is the README's install section. The source maps stay with the run, as an artifact. A release build skips the performance gates of `package:dist`, which need a quiet machine of the maintainer's. The server's image is built for `linux/amd64` and `linux/arm64` under QEMU and pushed to `ghcr.io/<owner>/verdikt-server` with the version, `<major>.<minor>` and `latest` tags.
+
+**Signed ad hoc, not notarized.** Apple Silicon runs no unsigned code, so electron-builder signs every build with the identity `-`, which needs no certificate; the hardened runtime and the entitlements of ADR-0010 still apply. Gatekeeper refuses an app downloaded with no Developer ID, so a user opens it once with **Open Anyway**, or clears the quarantine with `xattr`. No Homebrew cask until the app is notarized.
+
+**No update in place.** The `electron-updater` code stays, off as long as no `VERDIKT_UPDATE_URL` gives a build an update feed: replacing an app signed ad hoc fails Squirrel's check of the new signature against the old one.
+
+Rejected: a version per package with its own tag, for an app and a server that ship together; a workflow started by the tag's push, which a tag pushed by release-please would not start without the same token, and which runs before the release exists; one x64 build cross-compiled on arm64, whose native modules would be arm64; native arm64 Linux runners for the image, more workflow for a build that runs once per release.

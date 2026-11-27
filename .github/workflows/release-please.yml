@@ -1,7 +1,8 @@
 # release-please keeps one release pull request open on main, with the next
 # version and its CHANGELOG entries read from the Conventional Commits merged
 # since the last release. Merging it tags `vX.Y.Z` and publishes the GitHub
-# Release. It runs only once the repository is public (ADR-0116).
+# Release, which release.yml then fills with the builds (ADR-0117). It runs
+# only once the repository is public (ADR-0116).
 name: Release pull request
 
 on:

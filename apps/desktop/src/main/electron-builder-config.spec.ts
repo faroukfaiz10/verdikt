@@ -110,15 +110,36 @@ describe("the packaged app's build config", () => {
     ]);
   });
 
-  it("turns signing off, so even a keychain holding a certificate signs neither a test nor a distributable build before V1", () => {
+  it("signs ad hoc, so an Apple Silicon Mac opens a build no Developer ID signed", () => {
     for (const testBuild of ["", "1"]) {
       vi.stubEnv("VERDIKT_TEST_BUILD", testBuild);
       const config = loadConfig();
       const mac: unknown = Reflect.get(Object(config), "mac");
 
-      expect(Reflect.get(Object(mac), "identity")).toBeNull();
+      expect(Reflect.get(Object(mac), "identity")).toBe("-");
       expect(Reflect.has(Object(config), "afterSign")).toBe(false);
     }
+  });
+
+  it("builds the arch the native modules were staged for, and names it in each download", () => {
+    vi.stubEnv("VERDIKT_TARGET_ARCH", "x64");
+
+    expect(Reflect.get(Object(loadConfig()), "mac")).toMatchObject({
+      artifactName: "${productName}-${version}-${arch}.${ext}",
+      target: [
+        { target: "dmg", arch: ["x64"] },
+        { target: "zip", arch: ["x64"] },
+      ],
+    });
+  });
+
+  it("builds the machine's own arch unless one is asked for", () => {
+    expect(Reflect.get(Object(loadConfig()), "mac")).toMatchObject({
+      target: [
+        { target: "dmg", arch: [process.arch] },
+        { target: "zip", arch: [process.arch] },
+      ],
+    });
   });
 
   it("keeps the inspect flags off unless a test build asks for them", () => {

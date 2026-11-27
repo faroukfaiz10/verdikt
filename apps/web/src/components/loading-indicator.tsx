@@ -3,7 +3,7 @@ export function LoadingIndicator() {
     <div
       role="status"
       aria-label="Loading"
-      className="flex flex-1 items-center justify-center"
+      className="flex flex-1 appear-late items-center justify-center"
     >
       <svg
         aria-hidden="true"

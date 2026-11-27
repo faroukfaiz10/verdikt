@@ -18,6 +18,12 @@ const probeMotion = (page: Page) =>
     return motion;
   });
 
+const revealDelay = (page: Page) =>
+  page.getByRole("status", { name: "Loading" }).evaluate((status) => {
+    const style = getComputedStyle(status);
+    return [style.animationDelay, style.animationFillMode];
+  });
+
 const spinnerAnimation = (page: Page) =>
   page
     .getByRole("status", { name: "Loading" })
@@ -42,6 +48,15 @@ test.describe("with no motion preference", () => {
     await page.goto("/");
 
     expect(await spinnerAnimation(page)).toBe("spin");
+  });
+
+  test("the loading indicator waits before it shows and keeps no animation once shown", async ({
+    page,
+  }) => {
+    await pretendDesktopShell(page);
+    await page.goto("/");
+
+    expect(await revealDelay(page)).toEqual(["0.3s", "backwards"]);
   });
 });
 
@@ -77,5 +92,6 @@ test.describe("with reduced motion", () => {
         ];
       }),
     ).toEqual(["pulse", "2s", "infinite"]);
+    expect(await revealDelay(page)).toEqual(["0.3s", "backwards"]);
   });
 });

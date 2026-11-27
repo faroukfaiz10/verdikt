@@ -380,6 +380,16 @@
   }
 }
 
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@utility appear-late {
+  animation: appear 150ms ease-out 300ms backwards;
+}
+
 @utility app-drag {
   -webkit-app-region: drag;
   app-region: drag;

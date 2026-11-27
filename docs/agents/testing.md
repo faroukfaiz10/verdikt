@@ -22,7 +22,7 @@ The CI is the truth. The git hooks run a fast subset of it, and every command th
 
 ## Unit or integration
 
-A spec that needs nothing but Node is a unit test, and runs in `pnpm test`. A spec that starts a container is an integration test: the package's `vitest.config.ts` lists it under `integration` in `testSuites()` (`scripts/test-env/vitest-options.mts`), which keeps it out of the `unit` project that `pnpm test` runs. Today that is `apps/server/test/*.e2e.spec.ts`, three Postgres specs of `apps/server/src` and three of `packages/core`, and the OpenAPI compatibility guard of `packages/server-contract`. `packages/core` also runs its repository specs on Postgres there, with `VERDIKT_TEST_DATABASE=postgres` (ADR-0017). Any Docker runtime works; `scripts/test-env/isolated-env.mts` finds its socket.
+A spec that needs nothing but Node is a unit test, and runs in `pnpm test`. A spec that starts a container is an integration test: the package's `vitest.config.ts` lists it under `integration` in `testSuites()` (`scripts/test-env/vitest-options.mts`), which keeps it out of the `unit` project that `pnpm test` runs. Today that is `apps/server/test/*.e2e.spec.ts`, three Postgres specs of `apps/server/src` and three of `packages/core`, and the OpenAPI compatibility guard of `packages/server-contract`. `packages/core` also runs its repository specs on Postgres there, with `VERDIKT_TEST_DATABASE=postgres` (ADR-0017). Any Docker runtime works; `scripts/test-env/isolated-env.mts` finds its socket. It also drops `TESTCONTAINERS_RYUK_DISABLED`: Ryuk, the reaper of Testcontainers, removes the containers of a run that was killed. `pnpm test:compose` names its compose project and its image after the run, and removes both at the end, red or green.
 
 ## Time budgets
 

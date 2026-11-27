@@ -26,6 +26,7 @@ const TEST_HOME_VARIABLE = "VERDIKT_TEST_HOME";
 const FALSE_BINARY = "/usr/bin/false";
 const SOCKET_OVERRIDE = "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE";
 const SOCKET_INSIDE_VM = "/var/run/docker.sock";
+const RYUK_DISABLED = "TESTCONTAINERS_RYUK_DISABLED";
 const GIT_IDENTITY =
   "[user]\n\tname = Verdikt Test\n\temail = test@verdikt.invalid\n";
 const CLAUDE_PAST_ONBOARDING = { hasCompletedOnboarding: true, theme: "dark" };
@@ -129,7 +130,7 @@ function isPassed(name: string): boolean {
 }
 
 function keepsVariable(name: string, realAgent: boolean): boolean {
-  if (LOCATION_VARIABLE.test(name)) return false;
+  if (LOCATION_VARIABLE.test(name) || name === RYUK_DISABLED) return false;
   if (realAgent) return true;
   return isPassed(name) && !CREDENTIAL_WORD.test(name);
 }

@@ -1,13 +1,18 @@
-.git
-.agents
-.claude
+# Every hidden entry of the root: git, the hooks, and the state of editors and agents
+.*
 
 **/node_modules
 **/dist
 **/out
+**/release
 **/.turbo
+**/.vite
+**/.vitest
 **/coverage
 **/tmp
+**/test-results
+**/playwright-report
+apps/server/.blobs
 
 **/.env
 **/.env.*

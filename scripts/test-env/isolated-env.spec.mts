@@ -179,6 +179,23 @@ test("reaches Colima's socket, and mounts the socket of its VM into containers",
   );
 });
 
+test("keeps Ryuk on, so a container outlives no test run", () => {
+  assert.deepEqual(
+    allowedTestVariables({
+      TESTCONTAINERS_RYUK_DISABLED: "true",
+      TESTCONTAINERS_HOST_OVERRIDE: "localhost",
+    }),
+    { TESTCONTAINERS_HOST_OVERRIDE: "localhost" },
+  );
+  assert.deepEqual(
+    allowedTestVariables({
+      VERDIKT_TEST_REAL_AGENT: "1",
+      TESTCONTAINERS_RYUK_DISABLED: "true",
+    }),
+    { VERDIKT_TEST_REAL_AGENT: "1" },
+  );
+});
+
 test("gives a process without Docker variables the ones that reach the socket", () => {
   assert.deepEqual(
     dockerTestVariables(

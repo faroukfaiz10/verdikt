@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { serverProcedure } from "./access.js";
 import { conversationChunkErrors } from "./errors.js";
+import { syncedIdSchema } from "./ids.js";
 
 export const CONVERSATION_CHUNK_LARGEST_BYTES = 1024 * 1024;
 
@@ -13,14 +14,12 @@ const conversationIdSchema = z.string().min(1).max(200);
 
 const sessionIdSchema = z.uuid();
 
-const taskIdSchema = z.uuid();
-
 export const conversationChunkInputSchema = z.object({
   query: z.object({
     copy: z.uuid(),
     conversation: conversationIdSchema,
     session: sessionIdSchema,
-    task: taskIdSchema,
+    task: syncedIdSchema,
     seq: z.coerce.number().int().min(0),
     start: z.coerce.number().int().min(0),
     hash: z.string().regex(/^[0-9a-f]{64}$/u),

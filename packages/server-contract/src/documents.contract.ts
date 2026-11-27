@@ -3,12 +3,11 @@ import { z } from "zod";
 import { serverProcedure } from "./access.js";
 import { SYNC_DOCUMENT_LARGEST_BYTES } from "./document-path.js";
 import { documentReadErrors, documentUploadErrors } from "./errors.js";
+import { syncedIdSchema } from "./ids.js";
 
 export const DOCUMENT_CONTENT_TYPE = "text/plain;charset=utf-8";
 
 export const contentHashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
-
-const documentIdSchema = z.uuid();
 
 export const documentUploadInputSchema = z.object({
   query: z.object({ hash: contentHashSchema }),
@@ -18,7 +17,7 @@ export const documentUploadInputSchema = z.object({
 export const documentUploadedSchema = z.object({ stored: z.boolean() });
 
 export const listedDocumentSchema = z.object({
-  id: documentIdSchema,
+  id: syncedIdSchema,
   path: z.string(),
   contentHash: contentHashSchema,
   size: z.number().int().min(0),
@@ -52,7 +51,7 @@ export const documentsContract = {
   list: serverProcedure
     .meta({ access: "member" })
     .route({ method: "GET", path: "/documents" })
-    .input(z.object({ taskId: z.uuid() }))
+    .input(z.object({ taskId: syncedIdSchema }))
     .output(taskDocumentsSchema),
   read: serverProcedure
     .meta({ access: "member" })
@@ -62,7 +61,7 @@ export const documentsContract = {
       outputStructure: "detailed",
     })
     .errors(documentReadErrors)
-    .input(z.object({ id: documentIdSchema }))
+    .input(z.object({ id: syncedIdSchema }))
     .output(documentContentSchema),
 };
 

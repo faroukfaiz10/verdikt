@@ -1,6 +1,5 @@
-import { z } from "zod";
-
 import { documentPathRefusal } from "./document-path.js";
+import { syncedIdSchema } from "./ids.js";
 
 export const APP_LINK_CHANNELS = {
   stable: { scheme: "verdikt", productName: "Verdikt" },
@@ -38,8 +37,6 @@ const DOC_HOST = "doc";
 
 const DOC_PARAMETERS = ["server", "task", "path"] as const;
 
-const taskIdSchema = z.uuid();
-
 function isAppLinkKind(value: string): value is AppLinkKind {
   return APP_LINK_KINDS.some((kind) => kind === value);
 }
@@ -56,7 +53,7 @@ function isServerOrigin(server: string): boolean {
 function isDocLink(link: Omit<DocAppLink, "kind">): boolean {
   return (
     isServerOrigin(link.server) &&
-    taskIdSchema.safeParse(link.taskId).success &&
+    syncedIdSchema.safeParse(link.taskId).success &&
     documentPathRefusal(link.path) === null
   );
 }

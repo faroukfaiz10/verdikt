@@ -4,6 +4,7 @@ import { serverProcedure } from "./access.js";
 import { DOCUMENT_PATH_MAX } from "./document-path.js";
 import { contentHashSchema } from "./documents.contract.js";
 import { syncErrors } from "./errors.js";
+import { syncedIdSchema } from "./ids.js";
 
 export const SYNC_PUSH_MAX_MUTATIONS = 100;
 
@@ -29,8 +30,6 @@ export const SYNC_ANCHOR_EXACT_MAX = 1_048_576;
 export const SYNC_ANCHOR_CONTEXT_MAX = 32;
 
 export const SYNC_COMMENT_BODY_MAX = 10_000;
-
-const syncedIdSchema = z.uuid();
 
 const memberIdSchema = z.string().min(1).max(64);
 

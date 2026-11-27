@@ -1,3 +1,5 @@
+import { TextDecoder } from "node:util";
+
 import { Injectable } from "@nestjs/common";
 import type {
   ScriptLog,

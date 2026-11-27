@@ -26,6 +26,7 @@
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
+    "test:watch": "vitest --silent=false --project unit",
     "test:integration": "vitest run --project \"integration*\"",
     "perf": "vitest run --project perf",
     "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/core/.oxlintrc.json packages/core",

@@ -25,6 +25,8 @@
     "typecheck": "turbo run typecheck typecheck:root",
     "typecheck:root": "tsc --noEmit",
     "test": "turbo run test --continue --concurrency=25% --",
+    "test:one": "node scripts/dev/test-one.mts",
+    "test:watch": "node scripts/dev/test-one.mts --watch",
     "test:integration": "turbo run test:integration --continue --concurrency=1 --",
     "test:compose": "pnpm --filter server test:compose",
     "perf": "turbo run perf --continue --concurrency=1 --",

@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c apps/web/.oxlintrc.json apps/web && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c apps/web/.oxlintrc.node.json apps/web/e2e apps/web/vite.config.ts apps/web/playwright.config.ts apps/web/.size-limit.ts",
     "test": "vitest run --passWithNoTests",
-    "test:watch": "vitest",
+    "test:watch": "vitest --silent=false",
     "test:e2e": "node ../../scripts/dev/playwright-test.mts --needs dist/index.html --needs-browser chromium --built-from src --built-from ../../packages -- --project chromium",
     "test:e2e:all": "pnpm run test:e2e",
     "perf": "node ../../scripts/dev/playwright-test.mts --needs dist/index.html --needs-browser chromium --built-from src --built-from ../../packages -- --project perf",

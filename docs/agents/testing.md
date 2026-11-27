@@ -10,17 +10,19 @@ The CI is the truth. The git hooks run a fast subset of it, and every command th
 
 ## Commands
 
-| Command                 | What it runs                                                                                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm check`            | what the push hook runs: `pnpm lint`, `pnpm typecheck` and `pnpm test`                                                                                            |
-| `pnpm check:ci`         | what the CI runs, on your machine: `pnpm check`, `pnpm test:integration`, `pnpm test:compose`, then the build                                                     |
-| `pnpm test`             | the unit tests of every package, with Node alone; turbo goes on past a red package and lists every failure                                                        |
-| `pnpm test:integration` | the tests that start a container through Docker: Postgres, and `oasdiff` for the OpenAPI compatibility guard; one package at a time                               |
-| `pnpm test:compose`     | builds the server's image and starts the root `docker-compose.yml` under a project name of its own                                                                |
-| `pnpm test:e2e`         | the core of the end-to-end suite, on the built apps: about twenty desktop journeys and the web specs; turbo builds what changed first                             |
-| `pnpm test:e2e:all`     | every end-to-end behaviour spec; `pnpm test:e2e:all --filter=desktop -- e2e/<name>.spec.ts` runs one file                                                         |
-| `pnpm perf`             | the time budgets, apart from every gate: the host's boot, the built server's boot on Postgres (needs Docker), the timed specs of each package and the e2e budgets |
-| `pnpm lint:touched`     | formats and lints the files you staged, changed or created, as the pre-commit hook will                                                                           |
+| Command                     | What it runs                                                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check`                | what the push hook runs: `pnpm lint`, `pnpm typecheck` and `pnpm test`                                                                                                    |
+| `pnpm check:ci`             | what the CI runs, on your machine: `pnpm check`, `pnpm test:integration`, `pnpm test:compose`, then the build                                                             |
+| `pnpm test`                 | the unit tests of every package, with Node alone; turbo goes on past a red package and lists every failure                                                                |
+| `pnpm test:one <file>...`   | the spec files named, each with its own package's runner, console output shown; from a package folder, `pnpm -w test:one <file>`; flags such as `-t <title>` pass through |
+| `pnpm test:watch <file>...` | the same, rerun on each change, for the specs of one package; `pnpm --filter <package> test:watch` watches all its unit tests                                             |
+| `pnpm test:integration`     | the tests that start a container through Docker: Postgres, and `oasdiff` for the OpenAPI compatibility guard; one package at a time                                       |
+| `pnpm test:compose`         | builds the server's image and starts the root `docker-compose.yml` under a project name of its own                                                                        |
+| `pnpm test:e2e`             | the core of the end-to-end suite, on the built apps: about twenty desktop journeys and the web specs; turbo builds what changed first                                     |
+| `pnpm test:e2e:all`         | every end-to-end behaviour spec; `pnpm test:e2e:all --filter=desktop -- e2e/<name>.spec.ts` runs one file                                                                 |
+| `pnpm perf`                 | the time budgets, apart from every gate: the host's boot, the built server's boot on Postgres (needs Docker), the timed specs of each package and the e2e budgets         |
+| `pnpm lint:touched`         | formats and lints the files you staged, changed or created, as the pre-commit hook will                                                                                   |
 
 ## Unit or integration
 

@@ -26,6 +26,7 @@
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:watch": "vitest --silent=false",
     "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/db/.oxlintrc.json packages/db",
     "clean": "rm -rf dist .turbo"
   },

@@ -26,6 +26,7 @@
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
+    "test:watch": "vitest --silent=false --project unit",
     "perf": "vitest run --project perf",
     "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/logging/.oxlintrc.json packages/logging",
     "clean": "rm -rf dist .turbo"

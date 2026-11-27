@@ -1,0 +1,47 @@
+import type { SyncMutationName } from "@repo/server-contract/sync.contract";
+
+export interface SyncRow {
+  id: string;
+  updatedAt: string;
+}
+
+export interface SyncWriter {
+  orgId: string;
+  owner: string;
+}
+
+export interface SyncUploadScope {
+  orgId: string;
+  since: Date | null;
+}
+
+export interface SyncUploadPageInput extends SyncUploadScope {
+  after: { updatedAt: Date; id: string } | null;
+  limit: number;
+}
+
+export interface SyncOutboxEntry<Args extends SyncRow = SyncRow> {
+  args: Args;
+  revision: number;
+}
+
+export interface SyncSent {
+  id: string;
+  revision: number;
+}
+
+export interface SyncOutbox<Args extends SyncRow = SyncRow> {
+  readonly name: SyncMutationName;
+  open(orgId: string): Promise<void>;
+  close(): Promise<void>;
+  waiting(orgId: string): Promise<number>;
+  restamp(writer: SyncWriter, limit: number): Promise<boolean>;
+  uploadPage(input: SyncUploadPageInput): Promise<readonly Args[]>;
+  uploadCount(scope: SyncUploadScope): Promise<number>;
+  outboxPage(
+    orgId: string,
+    limit: number,
+  ): Promise<readonly SyncOutboxEntry<Args>[]>;
+  acknowledge(orgId: string, sent: readonly SyncSent[]): Promise<void>;
+  drop(orgId: string, ids: readonly string[]): Promise<void>;
+}

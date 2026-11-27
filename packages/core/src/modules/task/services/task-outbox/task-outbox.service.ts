@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+import type { SyncOutbox, SyncWriter } from "@repo/core/libs/sync/sync-outbox";
 import {
   TASK_DB,
   type TaskDb,
@@ -51,7 +51,9 @@ function argsOf(row: TaskFields): TaskSaveArgs {
 }
 
 @Injectable()
-export class TaskOutboxService {
+export class TaskOutboxService implements SyncOutbox<TaskSaveArgs> {
+  public readonly name = "task.save";
+
   public constructor(@Inject(TASK_DB) private readonly db: TaskDb) {}
 
   public async open(orgId: string): Promise<void> {
@@ -80,7 +82,7 @@ export class TaskOutboxService {
   }
 
   public async restamp(
-    { orgId, owner }: WriteIdentity,
+    { orgId, owner }: SyncWriter,
     limit: number,
   ): Promise<boolean> {
     await this.db
@@ -162,7 +164,10 @@ export class TaskOutboxService {
     }));
   }
 
-  public async acknowledge(orgId: string, sent: TaskSent[]): Promise<void> {
+  public async acknowledge(
+    orgId: string,
+    sent: readonly TaskSent[],
+  ): Promise<void> {
     if (sent.length === 0) {
       return;
     }
@@ -182,7 +187,7 @@ export class TaskOutboxService {
       .execute();
   }
 
-  public async drop(orgId: string, ids: string[]): Promise<void> {
+  public async drop(orgId: string, ids: readonly string[]): Promise<void> {
     if (ids.length === 0) {
       return;
     }

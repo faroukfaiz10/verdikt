@@ -3,6 +3,7 @@ import {
   Injectable,
   type OnApplicationBootstrap,
 } from "@nestjs/common";
+import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
@@ -142,6 +143,10 @@ export class TaskService implements OnApplicationBootstrap {
 
   public turnOff(taskId: string): Promise<boolean> {
     return this.list.turn({ taskId, state: "off" });
+  }
+
+  public syncOutboxes(): readonly SyncOutbox[] {
+    return [this.outbox];
   }
 
   public openOutbox(orgId: string): Promise<void> {

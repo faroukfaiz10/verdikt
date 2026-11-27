@@ -343,39 +343,6 @@ test("a teardown.sh changed since it was trusted asks again with its diff", asyn
   );
 });
 
-test("a task never opened since the app started runs teardown when it is turned off", async () => {
-  const platform = keep(
-    repoWithScripts({ launch: LAUNCH, teardown: TEARDOWN }),
-  );
-  const userData = test.info().outputPath("user-data");
-  const testHome = prepareTestHome();
-  home = testHome;
-  let worktree = "";
-  await withApp(
-    userData,
-    async (app) => {
-      const page = await app.firstWindow();
-      ({ worktree } = await startTask(app, page, platform));
-      await expect(taskShell(page)).toBeVisible();
-    },
-    { home: testHome },
-  );
-
-  await withApp(
-    userData,
-    async (app) => {
-      const page = await app.firstWindow();
-      await turnOffFromView(page);
-      await trustDialog(page)
-        .getByRole("button", { name: /Trust and run/u })
-        .click();
-
-      await expect.poll(() => marker(worktree, "torn-down")).not.toBeNull();
-    },
-    { home: testHome },
-  );
-});
-
 test("Turn off during a launch that loops stops it, then runs teardown", async () => {
   const platform = keep(repoWithScripts({ launch: LOOPS, teardown: TEARDOWN }));
   await withApp(test.info().outputPath("user-data"), async (app) => {

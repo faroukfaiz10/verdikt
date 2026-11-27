@@ -102,7 +102,7 @@ git pull
 docker compose up --detach --build --wait
 ```
 
-The new server opens its port, then applies its migrations before it serves anything that reads the database. Migrations only move forward, and an older server refuses a database a newer one has migrated: if you may want to go back, take a backup before the update, for instance with `docker compose exec postgres pg_dump -U verdikt verdikt > verdikt.sql`. If a migration fails, the server stops with exit code 1, the compose file restarts it, and the cause is in `docker compose logs server`.
+The new server opens its port, then applies its migrations before it serves anything that reads the database. Migrations only move forward, and an older server refuses a database a newer one has migrated: if you may want to go back, take a backup before the update, for instance with `docker compose exec postgres pg_dump -U verdikt verdikt > verdikt.sql`. While the database cannot be reached, the server stays up and not ready, and tries again every few seconds, up to every thirty. If a migration fails, the server stops with exit code 1, the compose file restarts it, and the cause is in `docker compose logs server`.
 
 ## Which app works with which server
 

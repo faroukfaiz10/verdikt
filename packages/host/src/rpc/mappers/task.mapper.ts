@@ -1,0 +1,359 @@
+import { ArchiveTaskCommand } from "@repo/core/modules/archive/commands/archive-task/archive-task.command";
+import { RestoreTaskCommand } from "@repo/core/modules/archive/commands/restore-task/restore-task.command";
+import type { RestoredTaskResponseDto } from "@repo/core/modules/archive/commands/restore-task/restore-task.response.dto";
+import { RestoreWorktreeCommand } from "@repo/core/modules/archive/commands/restore-worktree/restore-worktree.command";
+import { AwaitArchiveQuery } from "@repo/core/modules/archive/queries/await-archive/await-archive.query";
+import type { AwaitArchiveResponseDto } from "@repo/core/modules/archive/queries/await-archive/await-archive.response.dto";
+import { AwaitRestoreQuery } from "@repo/core/modules/archive/queries/await-restore/await-restore.query";
+import type { AwaitRestoreResponseDto } from "@repo/core/modules/archive/queries/await-restore/await-restore.response.dto";
+import { GetRestoreRunQuery } from "@repo/core/modules/archive/queries/get-restore-run/get-restore-run.query";
+import type {
+  RestoreRunResponseDto,
+  RestoreRunSnapshotResponseDto,
+} from "@repo/core/modules/archive/queries/get-restore-run/get-restore-run.response.dto";
+import { GetWorktreePresenceQuery } from "@repo/core/modules/archive/queries/get-worktree-presence/get-worktree-presence.query";
+import type { WorktreePresenceResponseDto } from "@repo/core/modules/archive/queries/get-worktree-presence/get-worktree-presence.response.dto";
+import { ListUncommittedQuery } from "@repo/core/modules/archive/queries/list-uncommitted/list-uncommitted.query";
+import type {
+  ListedUncommitted,
+  ListUncommittedResponseDto,
+} from "@repo/core/modules/archive/queries/list-uncommitted/list-uncommitted.response.dto";
+import { CreateTaskCommand } from "@repo/core/modules/task/commands/create-task/create-task.command";
+import type { CreateTaskResponseDto } from "@repo/core/modules/task/commands/create-task/create-task.response.dto";
+import { MoveTaskCommand } from "@repo/core/modules/task/commands/move-task/move-task.command";
+import { PinTaskCommand } from "@repo/core/modules/task/commands/pin-task/pin-task.command";
+import { RenameTaskCommand } from "@repo/core/modules/task/commands/rename-task/rename-task.command";
+import { TurnTaskCommand } from "@repo/core/modules/task/commands/turn-task/turn-task.command";
+import { UnpinTaskCommand } from "@repo/core/modules/task/commands/unpin-task/unpin-task.command";
+import { ListArchivedQuery } from "@repo/core/modules/task/queries/list-archived/list-archived.query";
+import type {
+  ArchivedSession as CoreArchivedSession,
+  ArchivedTask as CoreArchivedTask,
+  ListArchivedResponseDto,
+} from "@repo/core/modules/task/queries/list-archived/list-archived.response.dto";
+import { ListTasksQuery } from "@repo/core/modules/task/queries/list-tasks/list-tasks.query";
+import type { ListTasksResponseDto } from "@repo/core/modules/task/queries/list-tasks/list-tasks.response.dto";
+import type {
+  ArchiveOutcome,
+  ArchiveTaskInput,
+  ArchivedList,
+  ArchivedSession,
+  ArchivedTask,
+  CreateTaskInput,
+  MoveTaskInput,
+  PinTaskInput,
+  RenameTaskInput,
+  RestoreOutcome,
+  RestoreRun,
+  RestoreRunSnapshot,
+  RestoreTaskInput,
+  RestoreWorktreeInput,
+  RestoredTask,
+  Session,
+  Task,
+  TaskDone,
+  TaskList,
+  TaskUncommitted,
+  TurnTaskInput,
+  UncommittedFile,
+  UnpinTaskInput,
+  Worktree,
+  WorktreePresence,
+} from "@repo/sdk";
+
+type CoreWorktree = NonNullable<CreateTaskResponseDto["worktree"]>;
+
+type CoreSession = CreateTaskResponseDto["sessions"][number];
+
+function toTaskSession(session: CoreSession): Session {
+  return {
+    id: session.id,
+    title: session.title,
+    status: session.status,
+    markedUnread: session.markedUnread,
+    state: session.state,
+    lastActiveAt: session.lastActiveAt.toISOString(),
+    conversationMissing: session.conversationMissing,
+  };
+}
+
+function toWorktree(worktree: CoreWorktree): Worktree {
+  return {
+    status: worktree.status,
+    path: worktree.path,
+    failure: worktree.failure,
+  };
+}
+
+export function toListTasksQuery(): ListTasksQuery {
+  return new ListTasksQuery();
+}
+
+export function toTask(task: CreateTaskResponseDto): Task {
+  return {
+    id: task.id,
+    title: task.title,
+    pinned: task.pinned,
+    sessions: task.sessions.map((session) => toTaskSession(session)),
+    repoName: task.repoName,
+    branch: task.branch,
+    worktree: task.worktree === null ? null : toWorktree(task.worktree),
+    state: task.state,
+  };
+}
+
+export function toTaskList(list: ListTasksResponseDto): TaskList {
+  return { tasks: list.tasks.map((task) => toTask(task)) };
+}
+
+export function toListArchivedQuery(): ListArchivedQuery {
+  return new ListArchivedQuery();
+}
+
+function toArchivedTask(task: CoreArchivedTask): ArchivedTask {
+  return {
+    id: task.id,
+    title: task.title,
+    repoName: task.repoName,
+    sessionCount: task.sessionCount,
+    documentCount: task.documentCount,
+    archivedAt: task.archivedAt.toISOString(),
+  };
+}
+
+function toArchivedSession(session: CoreArchivedSession): ArchivedSession {
+  return {
+    id: session.id,
+    title: session.title,
+    taskId: session.taskId,
+    taskTitle: session.taskTitle,
+    repoName: session.repoName,
+    archivedAt: session.archivedAt.toISOString(),
+  };
+}
+
+export function toArchived(list: ListArchivedResponseDto): ArchivedList {
+  return {
+    tasks: list.tasks.map((task) => toArchivedTask(task)),
+    sessions: list.sessions.map((session) => toArchivedSession(session)),
+  };
+}
+
+export function toMoveTaskCommand(input: MoveTaskInput): MoveTaskCommand {
+  return new MoveTaskCommand({
+    taskId: input.taskId,
+    beforeTaskId: input.beforeTaskId,
+  });
+}
+
+export function toCreateTaskCommand(input: CreateTaskInput): CreateTaskCommand {
+  return new CreateTaskCommand({
+    id: input.id,
+    prompt: input.prompt,
+    repoId: input.repoId,
+    session: {
+      id: input.session.id,
+      model: input.session.model,
+      effort: input.session.effort,
+      permissionMode: input.session.permissionMode,
+      fastMode: input.session.fastMode,
+    },
+  });
+}
+
+export function toRenameTaskCommand(input: RenameTaskInput): RenameTaskCommand {
+  return new RenameTaskCommand({
+    taskId: input.taskId,
+    title: input.title,
+  });
+}
+
+export function toTurnTaskCommand(input: TurnTaskInput): TurnTaskCommand {
+  return new TurnTaskCommand({
+    taskId: input.taskId,
+    state: input.state,
+  });
+}
+
+export function toPinTaskCommand(input: PinTaskInput): PinTaskCommand {
+  return new PinTaskCommand({
+    taskId: input.taskId,
+  });
+}
+
+export function toUnpinTaskCommand(input: UnpinTaskInput): UnpinTaskCommand {
+  return new UnpinTaskCommand({
+    taskId: input.taskId,
+  });
+}
+
+export function toArchiveTaskCommand(
+  input: ArchiveTaskInput,
+): ArchiveTaskCommand {
+  return new ArchiveTaskCommand({
+    taskId: input.taskId,
+  });
+}
+
+export function toAwaitArchiveQuery(
+  input: ArchiveTaskInput,
+): AwaitArchiveQuery {
+  return new AwaitArchiveQuery({
+    taskId: input.taskId,
+  });
+}
+
+export function toArchiveOutcome(
+  settled: AwaitArchiveResponseDto,
+): ArchiveOutcome {
+  return {
+    outcome: settled.outcome,
+  };
+}
+
+export function toRestoreTaskCommand(
+  input: RestoreTaskInput,
+): RestoreTaskCommand {
+  return new RestoreTaskCommand({
+    taskId: input.taskId,
+  });
+}
+
+export function toRestoredTask(
+  restored: RestoredTaskResponseDto,
+): RestoredTask {
+  return {
+    task: toTask(restored.task),
+    sessionId: restored.sessionId,
+  };
+}
+
+export function toGetRestoreRunQuery(
+  input: RestoreTaskInput,
+): GetRestoreRunQuery {
+  return new GetRestoreRunQuery({
+    taskId: input.taskId,
+  });
+}
+
+function toRestoreRun(run: RestoreRunResponseDto): RestoreRun {
+  return {
+    kind: run.kind,
+    step: run.step,
+    failure:
+      run.failure === null
+        ? null
+        : { cause: run.failure.cause, detail: run.failure.detail },
+    sessionId: run.sessionId,
+    worktree: {
+      path: run.worktree.path,
+      shown: run.worktree.shown,
+      branch: run.worktree.branch,
+      base: run.worktree.base,
+    },
+    documents: { count: run.documents.count, folder: run.documents.folder },
+    port: run.port,
+  };
+}
+
+export function toRestoreRunSnapshot(
+  snapshot: RestoreRunSnapshotResponseDto,
+): RestoreRunSnapshot {
+  return {
+    run: snapshot.run === null ? null : toRestoreRun(snapshot.run),
+    next: snapshot.next,
+  };
+}
+
+export function toAwaitRestoreQuery(
+  input: RestoreTaskInput,
+): AwaitRestoreQuery {
+  return new AwaitRestoreQuery({
+    taskId: input.taskId,
+  });
+}
+
+export function toRestoreOutcome(
+  settled: AwaitRestoreResponseDto,
+): RestoreOutcome {
+  return {
+    outcome: settled.outcome,
+    path: settled.outcome === "done" ? settled.path : null,
+    shown: settled.outcome === "done" ? settled.shown : null,
+    step: settled.outcome === "failed" ? settled.step : null,
+  };
+}
+
+export function toGetWorktreePresenceQuery(
+  input: RestoreTaskInput,
+): GetWorktreePresenceQuery {
+  return new GetWorktreePresenceQuery({
+    taskId: input.taskId,
+  });
+}
+
+export function toWorktreePresence(
+  presence: WorktreePresenceResponseDto,
+): WorktreePresence {
+  return {
+    kind: presence.kind,
+    shown: presence.kind === "missing" ? presence.shown : null,
+    branch:
+      presence.kind === "missing"
+        ? {
+            name: presence.branch.name,
+            state: presence.branch.state,
+            base: presence.branch.base,
+          }
+        : null,
+  };
+}
+
+export function toRestoreWorktreeCommand(
+  input: RestoreWorktreeInput,
+): RestoreWorktreeCommand {
+  return new RestoreWorktreeCommand({
+    taskId: input.taskId,
+    branch: input.branch,
+  });
+}
+
+export function toListUncommittedQuery(
+  input: ArchiveTaskInput,
+): ListUncommittedQuery {
+  return new ListUncommittedQuery({
+    taskId: input.taskId,
+  });
+}
+
+function toUncommittedFile(
+  file: ListedUncommitted["files"][number],
+): UncommittedFile {
+  return {
+    path: file.path,
+    status: file.status,
+    added: file.added,
+    removed: file.removed,
+  };
+}
+
+export function toTaskUncommitted(
+  listed: ListUncommittedResponseDto,
+): TaskUncommitted {
+  return {
+    uncommitted:
+      listed.uncommitted.kind === "listed"
+        ? {
+            kind: listed.uncommitted.kind,
+            files: listed.uncommitted.files.map((file) =>
+              toUncommittedFile(file),
+            ),
+            total: listed.uncommitted.total,
+          }
+        : { kind: listed.uncommitted.kind },
+  };
+}
+
+export function toTaskDone(_done: void): TaskDone {
+  return null;
+}

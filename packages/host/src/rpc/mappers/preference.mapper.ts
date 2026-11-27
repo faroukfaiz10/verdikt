@@ -1,0 +1,36 @@
+import { SetPreferenceCommand } from "@repo/core/modules/preference/commands/set-preference/set-preference.command";
+import { GetPreferencesQuery } from "@repo/core/modules/preference/queries/get-preferences/get-preferences.query";
+import type { GetPreferencesResponseDto } from "@repo/core/modules/preference/queries/get-preferences/get-preferences.response.dto";
+import type {
+  PreferenceDone,
+  Preferences,
+  SetPreferenceInput,
+} from "@repo/sdk";
+
+export function toGetPreferencesQuery(): GetPreferencesQuery {
+  return new GetPreferencesQuery();
+}
+
+export function toPreferences(
+  preferences: GetPreferencesResponseDto,
+): Preferences {
+  return {
+    theme: preferences.theme,
+    firstLaunch: preferences.firstLaunch,
+    lastRepo: preferences.lastRepo,
+    model: preferences.model,
+    effort: preferences.effort,
+    permissionMode: preferences.permissionMode,
+    fastMode: preferences.fastMode,
+  };
+}
+
+export function toSetPreferenceCommand(
+  input: SetPreferenceInput,
+): SetPreferenceCommand {
+  return new SetPreferenceCommand({ name: input.name, value: input.value });
+}
+
+export function toPreferenceDone(_done: void): PreferenceDone {
+  return null;
+}

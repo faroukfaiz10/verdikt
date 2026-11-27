@@ -1,0 +1,133 @@
+import { DeclineScriptCommand } from "@repo/core/modules/script/commands/decline-script/decline-script.command";
+import { RevokeTrustCommand } from "@repo/core/modules/script/commands/revoke-trust/revoke-trust.command";
+import { RunScriptCommand } from "@repo/core/modules/script/commands/run-script/run-script.command";
+import { TrustScriptCommand } from "@repo/core/modules/script/commands/trust-script/trust-script.command";
+import { GetScriptRunQuery } from "@repo/core/modules/script/queries/get-script-run/get-script-run.query";
+import type { GetScriptRunResponseDto } from "@repo/core/modules/script/queries/get-script-run/get-script-run.response.dto";
+import { ListTrustedReposQuery } from "@repo/core/modules/script/queries/list-trusted-repos/list-trusted-repos.query";
+import type { ListTrustedReposResponseDto } from "@repo/core/modules/script/queries/list-trusted-repos/list-trusted-repos.response.dto";
+import type {
+  RevokeTrustInput,
+  ScriptInput,
+  ScriptRun,
+  ScriptDone,
+  TrustedRepos,
+  TrustScriptInput,
+} from "@repo/sdk";
+
+export function toGetScriptRunQuery(input: ScriptInput): GetScriptRunQuery {
+  return new GetScriptRunQuery({
+    taskId: input.taskId,
+    script: input.script,
+  });
+}
+
+export function toRunScriptCommand(input: ScriptInput): RunScriptCommand {
+  return new RunScriptCommand({
+    taskId: input.taskId,
+    script: input.script,
+  });
+}
+
+export function toTrustScriptCommand(
+  input: TrustScriptInput,
+): TrustScriptCommand {
+  return new TrustScriptCommand({
+    taskId: input.taskId,
+    script: input.script,
+    fingerprint: input.fingerprint,
+  });
+}
+
+export function toDeclineScriptCommand(
+  input: ScriptInput,
+): DeclineScriptCommand {
+  return new DeclineScriptCommand({
+    taskId: input.taskId,
+    script: input.script,
+  });
+}
+
+export function toScriptRun(run: GetScriptRunResponseDto): ScriptRun {
+  return {
+    taskId: run.taskId,
+    script: run.script,
+    repoName: run.repoName,
+    worktree: run.worktree,
+    file: run.file,
+    port: run.port,
+    state: {
+      status: run.state.status,
+      question:
+        run.state.question === null
+          ? null
+          : {
+              kind: run.state.question.kind,
+              fingerprint: run.state.question.fingerprint,
+              lineCount: run.state.question.lineCount,
+              content: run.state.question.content,
+              diff:
+                run.state.question.diff === null
+                  ? null
+                  : {
+                      added: run.state.question.diff.added,
+                      removed: run.state.question.diff.removed,
+                      lines: run.state.question.diff.lines.map((line) => ({
+                        change: line.change,
+                        before: line.before,
+                        after: line.after,
+                        text: line.text,
+                      })),
+                    },
+            },
+      end:
+        run.state.end === null
+          ? null
+          : {
+              failure: run.state.end.failure,
+              exitCode: run.state.end.exitCode,
+              signal: run.state.end.signal,
+              startedAt: run.state.end.startedAt,
+              endedAt: run.state.end.endedAt,
+              pathSeen: run.state.end.pathSeen,
+            },
+    },
+    lines: run.lines.map((line) => ({
+      n: line.n,
+      stream: line.stream,
+      text: line.text,
+    })),
+    dropped: run.dropped,
+    next: run.next,
+  };
+}
+
+export function toListTrustedReposQuery(): ListTrustedReposQuery {
+  return new ListTrustedReposQuery();
+}
+
+export function toTrustedRepos(
+  list: ListTrustedReposResponseDto,
+): TrustedRepos {
+  return {
+    repos: list.repos.map((repo) => ({
+      repoId: repo.repoId,
+      name: repo.name,
+      scripts: repo.scripts.map((trusted) => ({
+        script: trusted.script,
+        file: trusted.file,
+      })),
+    })),
+    portRangeSize: list.portRangeSize,
+  };
+}
+
+export function toRevokeTrustCommand(
+  input: RevokeTrustInput,
+): RevokeTrustCommand {
+  return new RevokeTrustCommand({ repoId: input.repoId });
+}
+
+export function toScriptDone(_done: void): ScriptDone {
+  return null;
+}

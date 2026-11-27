@@ -1,0 +1,15 @@
+{
+  "extends": "@repo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "paths": {
+      "@repo/host/test/*": ["./test/*"],
+      "@repo/host/*": ["./src/*"]
+    },
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["src", "scripts", "test", "tsdown.config.ts", "vitest.config.ts"]
+}

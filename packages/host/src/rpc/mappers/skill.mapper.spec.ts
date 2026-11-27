@@ -1,0 +1,37 @@
+import { ListSkillsQuery } from "@repo/core/modules/skill/queries/list-skills/list-skills.query";
+import type { ListSkillsResponseDto } from "@repo/core/modules/skill/queries/list-skills/list-skills.response.dto";
+import {
+  toListSkillsQuery,
+  toSkillList,
+} from "@repo/host/rpc/mappers/skill.mapper";
+import type { SkillList } from "@repo/sdk";
+import { expect, expectTypeOf, it } from "vitest";
+
+const REPO_ID = "0190a3c2-7b1e-7c00-8000-0000000000aa";
+
+it("describes a list of skills the same way in core and in the contract", () => {
+  expectTypeOf<SkillList>().toEqualTypeOf<ListSkillsResponseDto>();
+});
+
+it("asks for the skills of the repo the page chose", () => {
+  const query = toListSkillsQuery({ repoId: REPO_ID });
+
+  expect(query).toBeInstanceOf(ListSkillsQuery);
+  expect(query.props).toEqual({ repoId: REPO_ID });
+});
+
+it("passes each skill through, described or not", () => {
+  expect(
+    toSkillList({
+      skills: [
+        { name: "create-plan", description: "Write a phased plan." },
+        { name: "tdd", description: null },
+      ],
+    }),
+  ).toEqual({
+    skills: [
+      { name: "create-plan", description: "Write a phased plan." },
+      { name: "tdd", description: null },
+    ],
+  });
+});

@@ -1,0 +1,282 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MessageChannel } from "node:worker_threads";
+
+import type { INestApplicationContext } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { CommandBus, QueryBus } from "@nestjs/cqrs";
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/message-port";
+import type { ContractRouterClient } from "@orpc/contract";
+import { ArchiveService } from "@repo/core/modules/archive/archive.service";
+import { DocumentService } from "@repo/core/modules/document/document.service";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { SyncService } from "@repo/core/modules/sync/sync.service";
+import { SystemService } from "@repo/core/modules/system/system.service";
+import { TeamService } from "@repo/core/modules/team/team.service";
+import { fakeTaskCreationOf } from "@repo/core/test-utils/task-creation-testing";
+import { HostModule } from "@repo/host/host.module";
+import { hostRouter } from "@repo/host/rpc/host.router";
+import { HostRpcServer } from "@repo/host/rpc/rpc.server";
+import type { HostContract, SyncStatus } from "@repo/sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const SILENT_KEYCHAIN = {
+  encrypt: () => Promise.resolve(null),
+  decrypt: () => Promise.resolve(null),
+};
+
+const SERVER = {
+  answers: "ok",
+  organisation: "Northwind",
+  release: "0.1.0",
+  protocol: 1,
+  appFloor: { protocol: 1, release: "0.1.0" },
+  accounts: [
+    { email: "alex@northwind.dev", password: "correct-horse", role: "member" },
+  ],
+};
+
+const CONNECT = {
+  server: "verdikt.northwind.dev",
+  email: "alex@northwind.dev",
+  password: "correct-horse",
+};
+
+const UPLOAD = {
+  upload: {
+    tasks: { sent: 3, total: 4 },
+    documents: { sent: 1, total: 4 },
+  },
+};
+
+const UPLOADING: SyncStatus = {
+  state: "uploading",
+  tasks: { sent: 3, total: 4 },
+  documents: { sent: 1, total: 4 },
+  percent: 50,
+};
+
+describe("the sync status over the host router", () => {
+  let directory: string;
+  let serverFile: string;
+  let syncFile: string;
+  let app: INestApplicationContext;
+  let channel: MessageChannel;
+  let client: ContractRouterClient<HostContract>;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "verdikt-host-sync-"));
+    serverFile = join(directory, "test-server.json");
+    syncFile = join(directory, "test-sync.json");
+    await server();
+    await sync({ upload: null });
+    app = await NestFactory.createApplicationContext(
+      HostModule.forRoot({
+        env: { VERDIKT_APP_VERSION: "0.1.0", VERDIKT_HOST_ADAPTERS: "fake" },
+        run: null,
+        cipher: SILENT_KEYCHAIN,
+        testServerFile: serverFile,
+        testSyncFile: syncFile,
+      }),
+      { logger: false },
+    );
+    channel = new MessageChannel();
+    new HostRpcServer(hostRouter, () => undefined).connect(channel.port2, {
+      queryBus: app.get(QueryBus),
+      commandBus: app.get(CommandBus),
+      scripts: app.get(ScriptService),
+      sessions: app.get(SessionService),
+      documents: app.get(DocumentService),
+      archives: app.get(ArchiveService),
+      sync: app.get(SyncService),
+      team: app.get(TeamService),
+    });
+    channel.port1.start();
+    client = createORPCClient(new RPCLink({ port: channel.port1 }));
+  });
+
+  afterEach(async () => {
+    channel.port1.close();
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function server(changes: object = {}): Promise<void> {
+    await writeFile(serverFile, JSON.stringify({ ...SERVER, ...changes }));
+  }
+
+  async function sync(script: object): Promise<void> {
+    await writeFile(syncFile, JSON.stringify(script));
+  }
+
+  async function statusOnceIn(state: SyncStatus["state"]): Promise<SyncStatus> {
+    return vi.waitFor(async () => {
+      const { status } = await client.sync.status();
+      if (status.state !== state) {
+        throw new Error(`the status is still ${status.state}`);
+      }
+      return status;
+    });
+  }
+
+  it("answers solo before any server, then synced once connected", async () => {
+    await expect(client.sync.status()).resolves.toEqual({
+      status: { state: "solo" },
+      pulled: 0,
+      next: expect.any(Number),
+    });
+
+    await client.server.connect(CONNECT);
+
+    await expect(statusOnceIn("synced")).resolves.toEqual({ state: "synced" });
+  });
+
+  it("answers the scripted first upload, then offline with the changes that wait once the server is gone", async () => {
+    await client.server.connect(CONNECT);
+    await statusOnceIn("synced");
+    await sync(UPLOAD);
+
+    await client.server.check();
+    await expect(statusOnceIn("uploading")).resolves.toEqual(UPLOADING);
+
+    await sync({ upload: null, waiting: 2, lastSyncedAt: null });
+    await server({ answers: "unreachable" });
+    await client.server.check();
+
+    await expect(statusOnceIn("offline")).resolves.toEqual({
+      state: "offline",
+      waiting: 2,
+      lastSyncedAt: null,
+    });
+  });
+
+  it("streams the status at once, and from a reopened cursor only what changed after it", async () => {
+    const first = await client.sync.watchStatus({ after: 0 });
+    const shown = await first.next();
+    expect(shown).toEqual({
+      done: false,
+      value: {
+        status: { state: "solo" },
+        pulled: 0,
+        next: expect.any(Number),
+      },
+    });
+    await first.return(undefined);
+    const after = shown.done === true ? 0 : shown.value.next;
+
+    const reopened = await client.sync.watchStatus({ after });
+    const next = reopened.next();
+    await client.server.connect(CONNECT);
+
+    await expect(next).resolves.toEqual({
+      done: false,
+      value: {
+        status: { state: "synced" },
+        pulled: 0,
+        next: expect.any(Number),
+      },
+    });
+    await reopened.return(undefined);
+  });
+
+  it("goes back to solo on Disconnect, answers it and streams it, even with the server gone", async () => {
+    await client.server.connect(CONNECT);
+    await statusOnceIn("synced");
+    const stream = await client.sync.watchStatus({ after: 0 });
+    await expect(stream.next()).resolves.toMatchObject({
+      value: { status: { state: "synced" } },
+    });
+    const next = stream.next();
+    await server({ answers: "unreachable" });
+
+    await expect(client.sync.disconnect()).resolves.toBeNull();
+
+    await expect(next).resolves.toMatchObject({
+      done: false,
+      value: { status: { state: "solo" } },
+    });
+    await expect(client.sync.status()).resolves.toMatchObject({
+      status: { state: "solo" },
+    });
+    await expect(client.server.get()).resolves.toMatchObject({
+      connection: null,
+    });
+    await stream.return(undefined);
+  });
+
+  it("answers a wake in solo and once connected, and stays synced after it", async () => {
+    await expect(client.sync.wake()).resolves.toBeNull();
+    await client.server.connect(CONNECT);
+    await statusOnceIn("synced");
+
+    await expect(client.sync.wake()).resolves.toBeNull();
+
+    await expect(statusOnceIn("synced")).resolves.toEqual({ state: "synced" });
+  });
+
+  it("ends the host's stream as soon as the page leaves it", async () => {
+    const watch = vi.spyOn(app.get(SyncService), "watchStatus");
+    const controller = new AbortController();
+    const stream = await client.sync.watchStatus(
+      { after: 0 },
+      { signal: controller.signal },
+    );
+    await stream.next();
+    const hosted = watch.mock.results[0]?.value as AsyncGenerator;
+
+    controller.abort();
+
+    await vi.waitFor(() => {
+      expect(watch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    });
+    await expect(hosted.next()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+  });
+
+  it("announces the tasks, documents and comments that would go to the server", async () => {
+    app.get(SystemService).markReady();
+    const fakes = fakeTaskCreationOf(app);
+    fakes.git.addRepository({ root: "/code/platform", userName: "Ada" });
+    fakes.picker.answer("/code/platform");
+    const repo = await client.repo.add();
+    for (const [index, prompt] of [
+      "Fix the login",
+      "Ship the export",
+    ].entries()) {
+      await client.task.create({
+        id: `0190a3c2-7b1e-7c00-8000-00000000000${index + 1}`,
+        prompt,
+        repoId: repo?.id ?? "",
+        session: {
+          id: `0190a3c2-7b1e-7c00-9000-00000000000${index + 1}`,
+          model: "opus",
+          effort: "high",
+          permissionMode: "own",
+          fastMode: false,
+        },
+      });
+    }
+    fakes.disk.writeFile({
+      path: "/fake/home/Verdikt/worktrees/platform/fix-the-login/.verdikt/tasks/fix-the-login/plan.md",
+      content: "# Plan",
+    });
+    await client.comment.createThread({
+      id: "0190a3c2-7b1e-7c00-8000-0000000000b1",
+      taskId: "0190a3c2-7b1e-7c00-8000-000000000001",
+      path: ".verdikt/tasks/fix-the-login/plan.md",
+      anchor: { unit: "block", exact: "Plan", prefix: null, suffix: null },
+      comment: { id: "0190a3c2-7b1e-7c00-8000-0000000000b2", body: "Why?" },
+    });
+
+    await expect(client.sync.announcement()).resolves.toEqual({
+      tasks: 2,
+      documents: 3,
+      comments: 1,
+    });
+  });
+});

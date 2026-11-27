@@ -197,6 +197,9 @@ catalogs:
     '@orpc/server':
       specifier: ^1.16.1
       version: 1.16.1
+    '@orpc/standard-server-peer':
+      specifier: ^1.16.1
+      version: 1.16.1
     '@orpc/zod':
       specifier: 1.16.1
       version: 1.16.1
@@ -592,6 +595,85 @@ importers:
       tsdown:
         specifier: 'catalog:'
         version: 0.23.4(oxc-resolver@11.24.2)(tsx@4.23.15)(typescript@7.0.2)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.0.5(@types/node@24.19.2)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/host:
+    dependencies:
+      '@nestjs/common':
+        specifier: 'catalog:'
+        version: 12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
+      '@nestjs/core':
+        specifier: 'catalog:'
+        version: 12.3.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/platform-express@12.3.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/cqrs':
+        specifier: 'catalog:'
+        version: 12.1.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.3.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@orpc/client':
+        specifier: 'catalog:'
+        version: 1.16.1
+      '@orpc/server':
+        specifier: 'catalog:'
+        version: 1.16.1(ws@8.23.0)
+      '@orpc/standard-server-peer':
+        specifier: 'catalog:'
+        version: 1.16.1
+      '@parcel/watcher':
+        specifier: 'catalog:'
+        version: 2.6.0
+      '@repo/core':
+        specifier: workspace:*
+        version: link:../core
+      '@repo/db':
+        specifier: workspace:*
+        version: link:../db
+      '@repo/logging':
+        specifier: workspace:*
+        version: link:../logging
+      '@repo/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@vscode/ripgrep':
+        specifier: 'catalog:'
+        version: 1.18.0
+      better-sqlite3:
+        specifier: 'catalog:'
+        version: 13.0.3
+      koffi:
+        specifier: 'catalog:'
+        version: 3.3.6
+      kysely:
+        specifier: 'catalog:'
+        version: 0.29.7
+      node-pty:
+        specifier: 'catalog:'
+        version: 1.2.0-beta.18
+      reflect-metadata:
+        specifier: 'catalog:'
+        version: 0.2.2
+      rxjs:
+        specifier: 'catalog:'
+        version: 7.8.2
+    devDependencies:
+      '@orpc/contract':
+        specifier: 'catalog:'
+        version: 1.16.1
+      '@repo/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/better-sqlite3':
+        specifier: 'catalog:'
+        version: 9.6.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.4(oxc-resolver@11.24.2)(tsx@4.23.15)(typescript@7.0.2)
+      tsx:
+        specifier: 'catalog:'
+        version: 4.23.15
       vitest:
         specifier: 'catalog:'
         version: 5.0.5(@types/node@24.19.2)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))

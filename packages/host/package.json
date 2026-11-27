@@ -1,0 +1,56 @@
+{
+  "name": "@repo/host",
+  "version": "0.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./bundle": "./dist/host.mjs",
+    "./package.json": "./package.json",
+    "./test/*": "./test/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "tsdown && tsx scripts/check-bundle-contents.ts",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:boot": "pnpm run build && tsx scripts/check-boot-budget.ts",
+    "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/host/.oxlintrc.json packages/host"
+  },
+  "dependencies": {
+    "@nestjs/common": "catalog:",
+    "@nestjs/core": "catalog:",
+    "@nestjs/cqrs": "catalog:",
+    "@orpc/client": "catalog:",
+    "@orpc/server": "catalog:",
+    "@orpc/standard-server-peer": "catalog:",
+    "@parcel/watcher": "catalog:",
+    "@repo/core": "workspace:*",
+    "@repo/db": "workspace:*",
+    "@repo/logging": "workspace:*",
+    "@repo/sdk": "workspace:*",
+    "@vscode/ripgrep": "catalog:",
+    "better-sqlite3": "catalog:",
+    "koffi": "catalog:",
+    "kysely": "catalog:",
+    "node-pty": "catalog:",
+    "reflect-metadata": "catalog:",
+    "rxjs": "catalog:"
+  },
+  "devDependencies": {
+    "@orpc/contract": "catalog:",
+    "@repo/typescript-config": "workspace:*",
+    "@types/better-sqlite3": "catalog:",
+    "@types/node": "catalog:",
+    "tsdown": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

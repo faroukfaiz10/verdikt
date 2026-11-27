@@ -48,6 +48,7 @@ catalog:
   "@orpc/openapi": 1.16.1
   "@orpc/openapi-client": 1.16.1
   "@orpc/server": ^1.16.1
+  "@orpc/standard-server-peer": ^1.16.1
   "@orpc/zod": 1.16.1
   "@testcontainers/postgresql": ^12.2.1
   "@types/better-sqlite3": ^9.6.0

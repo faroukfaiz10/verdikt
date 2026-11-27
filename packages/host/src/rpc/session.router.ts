@@ -1,0 +1,76 @@
+import { implement } from "@orpc/server";
+import type { HostContext } from "@repo/host/rpc/host.router";
+import {
+  toAgentInstruction,
+  toArchiveSessionCommand,
+  toCreateSessionCommand,
+  toGetAgentInstructionQuery,
+  toGetSessionScreenQuery,
+  toMarkSessionUnreadCommand,
+  toPasteIntoSessionCommand,
+  toRenameSessionCommand,
+  toRestoreSessionCommand,
+  toSession,
+  toSessionDone,
+  toSessionScreen,
+  toTurnSessionCommand,
+  toViewSessionCommand,
+} from "@repo/host/rpc/mappers/session.mapper";
+import { hostContract } from "@repo/sdk";
+
+const os = implement(hostContract).$context<HostContext>();
+
+export const sessionRouter = {
+  create: os.session.create.handler(async ({ context, input }) =>
+    toSession(await context.commandBus.execute(toCreateSessionCommand(input))),
+  ),
+  turn: os.session.turn.handler(async ({ context, input }) =>
+    toSessionDone(
+      await context.commandBus.execute(toTurnSessionCommand(input)),
+    ),
+  ),
+  rename: os.session.rename.handler(async ({ context, input }) =>
+    toSessionDone(
+      await context.commandBus.execute(toRenameSessionCommand(input)),
+    ),
+  ),
+  view: os.session.view.handler(async ({ context, input }) =>
+    toSessionDone(
+      await context.commandBus.execute(toViewSessionCommand(input)),
+    ),
+  ),
+  markUnread: os.session.markUnread.handler(async ({ context, input }) =>
+    toSessionDone(
+      await context.commandBus.execute(toMarkSessionUnreadCommand(input)),
+    ),
+  ),
+  archive: os.session.archive.handler(async ({ context, input }) =>
+    toSessionDone(
+      await context.commandBus.execute(toArchiveSessionCommand(input)),
+    ),
+  ),
+  restore: os.session.restore.handler(async ({ context, input }) =>
+    toSession(await context.commandBus.execute(toRestoreSessionCommand(input))),
+  ),
+  watchStatuses: os.session.watchStatuses.handler(({ context, signal }) =>
+    context.sessions.watchStatuses({ signal }),
+  ),
+  watchTitles: os.session.watchTitles.handler(({ context, signal }) =>
+    context.sessions.watchTitles({ signal }),
+  ),
+  agentInstruction: os.session.agentInstruction.handler(async ({ context }) =>
+    toAgentInstruction(
+      await context.queryBus.execute(toGetAgentInstructionQuery()),
+    ),
+  ),
+  lastScreen: os.session.lastScreen.handler(async ({ context, input }) =>
+    toSessionScreen(
+      await context.queryBus.execute(toGetSessionScreenQuery(input)),
+    ),
+  ),
+  paste: os.session.paste.handler(async ({ context, input }) =>
+    toSessionDone(
+      await context.commandBus.execute(toPasteIntoSessionCommand(input)),
+    ),
+  ),
+};

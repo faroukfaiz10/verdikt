@@ -1,0 +1,129 @@
+import { fileURLToPath } from "node:url";
+
+import { type DynamicModule, Module } from "@nestjs/common";
+import { CqrsModule } from "@nestjs/cqrs";
+import { CoreArchiveModule } from "@repo/core/modules/archive/archive.module";
+import { CoreClaudeCodeModule } from "@repo/core/modules/claude-code/claude-code.module";
+import { CoreClockModule } from "@repo/core/modules/clock/clock.module";
+import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
+import { validateHostEnvironment } from "@repo/core/modules/config/config.config";
+import { CoreConfigModule } from "@repo/core/modules/config/config.module";
+import { CoreConversationUploadModule } from "@repo/core/modules/conversation-upload/conversation-upload.module";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
+import { CoreExportModule } from "@repo/core/modules/export/export.module";
+import { CoreGitModule } from "@repo/core/modules/git/git.module";
+import { CoreLoggingModule } from "@repo/core/modules/logging/logging.module";
+import { CoreOpenInModule } from "@repo/core/modules/open-in/open-in.module";
+import { CorePortModule } from "@repo/core/modules/port/port.module";
+import { CorePreferenceModule } from "@repo/core/modules/preference/preference.module";
+import { CoreProcessModule } from "@repo/core/modules/process/process.module";
+import { CorePtyModule } from "@repo/core/modules/pty/pty.module";
+import { CoreRepoModule } from "@repo/core/modules/repo/repo.module";
+import { CoreScriptModule } from "@repo/core/modules/script/script.module";
+import type { SecretCipher } from "@repo/core/modules/secret-store/adapters/secret-store/secret-store.port";
+import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
+import { CoreServerModule } from "@repo/core/modules/server/server.module";
+import { CoreSessionModule } from "@repo/core/modules/session/session.module";
+import { CoreSkillModule } from "@repo/core/modules/skill/skill.module";
+import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
+import { CoreSystemModule } from "@repo/core/modules/system/system.module";
+import { CoreTaskModule } from "@repo/core/modules/task/task.module";
+import { CoreTeamModule } from "@repo/core/modules/team/team.module";
+import { CoreTerminalModule } from "@repo/core/modules/terminal/terminal.module";
+import { CoreTrustModule } from "@repo/core/modules/trust/trust.module";
+import { CoreWorktreeModule } from "@repo/core/modules/worktree/worktree.module";
+import { sqliteMigrations } from "@repo/db/sqlite/sqlite.migrations";
+import { HOST_SERVICE } from "@repo/host/host-protocol";
+import type { Kysely } from "kysely";
+
+export const TEST_AGENTS_DB = Symbol("TEST_AGENTS_DB");
+
+export type TestAgentsDb = Kysely<unknown>;
+
+export interface HostModuleOptions {
+  env: Record<string, string> | null;
+  run: string | null;
+  cipher: SecretCipher;
+  testServerFile: string | null;
+  testSyncFile?: string | null;
+  onMigrating?: () => void;
+  pickFolder?: () => Promise<string | null>;
+}
+
+function pickNoFolder(): Promise<string | null> {
+  return Promise.resolve(null);
+}
+
+function watchdogArgs(): string[] {
+  const here = import.meta.url;
+  return here.endsWith(".mjs")
+    ? ["--optimize-for-size", fileURLToPath(new URL("watchdog.mjs", here))]
+    : [...process.execArgv, fileURLToPath(new URL("watchdog.ts", here))];
+}
+
+@Module({})
+export class HostModule {
+  public static forRoot({
+    env,
+    run,
+    cipher,
+    testServerFile,
+    testSyncFile,
+    onMigrating,
+    pickFolder,
+  }: HostModuleOptions): DynamicModule {
+    return {
+      module: HostModule,
+      providers: [CoreDatabaseModule.provideTables(TEST_AGENTS_DB)],
+      imports: [
+        CqrsModule.forRoot(),
+        CoreConfigModule.forRoot({
+          configOptions:
+            env === null
+              ? { ignoreEnvFile: true, validate: validateHostEnvironment }
+              : {
+                  ignoreEnvFile: true,
+                  validate: validateHostEnvironment,
+                  skipProcessEnv: true,
+                  load: [() => env],
+                },
+        }),
+        CoreLoggingModule.forPino({
+          service: HOST_SERVICE,
+          ...(run === null ? {} : { bindings: { run } }),
+        }),
+        CoreClockModule,
+        CoreDatabaseModule.forSqlite({
+          migrations: sqliteMigrations,
+          ...(onMigrating === undefined ? {} : { onMigrating }),
+        }),
+        CoreSystemModule,
+        CoreProcessModule.forRoot({ watchdogArgs: watchdogArgs() }),
+        CorePtyModule,
+        CoreTerminalModule.forRoot(),
+        CoreGitModule,
+        CoreRepoModule.forRoot({ pickFolder: pickFolder ?? pickNoFolder }),
+        CoreWorktreeModule,
+        CoreTaskModule,
+        CoreTeamModule,
+        CoreSessionModule,
+        CoreSecretStoreModule.forRoot({ cipher }),
+        CoreServerModule.forRoot({ scriptFile: testServerFile }),
+        CoreSyncModule.forRoot({ scriptFile: testSyncFile ?? null }),
+        CoreConversationUploadModule,
+        CorePreferenceModule,
+        CoreOpenInModule,
+        CoreClaudeCodeModule,
+        CorePortModule,
+        CoreTrustModule,
+        CoreScriptModule,
+        CoreDocumentModule,
+        CoreSkillModule,
+        CoreCommentModule,
+        CoreArchiveModule,
+        CoreExportModule,
+      ],
+    };
+  }
+}

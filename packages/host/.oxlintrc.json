@@ -1,0 +1,76 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/nest.json"],
+  "jsPlugins": [
+    "../../oxlint-plugins/back/core/index.js",
+    "../../oxlint-plugins/back/host/index.js"
+  ],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/host/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/host/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "verdikt-core/imports-only-public-api": "error",
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": ["reflect-metadata"]
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "property": "enableShutdownHooks",
+        "message": "The host never enables Nest shutdown hooks, because main.ts owns SIGTERM and SIGINT and closes the context itself, and a second set of signal listeners races it."
+      }
+    ],
+    "unicorn/no-process-exit": "error",
+    "verdikt-host/application-context-never-aborts": "error",
+    "verdikt-host/imports-stay-in-bounds": "error",
+    "verdikt-host/only-main-handles-process-signals": "error",
+    "verdikt-host/only-parent-channel-reaches-the-parent": "error",
+    "verdikt-host/router-handler-maps-response": "error",
+    "verdikt-host/router-handler-only-delegates": "error",
+    "verdikt-host/rpc-mapper-returns-literal": "error",
+    "verdikt-host/src-holds-only-known-files": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/main.ts", "src/watchdog.ts", "src/pty-process.ts"],
+      "rules": {
+        "unicorn/no-process-exit": "off"
+      }
+    },
+    {
+      "files": ["**/*.spec.ts"],
+      "rules": {
+        "unicorn/no-process-exit": "off",
+        "verdikt-host/application-context-never-aborts": "off",
+        "verdikt-host/only-main-handles-process-signals": "off",
+        "verdikt-host/only-parent-channel-reaches-the-parent": "off"
+      }
+    }
+  ]
+}

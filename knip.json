@@ -39,6 +39,9 @@
     },
     "packages/server-contract": {
       "ignoreDependencies": ["testcontainers"]
+    },
+    "packages/host": {
+      "entry": ["scripts/*.ts", "test/*.mts"]
     }
   }
 }

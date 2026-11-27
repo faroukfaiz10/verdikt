@@ -1,0 +1,86 @@
+import { MessageChannel } from "node:worker_threads";
+
+import type { INestApplicationContext } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { CommandBus, QueryBus } from "@nestjs/cqrs";
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/message-port";
+import type { ContractRouterClient } from "@orpc/contract";
+import { ArchiveService } from "@repo/core/modules/archive/archive.service";
+import { DocumentService } from "@repo/core/modules/document/document.service";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { SyncService } from "@repo/core/modules/sync/sync.service";
+import { SystemService } from "@repo/core/modules/system/system.service";
+import { TeamService } from "@repo/core/modules/team/team.service";
+import { HostModule } from "@repo/host/host.module";
+import { hostRouter } from "@repo/host/rpc/host.router";
+import { HostRpcServer } from "@repo/host/rpc/rpc.server";
+import type { HostContract } from "@repo/sdk";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const SILENT_KEYCHAIN = {
+  encrypt: () => Promise.resolve(null),
+  decrypt: () => Promise.resolve(null),
+};
+
+const ALIASES = ["fable", "opus", "sonnet", "haiku"];
+
+let app: INestApplicationContext;
+let channel: MessageChannel;
+let client: ContractRouterClient<HostContract>;
+
+beforeEach(async () => {
+  app = await NestFactory.createApplicationContext(
+    HostModule.forRoot({
+      env: { VERDIKT_APP_VERSION: "9.9.9", VERDIKT_HOST_ADAPTERS: "fake" },
+      run: null,
+      cipher: SILENT_KEYCHAIN,
+      testServerFile: null,
+    }),
+    { logger: false },
+  );
+  app.get(SystemService).markReady();
+  channel = new MessageChannel();
+  const server = new HostRpcServer(hostRouter, () => undefined);
+  server.connect(channel.port2, {
+    queryBus: app.get(QueryBus),
+    commandBus: app.get(CommandBus),
+    scripts: app.get(ScriptService),
+    sessions: app.get(SessionService),
+    documents: app.get(DocumentService),
+    archives: app.get(ArchiveService),
+    sync: app.get(SyncService),
+    team: app.get(TeamService),
+  });
+  channel.port1.start();
+  client = createORPCClient(new RPCLink({ port: channel.port1 }));
+});
+
+afterEach(async () => {
+  channel.port1.close();
+  await app.close();
+});
+
+describe("claudeCode.models over the host router", () => {
+  it("answers the last list known when asked with no input, the four aliases at first", async () => {
+    const answer = await client.claudeCode.models();
+
+    expect(answer.source).toBe("aliases");
+    expect(answer.models.map((model) => model.value)).toEqual(ALIASES);
+  });
+
+  it("answers the same when asked for the kept list", async () => {
+    await expect(client.claudeCode.models({ fresh: false })).resolves.toEqual(
+      await client.claudeCode.models(),
+    );
+  });
+
+  it("waits for a fresh read, and keeps the aliases when Claude Code lists no models", async () => {
+    const answer = await client.claudeCode.models({ fresh: true });
+
+    expect(answer.source).toBe("aliases");
+    expect(answer.models.map((model) => model.value)).toEqual(ALIASES);
+    expect(answer.models.some((model) => model.isDefault)).toBe(false);
+  });
+});

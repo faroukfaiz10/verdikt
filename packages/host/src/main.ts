@@ -1,0 +1,320 @@
+import "reflect-metadata";
+import type { EnableCompileCacheResult } from "node:module";
+
+import { NestFactory } from "@nestjs/core";
+import { CommandBus, EventBus, ofType, QueryBus } from "@nestjs/cqrs";
+import { ArchiveService } from "@repo/core/modules/archive/archive.service";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { DocumentService } from "@repo/core/modules/document/document.service";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+import { PreferenceChangedEvent } from "@repo/core/modules/preference/domain/preference/preference-changed.event";
+import { PreferenceService } from "@repo/core/modules/preference/preference.service";
+import { ProcessService } from "@repo/core/modules/process/process.service";
+import { PtyService } from "@repo/core/modules/pty/pty.service";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { SyncService } from "@repo/core/modules/sync/sync.service";
+import { SystemService } from "@repo/core/modules/system/system.service";
+import { TeamService } from "@repo/core/modules/team/team.service";
+import { TerminalService } from "@repo/core/modules/terminal/terminal.service";
+import { DatabaseFromNewerVersionError } from "@repo/db/migrator/database-migrator";
+import { reportCompileCache } from "@repo/host/compile-cache";
+import {
+  HOST_CONNECT,
+  HOST_ENV,
+  HOST_FATAL,
+  HOST_FATAL_REASON,
+  HOST_FOLDER_PICKED,
+  HOST_MIGRATING,
+  HOST_PAGE_GONE,
+  HOST_READY,
+  HOST_PTY_CHANNEL,
+  HOST_SECRET_ANSWER,
+  HOST_SERVICE,
+  HOST_THEME,
+  HOST_WAKE,
+  type HostFatalReason,
+  type HostToParentMessage,
+  isParentToHostMessage,
+  type ParentToHostMessage,
+  readRunId,
+} from "@repo/host/host-protocol";
+import {
+  HostModule,
+  TEST_AGENTS_DB,
+  type TestAgentsDb,
+} from "@repo/host/host.module";
+import { type HostContext, hostRouter } from "@repo/host/rpc/host.router";
+import { toWakeSyncCommand } from "@repo/host/rpc/mappers/sync.mapper";
+import { HostRpcServer, type ServerPort } from "@repo/host/rpc/rpc.server";
+import { FolderPickChannel } from "@repo/host/transport/folder-pick-channel";
+import {
+  createParentChannel,
+  type ParentChannel,
+} from "@repo/host/transport/parent-channel";
+import { SecretChannel } from "@repo/host/transport/secret-channel";
+import { createPinoLogger } from "@repo/logging/logger";
+
+const SHUTDOWN_TIMEOUT_MS = 3000;
+const SECRET_TIMEOUT_MS = 60_000;
+
+class HostCrash extends Error {
+  public constructor(cause: unknown) {
+    super("host crashed", { cause });
+  }
+}
+
+function fatalReason(error: unknown): HostFatalReason {
+  if (error instanceof HostCrash) {
+    return HOST_FATAL_REASON.crashed;
+  }
+  if (error instanceof DatabaseFromNewerVersionError) {
+    return HOST_FATAL_REASON.databaseFromNewerVersion;
+  }
+  if (CoreDatabaseModule.isDiskFull(error)) {
+    return HOST_FATAL_REASON.diskFull;
+  }
+  return HOST_FATAL_REASON.bootFailed;
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error
+    ? (error.stack ?? error.message)
+    : String(error);
+}
+
+function readTestScriptFile(
+  env: NodeJS.ProcessEnv,
+  key: typeof HOST_ENV.testServer | typeof HOST_ENV.testSync,
+): string | null {
+  const file = env[key];
+  return file === undefined || file === "" ? null : file;
+}
+
+function isModuleAbsent(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    Reflect.get(error, "code") === "ERR_MODULE_NOT_FOUND"
+  );
+}
+
+async function main({
+  channel,
+  run,
+  compileCache,
+}: {
+  channel: ParentChannel<ParentToHostMessage, HostToParentMessage>;
+  run: string | null;
+  compileCache: EnableCompileCacheResult;
+}): Promise<void> {
+  const crashed = Promise.withResolvers<never>();
+  process.on("uncaughtException", (error) => {
+    crashed.reject(new HostCrash(error));
+  });
+  process.on("unhandledRejection", (reason) => {
+    crashed.reject(new HostCrash(reason));
+  });
+
+  const stopRequested = Promise.withResolvers<void>();
+  const stopping = new AbortController();
+  let deadline: NodeJS.Timeout | null = null;
+  const requestShutdown = (): void => {
+    deadline ??= setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS);
+    stopping.abort();
+    stopRequested.resolve();
+  };
+  process.once("SIGTERM", requestShutdown);
+  process.once("SIGINT", requestShutdown);
+  let hostLogger: LoggingService | null = null;
+  const secrets = new SecretChannel({
+    send: (request) => {
+      channel.send(request);
+    },
+    timeoutMs: SECRET_TIMEOUT_MS,
+    onUnknownAnswer: () => {
+      hostLogger?.warn("the parent answered a secret request no one waits for");
+    },
+  });
+  const folders = new FolderPickChannel({
+    send: (message) => {
+      channel.send(message);
+    },
+  });
+  channel.onParentLost(() => {
+    secrets.parentLost();
+    folders.parentLost();
+    requestShutdown();
+  });
+
+  const pendingPorts: ServerPort[] = [];
+  let connectPage: ((port: ServerPort) => void) | null = null;
+  let ptys: PtyService | null = null;
+  let pageGone: (() => void) | null = null;
+  let wake: (() => void) | null = null;
+  channel.onMessage((message, ports) => {
+    if (message.type === HOST_SECRET_ANSWER) {
+      secrets.answer(message);
+      return;
+    }
+    if (message.type === HOST_FOLDER_PICKED) {
+      folders.answer(message.requestId, message.path);
+      return;
+    }
+    if (message.type === HOST_PAGE_GONE) {
+      pageGone?.();
+      return;
+    }
+    if (message.type === HOST_WAKE) {
+      wake?.();
+      return;
+    }
+    if (message.type === HOST_PTY_CHANNEL) {
+      for (const port of ports) {
+        if (ptys === null) {
+          port.close();
+        } else {
+          ptys.connectPtyProcess(port);
+        }
+      }
+      return;
+    }
+    if (message.type !== HOST_CONNECT) {
+      requestShutdown();
+      return;
+    }
+    for (const port of ports) {
+      if (connectPage === null) {
+        pendingPorts.push(port);
+      } else {
+        connectPage(port);
+      }
+    }
+  });
+
+  const app = await Promise.race([
+    NestFactory.createApplicationContext(
+      HostModule.forRoot({
+        env: null,
+        run,
+        cipher: secrets,
+        testServerFile: readTestScriptFile(process.env, HOST_ENV.testServer),
+        testSyncFile: readTestScriptFile(process.env, HOST_ENV.testSync),
+        onMigrating: () => channel.send({ type: HOST_MIGRATING }),
+        pickFolder: () => folders.pick(),
+      }),
+      { logger: ["error", "warn"], bufferLogs: true, abortOnError: false },
+    ),
+    crashed.promise,
+  ]);
+  const logger = app.get(LoggingService);
+  app.useLogger(logger.nestLogger());
+  hostLogger = logger;
+  reportCompileCache(logger, compileCache);
+
+  const processes = app.get(ProcessService);
+  ptys = app.get(PtyService);
+  const terminals = app.get(TerminalService);
+  const sessions = app.get(SessionService);
+  const context: HostContext = {
+    queryBus: app.get(QueryBus),
+    commandBus: app.get(CommandBus),
+    scripts: app.get(ScriptService),
+    sessions,
+    documents: app.get(DocumentService),
+    archives: app.get(ArchiveService),
+    sync: app.get(SyncService),
+    team: app.get(TeamService),
+  };
+  const rpc = new HostRpcServer(hostRouter, (error) =>
+    logger.error("rpc call failed", { err: error }),
+  );
+  rpc.acceptTerminalPorts((terminalId, port) => {
+    terminals.offerTerminalPort(terminalId, port);
+  });
+  pageGone = () => {
+    terminals.pageGone();
+    sessions.view(null).catch((error: unknown) => {
+      logger.error("the viewed session could not be forgotten", { err: error });
+    });
+  };
+  wake = () => {
+    context.commandBus.execute(toWakeSyncCommand()).catch((error: unknown) => {
+      logger.error("the sync engine could not be woken", { err: error });
+    });
+  };
+  connectPage = (port) => {
+    rpc.connect(port, context);
+  };
+  for (const port of pendingPorts.splice(0)) {
+    connectPage(port);
+  }
+  const bootMs = app.get(SystemService).markReady();
+  channel.send({ type: HOST_READY, bootMs, pid: process.pid });
+  const preferences = app.get(PreferenceService);
+  const announceTheme = (): void => {
+    preferences
+      .get("theme")
+      .then((theme) => {
+        channel.send({ type: HOST_THEME, theme });
+      })
+      .catch((error: unknown) => {
+        logger.error("the theme could not be announced", { err: error });
+      });
+  };
+  app
+    .get(EventBus)
+    .pipe(ofType(PreferenceChangedEvent))
+    .subscribe((event) => {
+      if (event.name === "theme") announceTheme();
+    });
+  announceTheme();
+  const testAgents = process.env[HOST_ENV.testAgents];
+  if (testAgents !== undefined && testAgents !== "") {
+    const seam = await import("@repo/host/test-agents").catch(
+      (error: unknown) => {
+        if (isModuleAbsent(error)) return null;
+        throw error;
+      },
+    );
+    await Promise.race([
+      seam?.startTestAgents(
+        {
+          processes,
+          database: app.get<symbol, TestAgentsDb>(TEST_AGENTS_DB),
+          logger,
+          stopping: stopping.signal,
+        },
+        testAgents,
+      ),
+      stopRequested.promise,
+      crashed.promise,
+    ]);
+  }
+
+  await Promise.race([stopRequested.promise, crashed.promise]);
+  await sessions.quitting();
+  await Promise.race([app.close(), crashed.promise]);
+  process.exit(0);
+}
+
+export function runHost(compileCache: EnableCompileCacheResult): void {
+  const channel = createParentChannel<ParentToHostMessage, HostToParentMessage>(
+    isParentToHostMessage,
+  );
+  const run = readRunId(process.env);
+
+  main({ channel, run, compileCache }).catch((error: unknown) => {
+    const reason = fatalReason(error);
+    const cause = error instanceof HostCrash ? error.cause : error;
+    createPinoLogger({
+      level: "fatal",
+      bindings:
+        run === null
+          ? { service: HOST_SERVICE }
+          : { service: HOST_SERVICE, run },
+      destination: 1,
+    }).fatal("host failed", { reason, err: cause });
+    channel.send({ type: HOST_FATAL, reason, message: describe(cause) });
+    process.exit(1);
+  });
+}

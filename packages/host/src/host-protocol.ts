@@ -1,0 +1,177 @@
+import type {
+  CoreEnvironmentKey,
+  ReleaseChannel as CoreReleaseChannel,
+} from "@repo/core/modules/config/config.config";
+
+export const HOST_CONNECT = "verdikt:host:connect";
+export const HOST_SHUTDOWN = "verdikt:host:shutdown";
+export const HOST_READY = "verdikt:host:ready";
+export const HOST_FATAL = "verdikt:host:fatal";
+export const HOST_MIGRATING = "verdikt:host:migrating";
+export const HOST_PTY_CHANNEL = "verdikt:host:pty-channel";
+export const HOST_PAGE_GONE = "verdikt:host:page-gone";
+export const HOST_WAKE = "verdikt:host:wake";
+export const HOST_THEME = "verdikt:host:theme";
+export const HOST_SECRET_REQUEST = "verdikt:host:secret-request";
+export const HOST_SECRET_ANSWER = "verdikt:host:secret-answer";
+export const HOST_PICK_FOLDER = "verdikt:host:pick-folder";
+export const HOST_FOLDER_PICKED = "verdikt:host:folder-picked";
+
+export const HOST_SERVICE = "host";
+
+export const HOST_FATAL_REASON = {
+  bootFailed: "boot-failed",
+  crashed: "crashed",
+  databaseFromNewerVersion: "database-from-newer-version",
+  diskFull: "disk-full",
+} as const;
+
+export type HostFatalReason =
+  (typeof HOST_FATAL_REASON)[keyof typeof HOST_FATAL_REASON];
+
+export type ReleaseChannel = CoreReleaseChannel;
+
+export const HOST_THEMES = ["system", "light", "dark"] as const;
+
+export type HostTheme = (typeof HOST_THEMES)[number];
+
+export function isHostTheme(value: unknown): value is HostTheme {
+  return HOST_THEMES.some((theme) => theme === value);
+}
+
+export const HOST_SECRET_ACTIONS = ["encrypt", "decrypt"] as const;
+
+export type HostSecretAction = (typeof HOST_SECRET_ACTIONS)[number];
+
+export type HostSecretRequest = {
+  type: typeof HOST_SECRET_REQUEST;
+  id: string;
+  action: HostSecretAction;
+  text: string;
+};
+
+export type HostSecretAnswer = {
+  type: typeof HOST_SECRET_ANSWER;
+  id: string;
+  text: string | null;
+};
+
+export const HOST_ENV = {
+  nodeEnv: "NODE_ENV",
+  databasePath: "VERDIKT_DB_PATH",
+  version: "VERDIKT_APP_VERSION",
+  channel: "VERDIKT_APP_CHANNEL",
+  adapters: "VERDIKT_HOST_ADAPTERS",
+  shellEnvironment: "VERDIKT_SHELL_ENV",
+  compileCacheDir: "VERDIKT_COMPILE_CACHE_DIR",
+  runId: "VERDIKT_RUN_ID",
+  testAgents: "VERDIKT_TEST_AGENTS",
+  testServer: "VERDIKT_TEST_SERVER",
+  testSync: "VERDIKT_TEST_SYNC",
+} as const satisfies Record<
+  string,
+  | CoreEnvironmentKey
+  | "VERDIKT_COMPILE_CACHE_DIR"
+  | "VERDIKT_RUN_ID"
+  | "VERDIKT_TEST_AGENTS"
+  | "VERDIKT_TEST_SERVER"
+  | "VERDIKT_TEST_SYNC"
+>;
+
+export type FolderPickedMessage = {
+  type: typeof HOST_FOLDER_PICKED;
+  requestId: string;
+  path: string | null;
+};
+
+export type PickFolderMessage = {
+  type: typeof HOST_PICK_FOLDER;
+  requestId: string;
+};
+
+export type ParentToHostMessage =
+  | { type: typeof HOST_CONNECT }
+  | { type: typeof HOST_PTY_CHANNEL }
+  | { type: typeof HOST_PAGE_GONE }
+  | { type: typeof HOST_WAKE }
+  | { type: typeof HOST_SHUTDOWN }
+  | HostSecretAnswer
+  | FolderPickedMessage;
+
+export type HostToParentMessage =
+  | { type: typeof HOST_READY; bootMs: number; pid: number }
+  | { type: typeof HOST_FATAL; reason: HostFatalReason; message: string }
+  | { type: typeof HOST_MIGRATING }
+  | { type: typeof HOST_THEME; theme: HostTheme }
+  | HostSecretRequest
+  | PickFolderMessage;
+
+export function messageType(value: unknown): unknown {
+  return typeof value === "object" && value !== null
+    ? Reflect.get(value, "type")
+    : null;
+}
+
+export function readRunId(env: NodeJS.ProcessEnv): string | null {
+  const run = env[HOST_ENV.runId];
+  return run === undefined || run === "" ? null : run;
+}
+
+function isSecretAction(value: unknown): value is HostSecretAction {
+  return HOST_SECRET_ACTIONS.some((action) => action === value);
+}
+
+function field(value: unknown, name: string): unknown {
+  return Reflect.get(Object(value), name);
+}
+
+function isRequestId(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+export function isParentToHostMessage(
+  value: unknown,
+): value is ParentToHostMessage {
+  const type = messageType(value);
+  if (type === HOST_SECRET_ANSWER) {
+    const text = field(value, "text");
+    return (
+      typeof field(value, "id") === "string" &&
+      (text === null || typeof text === "string")
+    );
+  }
+  if (type === HOST_FOLDER_PICKED) {
+    const path: unknown = Reflect.get(Object(value), "path");
+    return (
+      isRequestId(Reflect.get(Object(value), "requestId")) &&
+      (path === null || (typeof path === "string" && path !== ""))
+    );
+  }
+  return (
+    type === HOST_CONNECT ||
+    type === HOST_PTY_CHANNEL ||
+    type === HOST_PAGE_GONE ||
+    type === HOST_WAKE ||
+    type === HOST_SHUTDOWN
+  );
+}
+
+export function isHostToParentMessage(
+  value: unknown,
+): value is HostToParentMessage {
+  const type = messageType(value);
+  if (type === HOST_THEME) {
+    return isHostTheme(field(value, "theme"));
+  }
+  if (type === HOST_SECRET_REQUEST) {
+    return (
+      typeof field(value, "id") === "string" &&
+      isSecretAction(field(value, "action")) &&
+      typeof field(value, "text") === "string"
+    );
+  }
+  if (type === HOST_PICK_FOLDER) {
+    return isRequestId(Reflect.get(Object(value), "requestId"));
+  }
+  return type === HOST_READY || type === HOST_FATAL || type === HOST_MIGRATING;
+}

@@ -12,7 +12,8 @@
     "apps/server/src/conversations/database/conversation-copy.repository.ts": [
       "types"
     ],
-    "apps/server/src/conversations/database/conversations.tables.ts": ["types"]
+    "apps/server/src/conversations/database/conversations.tables.ts": ["types"],
+    "apps/desktop/scripts/lib/json-fields.ts": ["exports"]
   },
   "workspaces": {
     ".": {
@@ -29,6 +30,14 @@
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]
+    },
+    "apps/desktop": {
+      "entry": [
+        "electron-builder.config.cjs",
+        "e2e/**/*.spec.ts",
+        "scripts/*.ts"
+      ],
+      "ignoreDependencies": ["@testcontainers/postgresql", "@types/pg", "pg"]
     },
     "apps/server": {
       "ignoreDependencies": [

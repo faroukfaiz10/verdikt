@@ -1,0 +1,21 @@
+{
+  "extends": "@repo/typescript-config/base.json",
+  "compilerOptions": {
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": [
+    "src",
+    "e2e",
+    "scripts",
+    "tsdown.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "electron-builder.config.cjs"
+  ]
+}

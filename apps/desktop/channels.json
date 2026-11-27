@@ -1,0 +1,17 @@
+{
+  "stable": {
+    "appId": "sh.verdikt.desktop",
+    "productName": "Verdikt",
+    "scheme": "verdikt"
+  },
+  "beta": {
+    "appId": "sh.verdikt.desktop.beta",
+    "productName": "Verdikt Beta",
+    "scheme": "verdikt-beta"
+  },
+  "test": {
+    "appId": "sh.verdikt.desktop.test",
+    "productName": "Verdikt Test",
+    "scheme": "verdikt-test"
+  }
+}

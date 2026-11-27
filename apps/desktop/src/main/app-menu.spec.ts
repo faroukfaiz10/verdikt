@@ -1,0 +1,78 @@
+import type { Logger } from "@repo/logging/logger";
+import { type Shortcut, SHORTCUTS } from "@repo/sdk/electron-bridge";
+import type { MenuItemConstructorOptions } from "electron";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { buildAppMenu, closeWindowAccelerator } from "./app-menu.js";
+
+vi.mock("electron", () => ({
+  app: { isPackaged: true, getPath: () => "/tmp/logs" },
+  Menu: {
+    buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
+  },
+  shell: { openPath: () => Promise.resolve(""), openExternal: vi.fn() },
+}));
+
+const logger = { warn: vi.fn() } as unknown as Logger;
+
+const CLOSE_TAB = SHORTCUTS.find((entry) => entry.id === "close-tab");
+
+const platform = process.platform;
+
+function onPlatform(name: NodeJS.Platform): void {
+  Object.defineProperty(process, "platform", { value: name });
+}
+
+function menuItems(): MenuItemConstructorOptions[] {
+  return buildAppMenu(logger) as unknown as MenuItemConstructorOptions[];
+}
+
+function closeTab(entry: Partial<Shortcut>): Shortcut {
+  return { ...(CLOSE_TAB as Shortcut), ...entry };
+}
+
+afterEach(() => {
+  onPlatform(platform);
+});
+
+describe("closeWindowAccelerator", () => {
+  it("moves Close Window to ⇧⌘W when a shortcut that acts replaces it", () => {
+    expect(closeWindowAccelerator([closeTab({ acts: true })])).toBe(
+      "Shift+Command+W",
+    );
+  });
+
+  it("keeps the role's own accelerator while the shortcut does not act", () => {
+    expect(closeWindowAccelerator([closeTab({ acts: false })])).toBeNull();
+  });
+
+  it("keeps it when no shortcut replaces the role", () => {
+    expect(
+      closeWindowAccelerator([closeTab({ replacesMenuRole: null })]),
+    ).toBeNull();
+    expect(closeWindowAccelerator([])).toBeNull();
+  });
+
+  it("moves it for the registry, where ⌘W closes the tab", () => {
+    expect(closeWindowAccelerator(SHORTCUTS)).toBe("Shift+Command+W");
+  });
+});
+
+describe("buildAppMenu", () => {
+  it("writes the File menu on macOS, with Close Window on ⇧⌘W", () => {
+    onPlatform("darwin");
+
+    const file = menuItems().find((item) => item.label === "File");
+
+    expect(file?.submenu).toEqual([
+      { role: "close", accelerator: "Shift+Command+W" },
+    ]);
+  });
+
+  it("keeps the standard File menu elsewhere", () => {
+    onPlatform("linux");
+
+    expect(menuItems()).toContainEqual({ role: "fileMenu" });
+    expect(menuItems().some((item) => item.label === "File")).toBe(false);
+  });
+});

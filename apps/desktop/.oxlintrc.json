@@ -1,0 +1,100 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/node.json"],
+  "jsPlugins": ["../../oxlint-plugins/back/desktop/index.js"],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["apps/desktop/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["apps/desktop/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "verdikt-desktop/browser-window-is-locked-down": "error",
+    "verdikt-desktop/imports-stay-in-bounds": "error",
+    "verdikt-desktop/ipc-channels-come-from-the-bridge": "error",
+    "verdikt-desktop/main-enables-the-sandbox": "error",
+    "verdikt-desktop/only-app-protocol-registers-schemes": "error",
+    "verdikt-desktop/only-broker-uses-ipc-main": "error",
+    "verdikt-desktop/only-host-supervisor-spawns-processes": "error",
+    "verdikt-desktop/only-main-drives-the-app-lifecycle": "error",
+    "verdikt-desktop/only-main-window-loads-the-app": "error",
+    "verdikt-desktop/only-security-opens-external-urls": "error",
+    "verdikt-desktop/preload-exposes-one-bridge": "error"
+  },
+  "overrides": [
+    // Playwright reads globalSetup and globalTeardown from the module's default export.
+    {
+      "files": ["e2e/no-leftovers.ts", "e2e/warm-up.ts"],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    },
+    {
+      "files": ["src/preload/**"],
+      "env": {
+        "browser": true
+      }
+    },
+    {
+      "files": ["src/main/log-file.ts"],
+      "rules": {
+        "node/no-sync": [
+          "error",
+          {
+            "ignores": [
+              "closeSync",
+              "fstatSync",
+              "mkdirSync",
+              "openSync",
+              "renameSync",
+              "rmSync",
+              "writeSync"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main/build-info.ts"],
+      "rules": {
+        "node/no-sync": [
+          "error",
+          {
+            "ignores": ["readFileSync"]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main/user-data-override.ts"],
+      "rules": {
+        "node/no-sync": [
+          "error",
+          {
+            "ignores": ["realpathSync"]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+import {
+  APP_LINK_MESSAGE,
+  APP_LINK_REQUEST,
+  DESKTOP_GLOBAL,
+  type DesktopBridge,
+  HOST_EXTRA_PORT_MESSAGE,
+  HOST_EXTRA_PORT_REQUEST,
+  HOST_LOST_MESSAGE,
+  HOST_PORT_MESSAGE,
+  HOST_PORT_REQUEST,
+  HOST_RESTART_REQUEST,
+  QUIT_ANSWER_MESSAGE,
+  QUIT_REQUEST_MESSAGE,
+  SHORTCUT_MESSAGE,
+  TERMINAL_FOCUS_MESSAGE,
+} from "@repo/sdk/electron-bridge";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+
+const bridge: DesktopBridge = {
+  platform: process.platform,
+  versions: {
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+  },
+  pathOfFile: (file) => webUtils.getPathForFile(file) || null,
+};
+
+contextBridge.exposeInMainWorld(DESKTOP_GLOBAL, bridge);
+
+window.addEventListener("message", (event: MessageEvent) => {
+  if (event.source !== window) {
+    return;
+  }
+  const data: unknown = event.data;
+  if (typeof data !== "object" || data === null) {
+    return;
+  }
+  const type: unknown = Reflect.get(data, "type");
+  if (type === HOST_PORT_REQUEST) {
+    ipcRenderer.send(HOST_PORT_REQUEST);
+  } else if (type === HOST_EXTRA_PORT_REQUEST) {
+    ipcRenderer.send(HOST_EXTRA_PORT_REQUEST);
+  } else if (type === HOST_RESTART_REQUEST) {
+    ipcRenderer.send(HOST_RESTART_REQUEST);
+  } else if (type === APP_LINK_REQUEST) {
+    ipcRenderer.send(APP_LINK_REQUEST);
+  } else if (type === QUIT_ANSWER_MESSAGE) {
+    ipcRenderer.send(QUIT_ANSWER_MESSAGE, Reflect.get(data, "answer"));
+  } else if (type === TERMINAL_FOCUS_MESSAGE) {
+    ipcRenderer.send(
+      TERMINAL_FOCUS_MESSAGE,
+      Reflect.get(data, "focused") === true,
+    );
+  }
+});
+
+ipcRenderer.on(HOST_PORT_MESSAGE, (event) => {
+  window.postMessage({ type: HOST_PORT_MESSAGE }, "*", event.ports);
+});
+
+ipcRenderer.on(HOST_EXTRA_PORT_MESSAGE, (event) => {
+  window.postMessage({ type: HOST_EXTRA_PORT_MESSAGE }, "*", event.ports);
+});
+
+ipcRenderer.on(HOST_LOST_MESSAGE, () => {
+  window.postMessage({ type: HOST_LOST_MESSAGE }, "*");
+});
+
+ipcRenderer.on(SHORTCUT_MESSAGE, (_event, shortcut: unknown) => {
+  window.postMessage({ type: SHORTCUT_MESSAGE, shortcut }, "*");
+});
+
+ipcRenderer.on(APP_LINK_MESSAGE, (_event, link: unknown) => {
+  window.postMessage({ type: APP_LINK_MESSAGE, link }, "*");
+});
+
+ipcRenderer.on(QUIT_REQUEST_MESSAGE, (_event, subject: unknown) => {
+  window.postMessage({ type: QUIT_REQUEST_MESSAGE, subject }, "*");
+});

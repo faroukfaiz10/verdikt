@@ -1,0 +1,56 @@
+{
+  "name": "desktop",
+  "productName": "Verdikt",
+  "version": "0.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "license": "MIT",
+  "description": "Verdikt desktop shell",
+  "author": "Verdikt",
+  "type": "module",
+  "main": "dist/main/main.mjs",
+  "scripts": {
+    "build": "tsdown && tsx scripts/stage.ts",
+    "dev": "tsx scripts/dev.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.main.json",
+    "test": "vitest run",
+    "test:e2e": "node ../../scripts/dev/playwright-test.mts --needs dist/main/main.mjs --needs dist/build-info.json --needs ../server/dist/main.js",
+    "test:e2e:packaged": "pnpm run package && VERDIKT_E2E_EXECUTABLE=\"$PWD/release/test/mac-arm64/Verdikt Test.app/Contents/MacOS/Verdikt Test\" playwright test",
+    "test:e2e:packaged:tagged": "pnpm run test:e2e:packaged --grep @packaged",
+    "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c apps/desktop/.oxlintrc.json apps/desktop",
+    "build:bundles": "turbo run build --filter=desktop^... --filter=web --output-logs=errors-only",
+    "pack-maps": "tsx scripts/pack-maps.ts",
+    "notices": "tsx scripts/third-party-notices.ts",
+    "decode-stack": "tsx scripts/decode-stack.ts",
+    "bench": "tsx scripts/bench.ts",
+    "bench:compare": "tsx scripts/bench-compare.ts",
+    "bench:leaks": "tsx scripts/bench-leaks.ts",
+    "package": "pnpm run build:bundles && pnpm run build && pnpm run pack-maps && pnpm run notices --after-build && VERDIKT_TEST_BUILD=1 electron-builder --config electron-builder.config.cjs --dir",
+    "package:beta": "pnpm run build:bundles && pnpm run build && pnpm run pack-maps && pnpm run notices --after-build && VERDIKT_CHANNEL=beta VERDIKT_TEST_BUILD=1 electron-builder --config electron-builder.config.cjs --dir",
+    "package:dist": "tsx scripts/bench-gate.ts && pnpm run build:bundles && pnpm run build && pnpm run pack-maps && pnpm run notices --after-build && electron-builder --config electron-builder.config.cjs && tsx scripts/bench-release.ts",
+    "package:dist:beta": "tsx scripts/bench-gate.ts && pnpm run build:bundles && pnpm run build && pnpm run pack-maps && pnpm run notices --after-build && VERDIKT_CHANNEL=beta electron-builder --config electron-builder.config.cjs && tsx scripts/bench-release.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@repo/host": "workspace:*",
+    "@repo/logging": "workspace:*",
+    "@repo/sdk": "workspace:*",
+    "@repo/server-contract": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@testcontainers/postgresql": "catalog:",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "electron": "catalog:",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
+    "pg": "catalog:",
+    "tsdown": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

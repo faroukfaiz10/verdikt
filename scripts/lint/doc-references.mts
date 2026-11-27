@@ -26,6 +26,7 @@ const ARRIVING_WITH_TESTS = new Set([
   "apps/server/test/cookieless.e2e.spec.ts",
   "apps/server/test/migrating.e2e.spec.ts",
   "apps/desktop/e2e/terminal.spec.ts",
+  "apps/desktop/e2e",
   "apps/desktop/e2e/fixtures",
 ]);
 export const LINT_DOC = "docs/agents/lint.md";

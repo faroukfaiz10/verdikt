@@ -1,0 +1,131 @@
+import { createRequire } from "node:module";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const require = createRequire(import.meta.url);
+const CONFIG = "../../electron-builder.config.cjs";
+
+function loadConfig(): unknown {
+  delete require.cache[require.resolve(CONFIG)];
+  return require(CONFIG);
+}
+
+function inspectable(): unknown {
+  const fuses: unknown = Reflect.get(Object(loadConfig()), "electronFuses");
+  return Reflect.get(Object(fuses), "enableNodeCliInspectArguments");
+}
+
+describe("the packaged app's build config", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("builds stable unless a channel is asked for", () => {
+    expect(loadConfig()).toMatchObject({
+      appId: "sh.verdikt.desktop",
+      productName: "Verdikt",
+      extraMetadata: { productName: "Verdikt" },
+      protocols: [{ schemes: ["verdikt"] }],
+      directories: { output: "release" },
+    });
+  });
+
+  it("gives a test build its own identity, so it cannot pass for stable", () => {
+    vi.stubEnv("VERDIKT_TEST_BUILD", "1");
+
+    expect(loadConfig()).toMatchObject({
+      appId: "sh.verdikt.desktop.test",
+      productName: "Verdikt Test",
+      extraMetadata: { productName: "Verdikt Test" },
+      protocols: [{ schemes: ["verdikt-test"] }],
+      directories: { output: "release/test" },
+    });
+  });
+
+  it("refuses the test channel for a distributable build", () => {
+    vi.stubEnv("VERDIKT_CHANNEL", "test");
+
+    expect(loadConfig).toThrow("the test channel needs VERDIKT_TEST_BUILD=1");
+  });
+
+  it("keeps a channel asked for on a test build", () => {
+    vi.stubEnv("VERDIKT_TEST_BUILD", "1");
+    vi.stubEnv("VERDIKT_CHANNEL", "beta");
+
+    expect(loadConfig()).toMatchObject({
+      productName: "Verdikt Beta",
+      directories: { output: "release/beta" },
+    });
+  });
+
+  it("gives beta its own identity, so it installs beside stable", () => {
+    vi.stubEnv("VERDIKT_CHANNEL", "beta");
+
+    expect(loadConfig()).toMatchObject({
+      appId: "sh.verdikt.desktop.beta",
+      productName: "Verdikt Beta",
+      extraMetadata: { productName: "Verdikt Beta" },
+      protocols: [{ schemes: ["verdikt-beta"] }],
+      directories: { output: "release/beta" },
+    });
+  });
+
+  it("refuses a channel that does not exist", () => {
+    vi.stubEnv("VERDIKT_CHANNEL", "nightly");
+
+    expect(loadConfig).toThrow('unknown VERDIKT_CHANNEL "nightly"');
+  });
+
+  it("keeps run-as-node on, because the process watchdog runs with it", () => {
+    const fuses: unknown = Reflect.get(Object(loadConfig()), "electronFuses");
+
+    expect(Reflect.get(Object(fuses), "runAsNode")).toBe(true);
+  });
+
+  it("leaves the test agents out unless a test build asks for them", () => {
+    const excluded = "!dist/host/test-agents.mjs";
+
+    expect(Reflect.get(Object(loadConfig()), "files")).toContain(excluded);
+
+    vi.stubEnv("VERDIKT_TEST_BUILD", "1");
+
+    expect(Reflect.get(Object(loadConfig()), "files")).not.toContain(excluded);
+  });
+
+  it("puts the third-party notices beside the app, not inside the asar", () => {
+    const config = loadConfig();
+    expect(config).toMatchObject({
+      extraResources: [
+        { from: "dist/THIRD_PARTY_NOTICES.txt", to: "THIRD_PARTY_NOTICES.txt" },
+      ],
+    });
+    expect(Reflect.get(Object(config), "files")).toContain(
+      "!dist/THIRD_PARTY_NOTICES.txt",
+    );
+  });
+
+  it("unpacks the staged native modules, so pty.node and spawn-helper run from disk", () => {
+    expect(Reflect.get(Object(loadConfig()), "asarUnpack")).toEqual([
+      "dist/host/node_modules/**",
+    ]);
+  });
+
+  it("turns signing off, so even a keychain holding a certificate signs neither a test nor a distributable build before V1", () => {
+    for (const testBuild of ["", "1"]) {
+      vi.stubEnv("VERDIKT_TEST_BUILD", testBuild);
+      const config = loadConfig();
+      const mac: unknown = Reflect.get(Object(config), "mac");
+
+      expect(Reflect.get(Object(mac), "identity")).toBeNull();
+      expect(Reflect.has(Object(config), "afterSign")).toBe(false);
+    }
+  });
+
+  it("keeps the inspect flags off unless a test build asks for them", () => {
+    expect(inspectable()).toBe(false);
+
+    vi.stubEnv("VERDIKT_TEST_BUILD", "1");
+
+    expect(inspectable()).toBe(true);
+  });
+});

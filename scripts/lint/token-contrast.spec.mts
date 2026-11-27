@@ -3,15 +3,18 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  HOVER_PAIRS,
+  NON_TEXT,
+  SYNTAX_INKS,
+  TEXT,
+} from "./token-contrast-pairs.mts";
+import {
   brandHues,
   contrast,
   nameOf,
-  NON_TEXT,
   pairsOf,
   rgbaOf,
   STYLESHEET,
-  SYNTAX_INKS,
-  TEXT,
   tokenContrast,
 } from "./token-contrast.mts";
 
@@ -73,6 +76,12 @@ const withBrand = (info: string) =>
     `${LIGHT}  --brand: oklch(0.5 0.095 228);\n  --info: ${info};\n  --success: oklch(0.5 0.13 154);\n`,
   );
 
+const destructive = (ink: string) =>
+  sheet(
+    `${LIGHT}  --destructive: oklch(0.55 0.21 26);\n  --destructive-ink: ${ink};\n`,
+    `${DARK}  --destructive: oklch(0.68 0.19 24);\n  --destructive-ink: oklch(0.74 0.16 24);\n`,
+  );
+
 describe("token-contrast colour maths", () => {
   test("white on black is 21:1", () => {
     assert.equal(
@@ -104,7 +113,7 @@ describe("token-contrast colour maths", () => {
 });
 
 describe("token-contrast pairs", () => {
-  test("every X with an X-foreground is a text pair, plus the cross pairs", () => {
+  test("every X with an X-foreground is a text pair, plus the cross and hover pairs", () => {
     const pairs = pairsOf([
       "background",
       "foreground",
@@ -121,11 +130,16 @@ describe("token-contrast pairs", () => {
         `${foreground}/${background}/${target}`,
     );
     assert.deepEqual(pairs.toSorted(), [
+      `background/foreground/90/${TEXT}`,
       `card-foreground/card/${TEXT}`,
       `foreground/background/${TEXT}`,
+      `foreground/foreground/10/${NON_TEXT}`,
+      `foreground/muted/${TEXT}`,
+      `foreground/muted/50/${TEXT}`,
       `muted-foreground/background/${TEXT}`,
       `muted-foreground/card/${TEXT}`,
       `muted-foreground/muted/${TEXT}`,
+      `muted-foreground/muted/50/${TEXT}`,
       `ring/background/${NON_TEXT}`,
       `success-foreground/success/${TEXT}`,
       `success/background/${TEXT}`,
@@ -283,6 +297,51 @@ describe("token-contrast", () => {
     );
   });
 
+  test("rejects the light Disconnect hover the e2e saw at 3.89:1, destructive-ink as destructive on destructive/20", () => {
+    const hover = messagesOf(destructive("var(--destructive)")).filter(
+      (message) => message.includes("on destructive/20"),
+    );
+    assert.equal(hover.length, 1);
+    assert.match(
+      hover[0] ?? "",
+      /^light \(:root\): destructive-ink on destructive\/20 is 3\.8\d:1, WCAG AA needs 4\.5:1 for text\. Set --destructive-ink to oklch\(/,
+    );
+    assert.deepEqual(
+      messagesOf(destructive("oklch(0.5 0.2 26)")).filter((message) =>
+        message.includes("on destructive/"),
+      ),
+      [],
+    );
+  });
+
+  test("measures a hover pair only in the mode its class applies to", () => {
+    const hovers = tokenContrast(destructive("oklch(0.5 0.2 26)"))
+      .measurements.filter(({ foreground }) => foreground === "destructive-ink")
+      .map((measurement) => `${measurement.mode}: ${nameOf(measurement)}`);
+    assert.deepEqual(hovers.toSorted(), [
+      "dark: destructive/30",
+      "light: destructive/20",
+    ]);
+  });
+
+  test("passes every hover pair of the app's stylesheet", () => {
+    const css = readFileSync(new URL(`../../${STYLESHEET}`, import.meta.url), {
+      encoding: "utf8",
+    });
+    const { measurements, violations } = tokenContrast(css, STYLESHEET);
+    const tinted = measurements.filter(({ background }) =>
+      background.includes("/"),
+    );
+    assert.equal(
+      tinted.length,
+      HOVER_PAIRS.filter(([, background]) => background.includes("/")).reduce(
+        (count, [, , , mode]) => count + (mode === null ? 2 : 1),
+        0,
+      ),
+    );
+    assert.deepEqual(violations, []);
+  });
+
   test("rejects an ink that passes on the page but is too pale on code", () => {
     const messages = messagesOf(
       sheet(
@@ -362,12 +421,12 @@ describe("token-contrast", () => {
     const { violations } = tokenContrast(css, "index.css");
     assert.deepEqual(
       violations.map(({ line }) => line),
-      [8, 8, 8],
+      [8, 8, 8, 8],
     );
     for (const { message } of violations) {
       assert.match(
         message,
-        /^dark \(\.dark\): muted-foreground on (muted|background|card) is [\d.]+:1, WCAG AA needs 4\.5:1 for text\. Set --muted-foreground to oklch\([^)]+\) in \.dark/,
+        /^dark \(\.dark\): muted-foreground on (muted|muted\/50|background|card) is [\d.]+:1, WCAG AA needs 4\.5:1 for text\. Set --muted-foreground to oklch\([^)]+\) in \.dark/,
       );
     }
   });
@@ -375,10 +434,16 @@ describe("token-contrast", () => {
   test("reads the dark mode from a prefers-color-scheme media query", () => {
     const css = `:root {${LIGHT}}\n@media (prefers-color-scheme: dark) {\n  :root {${DARK.replace("oklch(0.985 0 0);\n  --card:", "oklch(0.3 0 0);\n  --card:")}}\n}\n`;
     const messages = messagesOf(css);
-    assert.equal(messages.length, 1);
-    assert.match(
-      messages[0] ?? "",
-      /^dark \(@media \(prefers-color-scheme: dark\) :root\): foreground on background/,
+    for (const message of messages) {
+      assert.match(
+        message,
+        /^dark \(@media \(prefers-color-scheme: dark\) :root\): /,
+      );
+    }
+    assert.ok(
+      messages.some((message) =>
+        message.includes(": foreground on background is "),
+      ),
     );
   });
 

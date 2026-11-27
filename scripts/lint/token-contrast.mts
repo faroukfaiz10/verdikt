@@ -3,128 +3,20 @@ import { pathToFileURL } from "node:url";
 
 import { converter, parse, wcagLuminance } from "culori";
 
-export const RULE = "token-contrast";
-const PAGE = "background";
-export const STYLESHEET = "apps/web/src/index.css";
-export const TEXT = 4.5;
-export const NON_TEXT = 3;
-export const STATUSES = ["destructive", "success", "warning", "info"] as const;
-export const SYNTAX_INKS = [
-  "syntax-comment",
-  "syntax-string",
-  "syntax-number",
-  "syntax-keyword",
-  "syntax-function",
-  "syntax-type",
-  "syntax-property",
-  "syntax-tag",
-] as const;
-export const INKS = [
-  "muted-foreground",
-  "brand",
-  ...STATUSES,
-  "diff-added-foreground",
-  "diff-removed-foreground",
-  "prose-foreground",
-  "prose-muted",
-  "callout-important",
-  ...SYNTAX_INKS,
-] as const;
-export const SURFACES = ["background", "card", "code"] as const;
-export const CODE = "code";
-export const DIFFS = ["diff-added", "diff-removed"] as const;
-export const READER_SURFACES: readonly {
-  background: string;
-  on: string | null;
-  inks: readonly string[];
-}[] = [
-  {
-    background: "diff-added-line",
-    on: CODE,
-    inks: ["code-foreground", "diff-added-foreground", ...SYNTAX_INKS],
-  },
-  {
-    background: "diff-removed-line",
-    on: CODE,
-    inks: ["code-foreground", "diff-removed-foreground", ...SYNTAX_INKS],
-  },
-  {
-    background: "diff-hunk-line",
-    on: CODE,
-    inks: ["muted-foreground", "syntax-comment"],
-  },
-  {
-    background: "change-head",
-    on: null,
-    inks: ["foreground", "muted-foreground"],
-  },
-  { background: "reference-hover", on: null, inks: ["brand"] },
-  {
-    background: "lines-highlight",
-    on: null,
-    inks: ["prose-foreground", ...SYNTAX_INKS],
-  },
-  {
-    background: "comment-highlight",
-    on: null,
-    inks: ["prose-foreground", ...SYNTAX_INKS],
-  },
-  {
-    background: "comment-highlight",
-    on: CODE,
-    inks: ["code-foreground", ...SYNTAX_INKS],
-  },
-  {
-    background: "comment-highlight-active",
-    on: null,
-    inks: ["prose-foreground", "foreground", ...SYNTAX_INKS],
-  },
-  {
-    background: "comment-highlight-active",
-    on: CODE,
-    inks: ["code-foreground", ...SYNTAX_INKS],
-  },
-  ...DIFFS.map((background) => ({
-    background,
-    on: PAGE,
-    inks: [`${background}-foreground`],
-  })),
-];
-export const HUE_GAP = 30;
-export const CROSS_PAIRS: readonly Pair[] = [
-  ...INKS.flatMap((foreground) =>
-    SURFACES.map((background) => ({
-      foreground,
-      background,
-      on: null,
-      target: TEXT,
-    })),
-  ),
-  {
-    foreground: "muted-foreground",
-    background: "muted",
-    on: null,
-    target: TEXT,
-  },
-  { foreground: "ring", background: "background", on: null, target: NON_TEXT },
-  ...DIFFS.flatMap((background) =>
-    ["code-foreground", "muted-foreground", `${background}-foreground`].map(
-      (foreground) => ({ foreground, background, on: CODE, target: TEXT }),
-    ),
-  ),
-  ...READER_SURFACES.flatMap(({ background, on, inks }) =>
-    inks.map((foreground) => ({ foreground, background, on, target: TEXT })),
-  ),
-];
+import {
+  CROSS_PAIRS,
+  HOVER_PAIRS,
+  type ModeName,
+  PAGE,
+  type Pair,
+  STATUSES,
+  TEXT,
+} from "./token-contrast-pairs.mts";
 
-export type Pair = {
-  foreground: string;
-  background: string;
-  on: string | null;
-  target: number;
-};
+export const RULE = "token-contrast";
+export const STYLESHEET = "apps/web/src/index.css";
+export const HUE_GAP = 30;
 type Declaration = { value: string; line: number; column: number };
-type ModeName = "light" | "dark";
 type Mode = {
   name: ModeName;
   selector: string;
@@ -228,7 +120,10 @@ export function modesOf(css: string): Mode[] {
   ];
 }
 
-export function pairsOf(tokens: Iterable<string>): Pair[] {
+export function pairsOf(
+  tokens: Iterable<string>,
+  mode: ModeName | null = null,
+): Pair[] {
   const names = new Set(tokens);
   const derived = [...names]
     .filter((name) => name.endsWith("-foreground"))
@@ -244,10 +139,18 @@ export function pairsOf(tokens: Iterable<string>): Pair[] {
     names.has("foreground") && names.has(PAGE)
       ? [{ foreground: "foreground", background: PAGE, on: null, target: TEXT }]
       : [];
-  const cross = CROSS_PAIRS.filter(
+  const hovers = HOVER_PAIRS.filter(
+    ([, , , only]) => only === null || mode === null || only === mode,
+  ).map(([foreground, background, on, , target]) => ({
+    foreground,
+    background,
+    on,
+    target,
+  }));
+  const cross = [...CROSS_PAIRS, ...hovers].filter(
     ({ foreground, background, on }) =>
       names.has(foreground) &&
-      names.has(background) &&
+      names.has(tintOf(background).token) &&
       (on === null || names.has(on)),
   );
   const seen = new Set<string>();
@@ -362,6 +265,14 @@ export function nameOf({
   return on === null ? background : `${background} over ${on}`;
 }
 
+function tintOf(background: string): { token: string; opacity: number } {
+  const [token = background, percent] = background.split("/");
+  return {
+    token,
+    opacity: percent === undefined ? 1 : Number(percent) / 100,
+  };
+}
+
 const formatRatio = (ratio: number) => `${Math.floor(ratio * 100) / 100}:1`;
 
 function surfaceOf(
@@ -371,13 +282,15 @@ function surfaceOf(
     page,
   }: { colourOf: (token: string) => Colour | null; page: Rgba },
 ): Rgba | string {
-  const top = colourOf(background);
-  if (top === null) return background;
-  if (background === PAGE) return top.rgba;
+  const { token, opacity } = tintOf(background);
+  const colour = colourOf(token);
+  if (colour === null) return token;
+  const top = { ...colour.rgba, alpha: colour.rgba.alpha * opacity };
+  if (background === PAGE) return top;
   const ground = over(page, CANVAS);
-  if (on === null) return over(top.rgba, ground);
+  if (on === null) return over(top, ground);
   const base = colourOf(on);
-  return base === null ? on : over(top.rgba, over(base.rgba, ground));
+  return base === null ? on : over(top, over(base.rgba, ground));
 }
 
 export function tokenContrast(
@@ -396,7 +309,7 @@ export function tokenContrast(
       return value === null || rgba === null ? null : { value, rgba };
     };
     const page = colourOf(PAGE)?.rgba ?? CANVAS;
-    for (const pair of pairsOf(mode.tokens.keys())) {
+    for (const pair of pairsOf(mode.tokens.keys(), mode.name)) {
       const declaration = mode.tokens.get(pair.foreground);
       const at = {
         file,
@@ -479,7 +392,7 @@ function main(): void {
     console.error(`${file}:${line}:${column}: ${message}`);
   if (violations.length > 0) {
     console.error(
-      `\n${RULE}: ${violations.length} colour token problem(s). Each X-foreground is checked on X; muted-foreground, brand, the statuses, the diff inks, the prose inks, the important callout ink and the syntax inks on background, card and code; code-foreground, muted-foreground and each diff ink on its diff background laid over code; the reader's inks, the syntax inks among them, on its diff lines (over code), change-card header, reference hover, highlighted lines and comment highlights (over the page and over code), and each diff ink on its diff background laid over the page; muted-foreground on muted and ring on background, in light and dark. Change the lightness of one side until the ratio reaches the target, keeping the hue and chroma. The brand hue also stays ${HUE_GAP}° away from every status hue.`,
+      `\n${RULE}: ${violations.length} colour token problem(s). Each X-foreground is checked on X; muted-foreground, brand, the statuses, the diff inks, the prose inks, the important callout ink and the syntax inks on background, card and code; code-foreground, muted-foreground and each diff ink on its diff background laid over code; the reader's inks, the syntax inks among them, on its diff lines (over code), change-card header, reference hover, highlighted lines and comment highlights (over the page and over code), and each diff ink on its diff background laid over the page; muted-foreground on muted, ring on background, and the hover pairs of HOVER_PAIRS, a tinted background composited at its opacity, in light and dark. Change the lightness of one side until the ratio reaches the target, keeping the hue and chroma. The brand hue also stays ${HUE_GAP}° away from every status hue.`,
     );
     process.exitCode = 1;
   }

@@ -21,7 +21,11 @@ const published = {
   html_url: PAGE_URL,
   draft: false,
   prerelease: false,
-  assets: [{ name: "Verdikt-0.3.0-arm64.dmg" }, { name: "SHA256SUMS.txt" }],
+  assets: [
+    { name: "Verdikt-0.3.0-arm64.dmg" },
+    { name: "Verdikt-0.3.0-x64.dmg" },
+    { name: "SHA256SUMS.txt" },
+  ],
 };
 
 describe("GithubReleaseAdapter", () => {
@@ -56,7 +60,23 @@ describe("GithubReleaseAdapter", () => {
     expect(asked[0]?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("finds no release until its dmg is uploaded", async () => {
+  it.each([
+    ["arm64", "Verdikt-0.3.0-x64.dmg"],
+    ["x64", "Verdikt-0.3.0-arm64.dmg"],
+  ])(
+    "finds no release while its %s dmg is not uploaded",
+    async (_missing, uploaded) => {
+      const adapter = new GithubReleaseAdapter({
+        url: LATEST_URL,
+        timeoutMs: 1000,
+        fetch: answering(200, { ...published, assets: [{ name: uploaded }] }),
+      });
+
+      await expect(adapter.latest()).resolves.toBeNull();
+    },
+  );
+
+  it("finds no release before any dmg is uploaded", async () => {
     const adapter = new GithubReleaseAdapter({
       url: LATEST_URL,
       timeoutMs: 1000,

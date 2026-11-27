@@ -5,7 +5,7 @@ import type {
 import { z } from "zod";
 
 const NOT_FOUND = 404;
-const DOWNLOAD_SUFFIX = ".dmg";
+const DOWNLOAD_SUFFIXES = ["-arm64.dmg", "-x64.dmg"];
 const TAG_PREFIX = /^v/;
 
 const latestReleaseSchema = z.object({
@@ -39,7 +39,10 @@ export class GithubReleaseAdapter implements ReleasePort {
       throw new Error(`the releases API answered ${String(response.status)}`);
     }
     const release = latestReleaseSchema.parse(await response.json());
-    if (!release.assets.some(({ name }) => name.endsWith(DOWNLOAD_SUFFIX))) {
+    const uploaded = DOWNLOAD_SUFFIXES.every((suffix) =>
+      release.assets.some(({ name }) => name.endsWith(suffix)),
+    );
+    if (!uploaded) {
       return null;
     }
     return {

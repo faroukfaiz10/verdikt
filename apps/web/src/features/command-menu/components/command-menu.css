@@ -1,6 +1,7 @@
 @reference "../../../index.css";
 @source "./";
 @source "../../../components/ui/command.tsx";
+@source not "../../../**/*.spec.{ts,tsx}";
 
 @layer utilities {
   @scope (body) to (:scope > :not([data-slot="command-menu"])) {

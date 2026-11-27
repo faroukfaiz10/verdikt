@@ -9,6 +9,7 @@
 @source "../../../../components/ui/input-group.tsx";
 @source "../../../../components/ui/textarea.tsx";
 @source "../../../../components/member-avatar.tsx";
+@source not "../../../../**/*.spec.{ts,tsx}";
 
 @layer utilities {
   @scope ([data-comment-host]) {

@@ -20,7 +20,7 @@
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "test:e2e": "node ../../scripts/dev/playwright-test.mts --needs dist/index.html --needs-browser chromium",
-    "size": "vite build && size-limit",
+    "test:size": "vite build && size-limit",
     "clean": "rm -rf .turbo dist"
   },
   "dependencies": {

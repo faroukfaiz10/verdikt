@@ -7,6 +7,7 @@
 @source "../../../../components/ui/button.tsx";
 @source "../../../../components/ui/card.tsx";
 @source "../../../../components/ui/separator.tsx";
+@source not "../../../../**/*.spec.{ts,tsx}";
 
 @layer utilities {
   @scope ([data-rendered-view]) {

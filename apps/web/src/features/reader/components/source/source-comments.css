@@ -1,6 +1,7 @@
 @reference "../../../../index.css";
 @source "./";
 @source "../../../../components/ui/button.tsx";
+@source not "../../../../**/*.spec.{ts,tsx}";
 
 @layer utilities {
   @scope ([data-source-comments]) {

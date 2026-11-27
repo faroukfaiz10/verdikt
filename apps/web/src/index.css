@@ -25,7 +25,7 @@
   --accent: oklch(0.955 0 0);
   --accent-foreground: oklch(0.17 0 0);
   --destructive: oklch(0.55 0.21 26);
-  --destructive-ink: var(--destructive);
+  --destructive-ink: oklch(0.5 0.2 26);
   --success: oklch(0.5 0.13 154);
   --warning: oklch(0.55 0.13 65);
   --info: oklch(0.5 0.19 264);

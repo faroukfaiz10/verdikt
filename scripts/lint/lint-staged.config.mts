@@ -23,11 +23,15 @@ function oxlintCommands(files: readonly string[]): string[] {
   );
 }
 
-const config: Configuration = {
-  "*": (files) => [
+export function checksFor(files: readonly string[]): string[] {
+  return [
     `oxfmt --no-error-on-unmatched-pattern ${files.join(" ")}`,
     ...oxlintCommands(files),
-  ],
+  ];
+}
+
+const config: Configuration = {
+  "*": (files) => checksFor(files),
 };
 
 export default config;

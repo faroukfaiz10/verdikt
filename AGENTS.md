@@ -10,6 +10,8 @@ Everything stays modular: a new feature, library, database or client arrives as 
 
 The repo is built on guards: lint rules, checks, tests and budgets. Follow them rather than work around them, and when one blocks you for a bad reason, say so instead of silencing it.
 
+Code is formatted with oxfmt and linted with oxlint. `pnpm lint:touched` formats and lints the files you staged, changed or created; `pnpm lint` checks the whole repo. What each guard checks is in [`docs/agents/lint.md`](docs/agents/lint.md).
+
 ## The running app
 
 Never quit, kill, relaunch or replace a running Verdikt you did not start, whatever its channel. Never kill by pattern (`pkill -f`, `killall`, `pgrep | kill`): your own process has this worktree's path in its argv. Kill only a PID you captured at launch. Reproduce with `pnpm dev` in a worktree.

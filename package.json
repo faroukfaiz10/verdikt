@@ -35,6 +35,7 @@
     "lint:personal-info": "tsx scripts/lint/personal-info.mts",
     "lint:root": "oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c config/oxlint/root.json scripts",
     "lint:coverage": "tsx scripts/lint/coverage.mts",
+    "lint:touched": "tsx scripts/lint/lint-touched.mts",
     "lint:rule-fixtures": "tsx scripts/lint/rule-fixtures.mts",
     "lint:css-boundaries": "tsx scripts/lint/css-boundaries.mts",
     "lint:single-consumer-lib": "tsx scripts/lint/single-consumer-lib.mts",

@@ -1,0 +1,48 @@
+name: Bug
+description: Something in Verdikt does not work as it should.
+type: Bug
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact steps, from a fresh start if you can.
+      placeholder: |
+        1. Open a task
+        2. Click on …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: verdikt-version
+    attributes:
+      label: Verdikt version
+      description: In Settings, and the server's version too if the bug involves it.
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Anything that shows the problem. Remove what you would not post publicly.
+  - type: checkboxes
+    id: human
+    attributes:
+      label: Written by you
+      options:
+        - label: I wrote this issue myself, in my own words.
+          required: true

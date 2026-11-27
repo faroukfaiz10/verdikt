@@ -1,6 +1,6 @@
 ---
 name: context-reviewer
-description: Read-only review of one diff's effect on the domain docs. For every domain concept the diff adds, renames or drops inside a bounded context, checks that the context's GLOSSARY.md, GLOSSARY-MAP.md and the accepted ADRs it cites still describe the code, and holds any glossary or ADR edit in the diff to the formats of docs/agents/domain.md. Use as the Domain axis of a review (see README.md), and before a PR that touches a bounded context, a glossary or an ADR goes up.
+description: Read-only review of one diff's effect on the domain docs. For every domain concept the diff adds, renames or drops inside a bounded context, checks that the context's GLOSSARY.md, GLOSSARY-MAP.md and the accepted ADRs it cites still describe the code, and holds any glossary or ADR edit in the diff to the formats of docs/agents/domain.md. Use as the Domain axis of a review (see CONTRIBUTING.md), and before a PR that touches a bounded context, a glossary or an ADR goes up.
 model: inherit
 tools: Bash, Read, Grep, Glob
 ---

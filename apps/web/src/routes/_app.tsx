@@ -16,6 +16,7 @@ import { SessionStatusContainer } from "~/features/session-status/session-status
 import { ShellContainer } from "~/features/shell/shell.container";
 import { SidebarFooterContainer } from "~/features/sidebar/sidebar-footer.container";
 import { SidebarContainer } from "~/features/sidebar/sidebar.container";
+import { TerminalPreloadContainer } from "~/features/terminal/terminal-preload.container";
 import { useRememberLastPlace } from "~/hooks/use-remember-last-place";
 import { chosenRepoOf } from "~/lib/chosen-repo";
 import { guardFirstLaunch } from "~/lib/first-launch";
@@ -51,6 +52,7 @@ function AppLayout() {
       <QuitConfirmContainer />
       <PasteToAgentContainer />
       <ArchiveConfirmContainer />
+      <TerminalPreloadContainer />
       <ShellContainer
         sidebar={<SidebarContainer footer={<SidebarFooterContainer />} />}
         title={screen?.title}

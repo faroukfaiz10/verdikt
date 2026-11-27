@@ -18,7 +18,7 @@ const FILES = new Set([
 const world: World = {
   scripts: new Set(["lint", "lint:adr", "test:boot"]),
   rules: new Map([["verdikt-style", new Set(["no-comments"])]]),
-  topLevel: new Set(["scripts", "docs", ".agents", "packages"]),
+  topLevel: new Set(["scripts", "docs", ".agents", "packages", "packages/sdk"]),
   agents: new Set(["prior-art-researcher"]),
   exists: (path) => FILES.has(path),
 };
@@ -60,6 +60,13 @@ describe("referenceProblems", () => {
         "1: `docs/agents/issue-tracker.md`: no such file or folder",
         "2: link to ./gone.md: no such file",
       ],
+    );
+  });
+
+  test("checks a path inside a package of the tree, and leaves one inside a package not there yet alone", () => {
+    assert.deepEqual(
+      reasons("`packages/sdk/src/gone.ts` and `packages/core/src/index.ts`."),
+      ["1: `packages/sdk/src/gone.ts`: no such file or folder"],
     );
   });
 

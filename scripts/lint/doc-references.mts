@@ -18,6 +18,7 @@ export const DOCS = [
   "docs/agents/*.md",
   ".claude/agents/*.md",
 ];
+const WORKSPACE_ROOTS = new Set(["apps", "packages"]);
 const BUILT_IN_AGENTS = new Set(["general-purpose"]);
 export const LINT_DOC = "docs/agents/lint.md";
 const PNPM_COMMANDS = new Set([
@@ -57,12 +58,13 @@ function scriptOf(command: string): string | null {
 
 function isRepoPath(token: string, world: World): boolean {
   const path = token.replace(/^\.\//, "");
-  const [first] = path.split("/");
+  const [first, second] = path.split("/");
   return (
     path.includes("/") &&
     !PLACEHOLDER.test(path) &&
     first !== undefined &&
-    world.topLevel.has(first)
+    world.topLevel.has(first) &&
+    (!WORKSPACE_ROOTS.has(first) || world.topLevel.has(`${first}/${second}`))
   );
 }
 
@@ -194,7 +196,14 @@ async function loadWorld(): Promise<{ world: World; pluginFolders: string[] }> {
     world: {
       scripts,
       rules,
-      topLevel: new Set(tracked.map((path) => path.split("/")[0] ?? "")),
+      topLevel: new Set(
+        tracked.flatMap((path) => {
+          const [first = "", second] = path.split("/");
+          return WORKSPACE_ROOTS.has(first)
+            ? [first, `${first}/${second}`]
+            : [first];
+        }),
+      ),
       agents: new Set(
         globSync(".claude/agents/*.md").map((path) => basename(path, ".md")),
       ),

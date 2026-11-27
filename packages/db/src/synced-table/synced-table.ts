@@ -18,13 +18,23 @@ export const VISIBILITY = {
 
 export type Visibility = (typeof VISIBILITY)[keyof typeof VISIBILITY];
 
+const VISIBILITY_VALUES: readonly Visibility[] = Object.values(VISIBILITY);
+
+function isVisibility(stored: string): stored is Visibility {
+  return VISIBILITY_VALUES.some((value) => value === stored);
+}
+
+export function readVisibility(stored: string): Visibility {
+  return isVisibility(stored) ? stored : VISIBILITY.PRIVATE;
+}
+
 type DefaultedColumn<Select> = ColumnType<Select, Select | undefined, Select>;
 
 export interface SyncedTable {
   id: string;
   org_id: string;
   owner: string;
-  visibility: DefaultedColumn<Visibility>;
+  visibility: DefaultedColumn<string>;
   created_at: DefaultedColumn<Date>;
   updated_at: DefaultedColumn<Date>;
   deleted_at: Date | null;
@@ -41,8 +51,6 @@ export const SYNCED_TABLE_COLUMNS = {
   updated_at: { kind: "timestamp", nullable: false, optional: true },
   deleted_at: { kind: "timestamp", nullable: true, optional: true },
 } as const satisfies TableColumns<SyncedTable>;
-
-const VISIBILITY_VALUES = Object.values(VISIBILITY);
 
 const SYNC_INDEX_COLUMNS = ["org_id", "updated_at"] as const;
 

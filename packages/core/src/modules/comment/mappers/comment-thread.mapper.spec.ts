@@ -66,4 +66,55 @@ describe("CommentThreadMapper", () => {
       { id: SOMEONE_ELSE, name: "Sam Rivera" },
     ]);
   });
+  it("keeps a pulled thread and comment whose visibility it does not know, reads them as private and writes them back unchanged", () => {
+    const remote = {
+      owner: AUTHOR.owner,
+      visibility: "team",
+      createdAt: AT.toISOString(),
+      updatedAt: AT.toISOString(),
+      deletedAt: null,
+    };
+    const thread = mapper.threadFromRemote({
+      orgId: AUTHOR.orgId,
+      row: {
+        ...remote,
+        id: "0190a3c2-7b1e-7c00-8000-0000000000b1",
+        taskId: "0190a3c2-7b1e-7c00-8000-0000000000c1",
+        path: "docs/plan.md",
+        anchor: {
+          unit: "list-item",
+          exact: "ship it",
+          prefix: "",
+          suffix: null,
+        },
+        resolvedAt: null,
+        resolvedBy: null,
+      },
+    });
+    const pulled = mapper.commentFromRemote({
+      orgId: AUTHOR.orgId,
+      row: {
+        ...remote,
+        id: "0190a3c2-7b1e-7c00-8000-0000000000b2",
+        threadId: "0190a3c2-7b1e-7c00-8000-0000000000b1",
+        body: "When?",
+        editedAt: null,
+      },
+    });
+    if (thread === null || pulled === null) {
+      throw new Error("the pulled rows were skipped");
+    }
+    const stored = mapper.toPersistence(
+      mapper.withComments(thread, [pulled.comment]),
+    );
+
+    expect([thread.visibility, pulled.comment.visibility]).toEqual([
+      "private",
+      "private",
+    ]);
+    expect(stored.thread.visibility).toBe("team");
+    expect(stored.comments.map((comment) => comment.visibility)).toEqual([
+      "team",
+    ]);
+  });
 });

@@ -12,7 +12,6 @@ import type { CommentThreadResponseDto } from "@repo/core/modules/comment/mapper
 import type { CommentNaming } from "@repo/core/modules/comment/services/comment-author/comment-author.service";
 import type { MemberCommentThreadTable } from "@repo/db/sqlite/tables/member-comment-thread.table";
 import type { MemberCommentTable } from "@repo/db/sqlite/tables/member-comment.table";
-import { VISIBILITY } from "@repo/db/synced-table/synced-table";
 import type { CommentThreadTable } from "@repo/db/synced/tables/comment-thread.table";
 import type { CommentTable } from "@repo/db/synced/tables/comment.table";
 import type { Selectable } from "kysely";
@@ -34,7 +33,7 @@ const instant = z.iso.datetime().transform((value) => new Date(value));
 const REMOTE_ROW = {
   id: z.string().min(1),
   owner: z.string().min(1),
-  visibility: z.enum(VISIBILITY),
+  visibility: z.string().min(1),
   createdAt: instant,
   updatedAt: instant,
   deletedAt: instant.nullable(),
@@ -133,7 +132,7 @@ export class CommentThreadMapper implements PersistenceMapper<
         id: thread.id,
         org_id: thread.orgId,
         owner: thread.owner,
-        visibility: thread.visibility,
+        visibility: thread.storedVisibility,
         created_at: thread.createdAt,
         updated_at: thread.updatedAt,
         deleted_at: thread.deletedAt,
@@ -163,7 +162,7 @@ export class CommentThreadMapper implements PersistenceMapper<
       props: {
         orgId: thread.orgId,
         owner: thread.owner,
-        visibility: thread.visibility,
+        visibility: thread.storedVisibility,
         taskId: thread.taskId,
         path: thread.path,
         anchor: thread.anchor,
@@ -367,7 +366,7 @@ export class CommentThreadMapper implements PersistenceMapper<
       id: comment.id,
       org_id: comment.orgId,
       owner: comment.owner,
-      visibility: comment.visibility,
+      visibility: comment.storedVisibility,
       created_at: comment.createdAt,
       updated_at: comment.updatedAt,
       deleted_at: comment.deletedAt,

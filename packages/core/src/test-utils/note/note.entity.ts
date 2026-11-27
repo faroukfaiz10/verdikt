@@ -1,11 +1,10 @@
 import { Entity } from "@repo/core/libs/ddd/entity.base";
 import type { NoteLabels } from "@repo/core/test-utils/note/note.table";
-import type { Visibility } from "@repo/db/synced-table/synced-table";
 
 export interface NoteProps {
   orgId: string;
   owner: string;
-  visibility: Visibility;
+  visibility: string;
   body: string;
   pinned: boolean;
   labels: NoteLabels;
@@ -21,7 +20,7 @@ export class Note extends Entity<NoteProps> {
     return this.props.owner;
   }
 
-  public get visibility(): Visibility {
+  public get visibility(): string {
     return this.props.visibility;
   }
 

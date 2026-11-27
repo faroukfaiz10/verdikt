@@ -1,6 +1,9 @@
 import { Entity } from "@repo/core/libs/ddd/entity.base";
 import type { TaskState } from "@repo/core/modules/task/domain/task/task.types";
-import type { Visibility } from "@repo/db/synced-table/synced-table";
+import {
+  readVisibility,
+  type Visibility,
+} from "@repo/db/synced-table/synced-table";
 
 const TITLE_LENGTH = 120;
 
@@ -23,7 +26,7 @@ export interface TaskOwnership {
 }
 
 export interface TaskProps extends TaskOwnership {
-  visibility: Visibility;
+  visibility: string;
   title: string;
   repoName: string;
   branch: string | null;
@@ -80,6 +83,10 @@ export class TaskAggregate extends Entity<TaskProps> {
   }
 
   public get visibility(): Visibility {
+    return readVisibility(this.props.visibility);
+  }
+
+  public get storedVisibility(): string {
     return this.props.visibility;
   }
 

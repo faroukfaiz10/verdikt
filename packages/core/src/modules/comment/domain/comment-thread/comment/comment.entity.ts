@@ -1,5 +1,8 @@
 import { Entity } from "@repo/core/libs/ddd/entity.base";
-import type { Visibility } from "@repo/db/synced-table/synced-table";
+import {
+  readVisibility,
+  type Visibility,
+} from "@repo/db/synced-table/synced-table";
 
 export interface CommentAuthorship {
   orgId: string;
@@ -7,7 +10,7 @@ export interface CommentAuthorship {
 }
 
 export interface CommentProps extends CommentAuthorship {
-  visibility: Visibility;
+  visibility: string;
   body: string;
   editedAt: Date | null;
   deletedAt: Date | null;
@@ -46,6 +49,10 @@ export class CommentEntity extends Entity<CommentProps> {
   }
 
   public get visibility(): Visibility {
+    return readVisibility(this.props.visibility);
+  }
+
+  public get storedVisibility(): string {
     return this.props.visibility;
   }
 

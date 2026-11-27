@@ -10,6 +10,7 @@ import {
   type DocumentRepositoryPort,
 } from "@repo/core/modules/document/database/document/document.repository.port";
 import { DocumentService } from "@repo/core/modules/document/document.service";
+import { TaskFolderSignalService } from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
 import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import {
@@ -23,6 +24,7 @@ import {
 } from "@repo/core/test-utils/document-testing";
 import { soloServerModules } from "@repo/core/test-utils/server-testing";
 import type { SyncMutationName } from "@repo/server-contract/sync.contract";
+import { vi } from "vitest";
 
 export interface SyncOutboxBed {
   outbox: SyncOutbox;
@@ -46,6 +48,7 @@ interface WriteContext {
   index: number;
   writer: SyncWriter;
   signal: AbortSignal;
+  rescans: Promise<void>[];
 }
 
 type Writer = (context: WriteContext) => Promise<string>;
@@ -90,6 +93,7 @@ async function bootWith(choose: Choose, write: Writer): Promise<SyncOutboxBed> {
     imports: [...soloServerModules(), CoreCommentModule],
   });
   const watching = new AbortController();
+  const rescans = startedRescans(bed);
   let writer = SOLO_WRITER;
   const outbox = choose(outboxesOf(bed));
   return {
@@ -99,7 +103,14 @@ async function bootWith(choose: Choose, write: Writer): Promise<SyncOutboxBed> {
       await bed.module.get(PreferenceService).attachOrganisation(attached);
     },
     write: (index) =>
-      write({ bed, outbox, index, writer, signal: watching.signal }),
+      write({
+        bed,
+        outbox,
+        index,
+        writer,
+        signal: watching.signal,
+        rescans,
+      }),
     close: async () => {
       watching.abort();
       await bed.module.close();
@@ -160,15 +171,23 @@ async function scannedDocument(
   return rows.find(({ path }) => path.endsWith(`/${name}`))?.id ?? null;
 }
 
-function settled(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 10));
+function startedRescans(bed: DocumentBed): Promise<void>[] {
+  const signals = bed.module.get(TaskFolderSignalService);
+  const rescan = signals.rescan.bind(signals);
+  const started: Promise<void>[] = [];
+  vi.spyOn(signals, "rescan").mockImplementation((taskId) => {
+    const rescanned = rescan(taskId);
+    started.push(rescanned);
+    return rescanned;
+  });
+  return started;
 }
 
 function documentWriter(extra: string | null, watched: boolean): Writer {
-  return async ({ bed, index, writer, signal }) => {
+  return async ({ bed, index, writer, signal, rescans }) => {
     const taskId = documentTaskId(index);
     await bed.createTask({ index, title: `Document ${String(index)}` });
-    await settled();
+    await Promise.all(rescans.splice(0));
     if (extra !== null) {
       bed.disk.writeFile({
         path: `${bed.taskFolderOf(`document-${String(index)}`)}/${extra}`,
@@ -177,9 +196,7 @@ function documentWriter(extra: string | null, watched: boolean): Writer {
     }
     const scanned = { taskId, name: extra ?? "task.md" };
     await bed.documents.scan(taskId);
-    if ((await scannedDocument(bed, scanned)) === null) {
-      await bed.documents.inventory({ orgId: writer.orgId, since: null });
-    }
+    await bed.documents.inventory({ orgId: writer.orgId, since: null });
     const id = await scannedDocument(bed, scanned);
     if (id === null) {
       throw new Error(`no document was scanned for ${taskId}`);

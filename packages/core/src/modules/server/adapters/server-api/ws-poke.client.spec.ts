@@ -15,8 +15,6 @@ const TOKEN = "s3cr3t-session-token";
 
 const POKE_PATH = "/api/v1/sync/poke/v1";
 
-const WAIT_MS = 5_000;
-
 type Upgrade = (request: IncomingMessage, socket: Duplex) => void;
 
 class Heard implements PokeListener {
@@ -43,21 +41,13 @@ class Warned {
 }
 
 async function until(found: () => boolean): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!found()) {
-    if (Date.now() > deadline) {
-      throw new Error("the condition never held");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await vi.waitFor(() => {
+    expect(found()).toBe(true);
+  });
 }
 
 async function untilByIo(found: () => boolean): Promise<void> {
-  const deadline = performance.now() + WAIT_MS;
   while (!found()) {
-    if (performance.now() > deadline) {
-      throw new Error("the condition never held");
-    }
     await new Promise((resolve) => setImmediate(resolve));
   }
 }

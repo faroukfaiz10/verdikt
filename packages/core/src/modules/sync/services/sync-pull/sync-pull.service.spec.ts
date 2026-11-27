@@ -62,8 +62,6 @@ const SCRIPT = {
 
 const ELSEWHERE = "2027-01-01T10:00:00.000Z";
 
-const WAIT_MS = 5_000;
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const GRACE = "grace";
@@ -71,13 +69,9 @@ const GRACE = "grace";
 const THEIR_TASK = "0193f5a0-7c1e-7a00-8000-0000000000a1";
 
 async function until(found: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!(await found())) {
-    if (Date.now() > deadline) {
-      throw new Error("the condition never held");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await vi.waitFor(async () => {
+    expect(await found()).toBe(true);
+  });
 }
 
 describe("SyncPullService, run by the sync engine", () => {

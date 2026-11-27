@@ -543,7 +543,7 @@ describe("SyncPullService, run by the sync engine", () => {
       await connectWithTask();
       const check = vi.spyOn(server, "check");
 
-      sockets.at(-1)?.closed(why);
+      sockets.at(-1)?.closed(why, null);
 
       await until(() => Promise.resolve(sockets.length === 2));
       expect(check).toHaveBeenCalledTimes(1);
@@ -556,7 +556,7 @@ describe("SyncPullService, run by the sync engine", () => {
       await connectWithTask();
       const check = vi.spyOn(server, "check");
 
-      sockets.at(-1)?.closed(why);
+      sockets.at(-1)?.closed(why, null);
       const before = sockets.length;
       await engine.wake();
 
@@ -569,10 +569,10 @@ describe("SyncPullService, run by the sync engine", () => {
   it("leaves a socket its check reopened closed when it drops again before a change, until the next trigger", async () => {
     await connectWithTask();
     const check = vi.spyOn(server, "check");
-    sockets.at(-1)?.closed("lost");
+    sockets.at(-1)?.closed("lost", null);
     await until(() => Promise.resolve(sockets.length === 2));
 
-    sockets.at(-1)?.closed("lost");
+    sockets.at(-1)?.closed("lost", null);
     const before = sockets.length;
     await engine.wake();
 

@@ -27,12 +27,30 @@ const UNAUTHORIZED = 401;
 
 const UPGRADE_REQUIRED = 426;
 
+const SERVICE_UNAVAILABLE = 503;
+
+const SECONDS = /^\d+$/;
+
+const HTTP_DATE = / GMT$/;
+
 function loadModules(): Promise<PokeModules> {
   return Promise.all([
     import("ws"),
     import("@repo/server-contract/sync-poke"),
     import("@repo/server-contract/index"),
   ]).then(([ws, poke, contract]) => ({ ws, poke, contract }));
+}
+
+function retryAfterMs(header: string | string[] | undefined): number | null {
+  if (typeof header !== "string") {
+    return null;
+  }
+  const value = header.trim();
+  if (SECONDS.test(value)) {
+    return Number(value) * 1000;
+  }
+  const at = HTTP_DATE.test(value) ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
 function textOf(data: RawData): string {
@@ -63,7 +81,12 @@ class PokeConnection implements PokeWatch {
           "the server answered the poke socket 426: a proxy in front of the server may not pass WebSocket upgrades",
         );
       }
-      this.end(response.statusCode === UNAUTHORIZED ? "signed-out" : "refused");
+      this.end(
+        response.statusCode === UNAUTHORIZED ? "signed-out" : "refused",
+        response.statusCode === SERVICE_UNAVAILABLE
+          ? retryAfterMs(response.headers["retry-after"])
+          : null,
+      );
       socket.terminate();
     });
     socket.on("open", () => {
@@ -90,12 +113,12 @@ class PokeConnection implements PokeWatch {
     this.socket?.terminate();
   }
 
-  public end(why: PokeClosure): void {
+  public end(why: PokeClosure, retryAfter: number | null = null): void {
     if (this.ended) {
       return;
     }
     this.ended = true;
-    this.listener.closed(why);
+    this.listener.closed(why, retryAfter);
   }
 
   private hear(modules: PokeModules): void {

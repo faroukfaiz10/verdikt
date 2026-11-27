@@ -7,7 +7,9 @@ import type { ServerService } from "@repo/core/modules/server/server.service";
 import type { SyncPort } from "@repo/core/modules/sync/adapters/sync/sync.port";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
 import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const MINUTE_MS = 60_000;
 
 class ScriptedSockets {
   public readonly listeners: PokeListener[] = [];
@@ -17,7 +19,7 @@ class ScriptedSockets {
   public watch(listener: PokeListener): { close(): void } {
     this.listeners.push(listener);
     if (this.closeAtOnce !== null) {
-      listener.closed(this.closeAtOnce);
+      listener.closed(this.closeAtOnce, null);
     }
     return {
       close: () => {
@@ -42,6 +44,7 @@ describe("SyncPokeService", () => {
   let pokes: SyncPokeService;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     sockets = new ScriptedSockets();
     checks = 0;
     wakes = 0;
@@ -56,6 +59,11 @@ describe("SyncPokeService", () => {
       server as unknown as ServerService,
       new LoggingService(new FakeLoggerAdapter()),
     );
+  });
+
+  afterEach(() => {
+    pokes.close();
+    vi.useRealTimers();
   });
 
   function open(): void {
@@ -85,7 +93,7 @@ describe("SyncPokeService", () => {
     (why, checked) => {
       open();
 
-      sockets.last.closed(why);
+      sockets.last.closed(why, null);
       open();
 
       expect([checks, wakes, sockets.listeners.length]).toEqual([
@@ -103,7 +111,7 @@ describe("SyncPokeService", () => {
 
     pokes.close();
     closedOne.poke(9);
-    closedOne.closed("lost");
+    closedOne.closed("lost", null);
 
     expect([pokes.latestSeq, wakes, checks, sockets.closes]).toEqual([
       0, 1, 0, 1,
@@ -115,7 +123,7 @@ describe("SyncPokeService", () => {
     const first = pokes.pullDue(0);
     pokes.pulled();
     const after = pokes.pullDue(0);
-    sockets.last.closed("lost");
+    sockets.last.closed("lost", null);
     open();
 
     expect([first, after, pokes.pullDue(0)]).toEqual([true, false, true]);
@@ -135,15 +143,15 @@ describe("SyncPokeService", () => {
     (why) => {
       open();
       sockets.last.poke(5);
-      sockets.last.closed(why);
+      sockets.last.closed(why, null);
       open();
       sockets.last.poke(5);
-      sockets.last.closed(why);
+      sockets.last.closed(why, null);
       const quiet = checks;
       open();
       sockets.last.poke(5);
       sockets.last.poke(6);
-      sockets.last.closed(why);
+      sockets.last.closed(why, null);
 
       expect([quiet, checks]).toEqual([1, 2]);
     },
@@ -151,13 +159,13 @@ describe("SyncPokeService", () => {
 
   it("checks again after a closure once the app woke it on purpose", () => {
     open();
-    sockets.last.closed("lost");
+    sockets.last.closed("lost", null);
     open();
-    sockets.last.closed("lost");
+    sockets.last.closed("lost", null);
 
     pokes.close();
     open();
-    sockets.last.closed("lost");
+    sockets.last.closed("lost", null);
 
     expect(checks).toBe(2);
   });
@@ -170,5 +178,105 @@ describe("SyncPokeService", () => {
     open();
 
     expect(sockets.listeners).toHaveLength(2);
+  });
+  it("checks the server six times at most after a socket closed as lost, 2, 5, 15, 30 and 60 s apart, while no socket comes back", () => {
+    open();
+    sockets.last.closed("lost", null);
+    const counted = [checks];
+
+    for (const wait of [
+      1_999,
+      1,
+      5_000,
+      15_000,
+      30_000,
+      60_000,
+      10 * MINUTE_MS,
+    ]) {
+      vi.advanceTimersByTime(wait);
+      counted.push(checks);
+    }
+
+    expect(counted).toEqual([1, 1, 2, 3, 4, 5, 6, 6]);
+  });
+
+  it("stops checking once a socket it reopened hears the server", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.poke(5);
+
+    vi.advanceTimersByTime(10 * MINUTE_MS);
+
+    expect(checks).toBe(1);
+  });
+
+  it("keeps checking when the socket it reopened closes before it hears the server", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.closed("unreachable", null);
+
+    vi.advanceTimersByTime(2_000);
+
+    expect(checks).toBe(2);
+  });
+
+  it("waits what the Retry-After of a refusal names before the next check, then goes on as before", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.closed("refused", 20_000);
+    const counted = [checks];
+
+    for (const wait of [19_999, 1, 5_000]) {
+      vi.advanceTimersByTime(wait);
+      counted.push(checks);
+    }
+
+    expect(counted).toEqual([1, 1, 2, 3]);
+  });
+
+  it("waits two minutes at most, whatever a Retry-After names", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.closed("refused", 60 * MINUTE_MS);
+
+    vi.advanceTimersByTime(2 * MINUTE_MS);
+
+    expect(checks).toBe(2);
+  });
+
+  it("stops checking once it is closed", () => {
+    open();
+    sockets.last.closed("lost", null);
+
+    pokes.close();
+    vi.advanceTimersByTime(10 * MINUTE_MS);
+
+    expect(checks).toBe(1);
+  });
+
+  it("checks once, and no more, after a socket closed as signed-out", () => {
+    open();
+    sockets.last.closed("signed-out", null);
+
+    vi.advanceTimersByTime(10 * MINUTE_MS);
+
+    expect(checks).toBe(1);
+  });
+
+  it("starts a new series when a socket that heard a change closes as lost", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.poke(5);
+    sockets.last.poke(6);
+    sockets.last.closed("lost", null);
+
+    vi.advanceTimersByTime(2_000);
+
+    expect(checks).toBe(3);
   });
 });

@@ -22,13 +22,15 @@ type Upgrade = (request: IncomingMessage, socket: Duplex) => void;
 class Heard implements PokeListener {
   public readonly seqs: number[] = [];
   public readonly closings: PokeClosure[] = [];
+  public readonly waits: (number | null)[] = [];
 
   public poke(seq: number): void {
     this.seqs.push(seq);
   }
 
-  public closed(why: PokeClosure): void {
+  public closed(why: PokeClosure, retryAfterMs: number | null): void {
     this.closings.push(why);
+    this.waits.push(retryAfterMs);
   }
 }
 
@@ -69,10 +71,10 @@ async function ping(socket: WebSocket): Promise<void> {
   await untilByIo(() => ponged);
 }
 
-function refuse(status: number): Upgrade {
+function refuse(status: number, headers = ""): Upgrade {
   return (_request, socket) => {
     socket.end(
-      `HTTP/1.1 ${String(status)} Refused\r\nContent-Length: 0\r\n\r\n`,
+      `HTTP/1.1 ${String(status)} Refused\r\n${headers}Content-Length: 0\r\n\r\n`,
     );
   };
 }
@@ -182,6 +184,44 @@ describe("WsPokeClient", () => {
     watch(heard);
     await until(() => heard.closings.length === 1);
     expect(heard.closings).toEqual(["refused"]);
+  });
+
+  it("says refused with the wait a 503 names in seconds in its Retry-After", async () => {
+    upgrade = refuse(503, "Retry-After: 7\r\n");
+    const heard = new Heard();
+    watch(heard);
+    await until(() => heard.closings.length === 1);
+    expect([heard.closings, heard.waits]).toEqual([["refused"], [7000]]);
+  });
+
+  it("says refused with the wait a 503 names as a date in its Retry-After", async () => {
+    const at = new Date(Date.now() + 30_000).toUTCString();
+    upgrade = refuse(503, `Retry-After: ${at}\r\n`);
+    const heard = new Heard();
+    watch(heard);
+    await until(() => heard.closings.length === 1);
+    expect(heard.waits[0]).toBeGreaterThan(25_000);
+    expect(heard.waits[0]).toBeLessThanOrEqual(30_000);
+  });
+
+  it.each(["", "Retry-After: soon\r\n", "Retry-After: -3\r\n"])(
+    "names no wait when a 503 has no Retry-After it can read (%j)",
+    async (headers) => {
+      upgrade = refuse(503, headers);
+      const heard = new Heard();
+      watch(heard);
+      await until(() => heard.closings.length === 1);
+      expect(heard.waits).toEqual([null]);
+    },
+  );
+
+  it("names no wait on a closure that is not a refusal", async () => {
+    const heard = new Heard();
+    watch(heard);
+    await until(() => accepted.length === 1);
+    accepted[0]?.terminate();
+    await until(() => heard.closings.length === 1);
+    expect(heard.waits).toEqual([null]);
   });
 
   it("says refused when the server answers 426, and warns that a proxy may not pass the upgrade", async () => {

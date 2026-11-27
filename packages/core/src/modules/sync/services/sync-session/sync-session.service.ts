@@ -261,7 +261,7 @@ export class SyncSessionService {
     this.server.watchPokes(listener).then(
       (watch) => {
         if (watch === null) {
-          listener.closed("unreachable");
+          listener.closed("unreachable", null);
         } else if (watched.closed) {
           watch.close();
         } else {
@@ -272,7 +272,7 @@ export class SyncSessionService {
         this.logger.warn("the server could not be watched for pokes", {
           err: error,
         });
-        listener.closed("unreachable");
+        listener.closed("unreachable", null);
       },
     );
     return {

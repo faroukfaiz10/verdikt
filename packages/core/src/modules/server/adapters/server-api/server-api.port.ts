@@ -172,7 +172,7 @@ export type PokeClosure = "signed-out" | "refused" | "lost" | "unreachable";
 
 export interface PokeListener {
   poke(seq: number): void;
-  closed(why: PokeClosure): void;
+  closed(why: PokeClosure, retryAfterMs: number | null): void;
 }
 
 export interface PokeWatch {

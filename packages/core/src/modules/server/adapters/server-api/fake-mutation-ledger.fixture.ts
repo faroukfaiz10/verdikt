@@ -122,7 +122,7 @@ export class FakeMutationLedger {
         return;
       }
       if ("refused" in granted) {
-        listener.closed(granted.refused ? "signed-out" : "unreachable");
+        listener.closed(granted.refused ? "signed-out" : "unreachable", null);
         return;
       }
       watched = this.organisationOf(granted.orgId);

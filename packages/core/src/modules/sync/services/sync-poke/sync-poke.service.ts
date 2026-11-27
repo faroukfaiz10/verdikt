@@ -11,6 +11,15 @@ import {
 
 const CHECKED_ON: ReadonlySet<PokeClosure> = new Set(["signed-out", "lost"]);
 
+const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
+
+const RETRY_AFTER_CEILING_MS = 120_000;
+
+interface Retrying {
+  attempts: number;
+  timer: NodeJS.Timeout | null;
+}
+
 interface Watched {
   ended: boolean;
   watch: PokeWatch | null;
@@ -24,6 +33,7 @@ export class SyncPokeService {
   private highest = 0;
   private unpulled = false;
   private recovering = false;
+  private retrying: Retrying | null = null;
 
   public constructor(
     @Inject(SYNC_PORT) private readonly sync: SyncPort,
@@ -60,12 +70,12 @@ export class SyncPokeService {
         this.heard(current, seq);
         wake();
       },
-      closed: (why) => {
+      closed: (why, retryAfterMs) => {
         if (current.ended) {
           return;
         }
         this.end(current);
-        this.closed(why);
+        this.closed(why, retryAfterMs);
       },
     });
   }
@@ -74,6 +84,7 @@ export class SyncPokeService {
     this.highest = 0;
     this.unpulled = false;
     this.recovering = false;
+    this.stopRetrying();
     if (this.current === null) {
       return;
     }
@@ -88,6 +99,7 @@ export class SyncPokeService {
       current.openedOn = seq;
     } else if (seq > current.openedOn) {
       this.recovering = false;
+      this.stopRetrying();
     }
   }
 
@@ -98,8 +110,11 @@ export class SyncPokeService {
     }
   }
 
-  private closed(why: PokeClosure): void {
+  private closed(why: PokeClosure, retryAfterMs: number | null): void {
     this.logger.info("the poke socket closed", { why });
+    if (retryAfterMs !== null) {
+      this.waitBeforeRetry(retryAfterMs);
+    }
     if (!CHECKED_ON.has(why)) {
       return;
     }
@@ -111,8 +126,66 @@ export class SyncPokeService {
       return;
     }
     this.recovering = true;
+    if (why === "lost") {
+      this.retrying = { attempts: 0, timer: null };
+    }
+    this.attempt();
+  }
+
+  private attempt(): void {
     this.server.check().catch((error: unknown) => {
       this.logger.warn("the server could not be checked", { err: error });
     });
+    const retrying = this.retrying;
+    if (retrying === null) {
+      return;
+    }
+    retrying.attempts += 1;
+    const delay = RETRY_DELAYS_MS[retrying.attempts - 1];
+    if (delay === undefined) {
+      this.logger.info(
+        "the server was checked six times since the poke socket was lost, so it stays closed until the next trigger",
+      );
+      this.retrying = null;
+      return;
+    }
+    this.schedule(retrying, delay);
+  }
+
+  private schedule(retrying: Retrying, delay: number): void {
+    if (retrying.timer !== null) {
+      clearTimeout(retrying.timer);
+    }
+    retrying.timer = setTimeout(() => {
+      retrying.timer = null;
+      this.retry(retrying);
+    }, delay);
+    retrying.timer.unref();
+  }
+
+  private waitBeforeRetry(retryAfterMs: number): void {
+    const retrying = this.retrying;
+    if (retrying?.timer == null) {
+      return;
+    }
+    this.schedule(retrying, Math.min(retryAfterMs, RETRY_AFTER_CEILING_MS));
+  }
+
+  private retry(retrying: Retrying): void {
+    if (this.retrying !== retrying) {
+      return;
+    }
+    if (this.current !== null && this.current.openedOn !== null) {
+      this.retrying = null;
+      return;
+    }
+    this.attempt();
+  }
+
+  private stopRetrying(): void {
+    if (this.retrying !== null && this.retrying.timer !== null) {
+      clearTimeout(this.retrying.timer);
+    }
+    this.retrying = null;
   }
 }

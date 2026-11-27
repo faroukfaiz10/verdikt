@@ -1,8 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import {
-  type CommentKind,
-  CommentService,
-} from "@repo/core/modules/comment/comment.service";
+  type SyncOutbox,
+  syncOutboxNamed,
+} from "@repo/core/libs/sync/sync-outbox";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
 import {
   type DocumentSaveArgs,
   DocumentService,
@@ -41,24 +42,13 @@ function isDocumentSave(row: SyncArgs): row is DocumentSaveArgs {
   return "contentHash" in row;
 }
 
-function commentLane(comments: CommentService, kind: CommentKind): Lane {
+function outboxLane(outbox: SyncOutbox): Lane {
   return {
-    name: kind === "thread" ? "commentThread.save" : "comment.save",
-    page: (input) => comments.uploadPage({ kind, ...input }),
-    outboxPage: (orgId, limit) => comments.outboxPage({ kind, orgId, limit }),
-    acknowledge: (orgId, sent) => comments.acknowledge({ kind, orgId, sent }),
-    drop: (orgId, ids) => comments.drop({ kind, orgId, ids }),
-    carry: carriesNothing,
-  };
-}
-
-function resolutionLane(comments: CommentService): Lane {
-  return {
-    name: "commentThread.resolve",
-    page: () => Promise.resolve([]),
-    outboxPage: (orgId, limit) => comments.resolutionPage(orgId, limit),
-    acknowledge: (orgId, sent) => comments.acknowledgeResolutions(orgId, sent),
-    drop: (orgId, ids) => comments.dropResolutions(orgId, ids),
+    name: outbox.name,
+    page: (input) => outbox.uploadPage(input),
+    outboxPage: (orgId, limit) => outbox.outboxPage(orgId, limit),
+    acknowledge: (orgId, sent) => outbox.acknowledge(orgId, sent),
+    drop: (orgId, ids) => outbox.drop(orgId, ids),
     carry: carriesNothing,
   };
 }
@@ -98,13 +88,15 @@ async function restampAll(
 @Injectable()
 export class SyncLanesService {
   private readonly lanes: Record<SyncUploadPhase, Lane>;
+  private readonly commentOutboxes: readonly SyncOutbox[];
 
   public constructor(
     private readonly tasks: TaskService,
-    private readonly comments: CommentService,
+    comments: CommentService,
     private readonly documents: DocumentService,
     carry: SyncDocumentCarryService,
   ) {
+    this.commentOutboxes = comments.syncOutboxes();
     this.lanes = {
       tasks: {
         name: "task.save",
@@ -114,9 +106,15 @@ export class SyncLanesService {
         drop: (orgId, ids) => tasks.drop(orgId, ids),
         carry: carriesNothing,
       },
-      threads: commentLane(comments, "thread"),
-      comments: commentLane(comments, "comment"),
-      resolutions: resolutionLane(comments),
+      threads: outboxLane(
+        syncOutboxNamed(this.commentOutboxes, "commentThread.save"),
+      ),
+      comments: outboxLane(
+        syncOutboxNamed(this.commentOutboxes, "comment.save"),
+      ),
+      resolutions: outboxLane(
+        syncOutboxNamed(this.commentOutboxes, "commentThread.resolve"),
+      ),
       displayed: documentLane({ documents, carry, kind: "displayed" }),
       markdown: documentLane({ documents, carry, kind: "markdown" }),
       html: documentLane({ documents, carry, kind: "html" }),
@@ -129,19 +127,25 @@ export class SyncLanesService {
 
   public async open(orgId: string): Promise<void> {
     await this.tasks.openOutbox(orgId);
-    await this.comments.openOutbox(orgId);
+    for (const outbox of this.commentOutboxes) {
+      await outbox.open(orgId);
+    }
     await this.documents.openOutbox(orgId);
   }
 
   public async close(): Promise<void> {
     await this.tasks.closeOutbox();
-    await this.comments.closeOutbox();
+    for (const outbox of this.commentOutboxes) {
+      await outbox.close();
+    }
     await this.documents.closeOutbox();
   }
 
   public async restampAll(identity: WriteIdentity): Promise<void> {
     await restampAll((limit) => this.tasks.restamp(identity, limit));
-    await restampAll((limit) => this.comments.restamp(identity, limit));
+    for (const outbox of this.commentOutboxes) {
+      await restampAll((limit) => outbox.restamp(identity, limit));
+    }
     await restampAll((limit) => this.documents.restamp(identity, limit));
   }
 

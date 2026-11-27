@@ -1,18 +1,62 @@
 import { Inject, Injectable } from "@nestjs/common";
+import type {
+  SyncOutbox,
+  SyncSent,
+  SyncUploadPageInput,
+  SyncUploadScope,
+  SyncWriter,
+} from "@repo/core/libs/sync/sync-outbox";
 import {
   COMMENT_DB,
   type CommentDb,
 } from "@repo/core/modules/comment/database/comment.tables";
+import { CommentOutboxTargetService } from "@repo/core/modules/comment/services/comment-outbox-target/comment-outbox-target.service";
 import type {
   CommentResolutionEntry,
-  CommentSent,
+  CommentResolveArgs,
 } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.types";
 
 @Injectable()
-export class CommentResolutionOutboxService {
-  public constructor(@Inject(COMMENT_DB) private readonly db: CommentDb) {}
+export class CommentResolutionOutboxService implements SyncOutbox<CommentResolveArgs> {
+  public readonly name = "commentThread.resolve";
 
-  public async page(
+  public constructor(
+    @Inject(COMMENT_DB) private readonly db: CommentDb,
+    private readonly target: CommentOutboxTargetService,
+  ) {}
+
+  public open(orgId: string): Promise<void> {
+    return this.target.open(orgId);
+  }
+
+  public close(): Promise<void> {
+    return this.target.close();
+  }
+
+  public async waiting(orgId: string): Promise<number> {
+    const row = await this.db
+      .selectFrom("comment_resolution_outbox")
+      .select((eb) => eb.fn.countAll<number | string>().as("waiting"))
+      .where("org_id", "=", orgId)
+      .executeTakeFirstOrThrow();
+    return Number(row.waiting);
+  }
+
+  public restamp(_writer: SyncWriter, _limit: number): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
+  public uploadPage(
+    _input: SyncUploadPageInput,
+  ): Promise<CommentResolveArgs[]> {
+    return Promise.resolve([]);
+  }
+
+  public uploadCount(_scope: SyncUploadScope): Promise<number> {
+    return Promise.resolve(0);
+  }
+
+  public async outboxPage(
     orgId: string,
     limit: number,
   ): Promise<CommentResolutionEntry[]> {
@@ -36,7 +80,7 @@ export class CommentResolutionOutboxService {
 
   public async acknowledge(
     orgId: string,
-    sent: readonly CommentSent[],
+    sent: readonly SyncSent[],
   ): Promise<void> {
     if (sent.length === 0) {
       return;

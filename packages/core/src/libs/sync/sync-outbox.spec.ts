@@ -16,7 +16,7 @@ function idsOf(rows: readonly { id: string }[]): string[] {
 
 describe.each(SYNC_OUTBOX_IMPLEMENTATIONS)(
   "SyncOutbox, on $name",
-  ({ queues, uploads, restamps, boot }) => {
+  ({ queues, writableWhenClosed, uploads, restamps, boot }) => {
     let bed: SyncOutboxBed;
 
     beforeEach(async () => {
@@ -48,7 +48,6 @@ describe.each(SYNC_OUTBOX_IMPLEMENTATIONS)(
         const second = await bed.write(2);
 
         await bed.outbox.close();
-        await bed.write(3);
 
         await expect(bed.outbox.waiting(ORGANISATION.orgId)).resolves.toBe(2);
         await expect(bed.outbox.waiting(OTHER_ORG_ID)).resolves.toBe(0);
@@ -57,6 +56,19 @@ describe.each(SYNC_OUTBOX_IMPLEMENTATIONS)(
           second,
         ]);
         await expect(queued(OTHER_ORG_ID)).resolves.toEqual([]);
+      },
+    );
+
+    it.runIf(queues && writableWhenClosed)(
+      "queues nothing written once it is closed",
+      async () => {
+        await opened();
+        const first = await bed.write(1);
+
+        await bed.outbox.close();
+        await bed.write(2);
+
+        expect(idsOf(await queued(ORGANISATION.orgId))).toEqual([first]);
       },
     );
 

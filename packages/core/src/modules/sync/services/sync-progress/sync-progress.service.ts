@@ -23,9 +23,12 @@ export class SyncProgressService {
     if (attached === null) {
       return { upload: null, waiting: 0, lastSyncedAt: null };
     }
-    const [tasks, comments] = await Promise.all([
+    const counted = this.comments
+      .syncOutboxes()
+      .filter(({ name }) => name !== "commentThread.resolve");
+    const [tasks, ...comments] = await Promise.all([
       this.tasks.waiting(attached.orgId),
-      this.comments.waiting(attached.orgId),
+      ...counted.map((outbox) => outbox.waiting(attached.orgId)),
     ]);
     return {
       upload:
@@ -35,7 +38,7 @@ export class SyncProgressService {
               tasks: attached.upload?.tasks ?? NOTHING_SENT,
               documents: attached.upload?.documents ?? NOTHING_SENT,
             },
-      waiting: tasks + comments,
+      waiting: comments.reduce((sum, count) => sum + count, tasks),
       lastSyncedAt: attached.lastSyncedAt?.toISOString() ?? null,
     };
   }

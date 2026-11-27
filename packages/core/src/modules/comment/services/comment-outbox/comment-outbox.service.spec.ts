@@ -11,7 +11,9 @@ import {
   type CommentDb,
 } from "@repo/core/modules/comment/database/comment.tables";
 import { CommentThreadAggregate } from "@repo/core/modules/comment/domain/comment-thread/comment-thread.aggregate";
+import { CommentOutboxTargetService } from "@repo/core/modules/comment/services/comment-outbox-target/comment-outbox-target.service";
 import { CommentOutboxService } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.service";
+import { CommentThreadOutboxService } from "@repo/core/modules/comment/services/comment-thread-outbox/comment-thread-outbox.service";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
 import { createCoreTestingModule } from "@repo/core/test-utils/core-testing";
 import { startDatabaseUnderTest } from "@repo/core/test-utils/database-under-test";
@@ -22,6 +24,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
   providers: [
     CoreDatabaseModule.provideTables(COMMENT_DB),
     { provide: COMMENT_THREAD_REPOSITORY, useClass: CommentThreadRepository },
+    CommentOutboxTargetService,
+    CommentThreadOutboxService,
     CommentOutboxService,
   ],
 })
@@ -68,16 +72,10 @@ function firstComment(thread: CommentThreadAggregate): string {
   return comment.id;
 }
 
-interface Stamp {
-  id: string;
-  org_id: string;
-  owner: string;
-  updated_at: Date;
-}
-
 describe("CommentOutboxService", () => {
   let module: TestingModule;
   let outbox: CommentOutboxService;
+  let threadOutbox: CommentThreadOutboxService;
   let threads: CommentThreadRepositoryPort;
   let db: CommentDb;
 
@@ -89,6 +87,7 @@ describe("CommentOutboxService", () => {
       imports: [CqrsModule.forRoot(), CommentOutboxFixtureModule],
     }));
     outbox = module.get(CommentOutboxService);
+    threadOutbox = module.get(CommentThreadOutboxService);
     threads = module.get<symbol, CommentThreadRepositoryPort>(
       COMMENT_THREAD_REPOSITORY,
     );
@@ -99,125 +98,41 @@ describe("CommentOutboxService", () => {
     await module.close();
   });
 
-  async function targets(): Promise<string[]> {
-    const rows = await db
-      .selectFrom("comment_outbox_target")
-      .select("org_id")
+  it("restamps the comments by pages, keeping their ids and their dates, and leaves their threads to the thread outbox", async () => {
+    await threads.save([opened(), opened(), opened()]);
+    const before = await db
+      .selectFrom("comment")
+      .select(["id", "updated_at"])
+      .orderBy("id")
       .execute();
-    return rows.map((row) => row.org_id);
-  }
-
-  async function stamps(): Promise<Stamp[]> {
-    const [threadRows, commentRows] = await Promise.all([
-      db
-        .selectFrom("comment_thread")
-        .select(["id", "org_id", "owner", "updated_at"])
-        .orderBy("id")
-        .execute(),
-      db
-        .selectFrom("comment")
-        .select(["id", "org_id", "owner", "updated_at"])
-        .orderBy("id")
-        .execute(),
-    ]);
-    return [...threadRows, ...commentRows];
-  }
-
-  it("opens the outbox of one organisation, twice without harm, and another one in its place", async () => {
-    await outbox.open(ORGANISATION.orgId);
-    await outbox.open(ORGANISATION.orgId);
-    await expect(targets()).resolves.toEqual([ORGANISATION.orgId]);
-
-    await outbox.open(LOCAL.orgId);
-
-    await expect(targets()).resolves.toEqual([LOCAL.orgId]);
-  });
-
-  it("counts what waits for an organisation, and keeps it once the outbox is closed", async () => {
-    await outbox.open(ORGANISATION.orgId);
-    await threads.save(opened());
-
-    await outbox.close();
-    await threads.save(opened());
-
-    await expect(targets()).resolves.toEqual([]);
-    await expect(outbox.waiting(ORGANISATION.orgId)).resolves.toBe(2);
-    await expect(outbox.waiting(LOCAL.orgId)).resolves.toBe(0);
-  });
-
-  it("restamps the threads and their comments by pages, keeping their ids and their dates, and says when none is left", async () => {
-    const resolved = opened();
-    resolved.resolve(LOCAL.owner, OPENED);
-    await threads.save([resolved, opened(), opened()]);
-    const before = await stamps();
 
     await expect(outbox.restamp(ORGANISATION, 2)).resolves.toBe(true);
     await expect(outbox.restamp(ORGANISATION, 2)).resolves.toBe(false);
-    await expect(outbox.restamp(ORGANISATION, 2)).resolves.toBe(false);
 
-    await expect(stamps()).resolves.toEqual(
+    await expect(
+      db
+        .selectFrom("comment")
+        .select(["id", "updated_at", "org_id", "owner"])
+        .orderBy("id")
+        .execute(),
+    ).resolves.toEqual(
       before.map((row) => ({
         ...row,
         org_id: ORGANISATION.orgId,
         owner: ORGANISATION.owner,
       })),
     );
-    const resolvers = await db
-      .selectFrom("comment_thread")
-      .select("resolved_by")
-      .orderBy("id")
-      .execute();
-    expect(resolvers).toEqual([
-      { resolved_by: ORGANISATION.owner },
-      { resolved_by: null },
-      { resolved_by: null },
+    await expect(
+      db.selectFrom("comment_thread").select("org_id").execute(),
+    ).resolves.toEqual([
+      { org_id: LOCAL.orgId },
+      { org_id: LOCAL.orgId },
+      { org_id: LOCAL.orgId },
     ]);
   });
 
   describe("first upload and outbox", () => {
     const SCOPE = { orgId: ORGANISATION.orgId, since: null };
-
-    it("pages the organisation's threads by their last change, then by id, as the server takes them", async () => {
-      const second = opened(ORGANISATION, later(2));
-      const first = opened(ORGANISATION, later(1));
-      first.resolve(ORGANISATION.owner, later(1));
-      await threads.save([second, first, opened(LOCAL, later(3))]);
-
-      const page = await outbox.uploadPage({
-        kind: "thread",
-        ...SCOPE,
-        after: null,
-        limit: 1,
-      });
-
-      expect(page).toEqual([
-        {
-          id: first.id,
-          visibility: "organization",
-          createdAt: later(1).toISOString(),
-          updatedAt: later(1).toISOString(),
-          deletedAt: null,
-          taskId: "0190a3c2-7b1e-7c00-8000-0000000000c1",
-          path: "docs/plan.md",
-          anchor: {
-            unit: "block",
-            exact: "the plan",
-            prefix: null,
-            suffix: null,
-          },
-          resolvedAt: later(1).toISOString(),
-          resolvedBy: ORGANISATION.owner,
-        },
-      ]);
-      await expect(
-        outbox.uploadPage({
-          kind: "thread",
-          ...SCOPE,
-          after: { updatedAt: later(1), id: first.id },
-          limit: 10,
-        }),
-      ).resolves.toMatchObject([{ id: second.id }]);
-    });
 
     it("pages the comments with their thread and their body", async () => {
       const thread = opened(ORGANISATION, later(1));
@@ -230,12 +145,7 @@ describe("CommentOutboxService", () => {
       await threads.save(thread);
 
       await expect(
-        outbox.uploadPage({
-          kind: "comment",
-          ...SCOPE,
-          after: null,
-          limit: 10,
-        }),
+        outbox.uploadPage({ ...SCOPE, after: null, limit: 10 }),
       ).resolves.toEqual(
         thread.comments.map((comment, index) => ({
           id: comment.id,
@@ -250,7 +160,7 @@ describe("CommentOutboxService", () => {
       );
     });
 
-    it("leaves out what was deleted on a first upload, and sends it when the Mac comes back to the organisation after it", async () => {
+    it("leaves out a deleted comment and the comments of a deleted thread on a first upload, and sends them when the Mac comes back to the organisation after it", async () => {
       const gone = opened(ORGANISATION, later(1));
       gone.deleteComment({
         commentId: firstComment(gone),
@@ -272,100 +182,43 @@ describe("CommentOutboxService", () => {
       });
       await threads.save([gone, kept]);
 
+      await expect(outbox.uploadCount(SCOPE)).resolves.toBe(1);
       await expect(
-        outbox.uploadCount({ kind: "thread", ...SCOPE }),
-      ).resolves.toBe(1);
-      await expect(
-        outbox.uploadCount({ kind: "comment", ...SCOPE }),
-      ).resolves.toBe(1);
-      await expect(
-        outbox.uploadPage({
-          kind: "comment",
-          ...SCOPE,
-          after: null,
-          limit: 10,
-        }),
+        outbox.uploadPage({ ...SCOPE, after: null, limit: 10 }),
       ).resolves.toMatchObject([{ id: firstComment(kept) }]);
 
       const since = { orgId: ORGANISATION.orgId, since: later(4) };
       await expect(
-        outbox.uploadPage({ kind: "thread", ...since, after: null, limit: 10 }),
-      ).resolves.toMatchObject([
-        { id: gone.id, deletedAt: later(5).toISOString() },
-      ]);
-      await expect(
-        outbox.uploadPage({
-          kind: "comment",
-          ...since,
-          after: null,
-          limit: 10,
-        }),
+        outbox.uploadPage({ ...since, after: null, limit: 10 }),
       ).resolves.toMatchObject([
         { id: firstComment(gone) },
         { id: replyId, deletedAt: later(6).toISOString() },
       ]);
-      await expect(
-        outbox.uploadCount({ kind: "comment", ...since }),
-      ).resolves.toBe(2);
+      await expect(outbox.uploadCount(since)).resolves.toBe(2);
     });
 
-    it("hands the writes waiting in the outbox with their revision, and acknowledges only the revision that was sent", async () => {
+    it("queues a comment apart from its thread", async () => {
       await outbox.open(ORGANISATION.orgId);
       const thread = opened(ORGANISATION, later(1));
       await threads.save(thread);
 
-      const [waitingThread] = await outbox.outboxPage({
-        kind: "thread",
-        orgId: ORGANISATION.orgId,
-        limit: 10,
-      });
-      expect(waitingThread).toMatchObject({
-        args: { id: thread.id },
-        revision: 1,
-      });
       await expect(
-        outbox.outboxPage({
-          kind: "comment",
-          orgId: ORGANISATION.orgId,
-          limit: 10,
-        }),
+        outbox.outboxPage(ORGANISATION.orgId, 10),
       ).resolves.toMatchObject([
         {
           args: { id: firstComment(thread), threadId: thread.id },
           revision: 1,
         },
       ]);
+      await outbox.drop(ORGANISATION.orgId, [thread.id]);
+      await expect(threadOutbox.waiting(ORGANISATION.orgId)).resolves.toBe(1);
 
-      const stored = await threads.getByIdOrThrow(thread.id);
-      stored.resolve(ORGANISATION.owner, later(2));
-      await threads.save(stored);
-      await outbox.acknowledge({
-        kind: "thread",
-        orgId: ORGANISATION.orgId,
-        sent: [{ id: thread.id, revision: 1 }],
-      });
-      await outbox.acknowledge({
-        kind: "comment",
-        orgId: ORGANISATION.orgId,
-        sent: [{ id: firstComment(thread), revision: 1 }],
-      });
-
-      await expect(
-        outbox.outboxPage({
-          kind: "thread",
-          orgId: ORGANISATION.orgId,
-          limit: 10,
-        }),
-      ).resolves.toMatchObject([{ args: { id: thread.id }, revision: 2 }]);
-      await expect(outbox.waiting(ORGANISATION.orgId)).resolves.toBe(1);
-
-      await outbox.drop({
-        kind: "thread",
-        orgId: ORGANISATION.orgId,
-        ids: [thread.id],
-      });
+      await outbox.acknowledge(ORGANISATION.orgId, [
+        { id: firstComment(thread), revision: 1 },
+      ]);
 
       await expect(outbox.waiting(ORGANISATION.orgId)).resolves.toBe(0);
+      await expect(threadOutbox.waiting(ORGANISATION.orgId)).resolves.toBe(1);
     });
   });
 });

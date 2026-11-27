@@ -20,8 +20,10 @@ import { GetCommentAuthorQueryHandler } from "@repo/core/modules/comment/queries
 import { ListCommentThreadsQueryHandler } from "@repo/core/modules/comment/queries/list-comment-threads/list-comment-threads.query-handler";
 import { CommentAuthorService } from "@repo/core/modules/comment/services/comment-author/comment-author.service";
 import { CommentCountService } from "@repo/core/modules/comment/services/comment-count/comment-count.service";
+import { CommentOutboxTargetService } from "@repo/core/modules/comment/services/comment-outbox-target/comment-outbox-target.service";
 import { CommentOutboxService } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.service";
 import { CommentResolutionOutboxService } from "@repo/core/modules/comment/services/comment-resolution-outbox/comment-resolution-outbox.service";
+import { CommentThreadOutboxService } from "@repo/core/modules/comment/services/comment-thread-outbox/comment-thread-outbox.service";
 import { CoreConfigService } from "@repo/core/modules/config/config.service";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
@@ -49,6 +51,8 @@ import { ProcessService } from "@repo/core/modules/process/process.service";
       inject: [CoreConfigService, ProcessService, LoggingService],
     },
     CommentAuthorService,
+    CommentOutboxTargetService,
+    CommentThreadOutboxService,
     CommentOutboxService,
     CommentResolutionOutboxService,
     CommentCountService,

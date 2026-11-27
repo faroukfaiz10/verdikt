@@ -1,11 +1,23 @@
-import type { SyncOutbox, SyncWriter } from "@repo/core/libs/sync/sync-outbox";
+import {
+  type SyncOutbox,
+  syncOutboxNamed,
+  type SyncWriter,
+} from "@repo/core/libs/sync/sync-outbox";
+import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
 import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
+import {
+  resolveTheirThread,
+  writeCommentThread,
+} from "@repo/core/test-utils/comment-testing";
 import {
   bootDocuments,
   type DocumentBed,
   documentTaskId,
 } from "@repo/core/test-utils/document-testing";
+import { soloServerModules } from "@repo/core/test-utils/server-testing";
+import type { SyncMutationName } from "@repo/server-contract/sync.contract";
 
 export interface SyncOutboxBed {
   outbox: SyncOutbox;
@@ -17,45 +29,126 @@ export interface SyncOutboxBed {
 export interface SyncOutboxImplementation {
   name: string;
   queues: boolean;
+  writableWhenClosed: boolean;
   uploads: boolean;
   restamps: boolean;
   boot: () => Promise<SyncOutboxBed>;
 }
 
-type Writer = (bed: DocumentBed, index: number) => Promise<string>;
-
-function outboxOf(bed: DocumentBed, name: string): SyncOutbox {
-  const outbox = [...bed.module.get(TaskService).syncOutboxes()].find(
-    (candidate) => candidate.name === name,
-  );
-  if (outbox === undefined) {
-    throw new Error(`no outbox sends ${name}`);
-  }
-  return outbox;
+interface WriteContext {
+  bed: DocumentBed;
+  outbox: SyncOutbox;
+  index: number;
+  writer: SyncWriter;
 }
 
-async function bootWith(name: string, write: Writer): Promise<SyncOutboxBed> {
-  const bed = await bootDocuments();
+type Writer = (context: WriteContext) => Promise<string>;
+
+const SOLO_WRITER: SyncWriter = {
+  orgId: "0193f5a0-7c1e-7a00-8000-0000000000aa",
+  owner: "0193f5a0-7c1e-7a00-8000-0000000000ab",
+};
+
+function rowId(kind: number, index: number): string {
+  return `0190a3c2-7b1e-7c00-8000-${String(kind * 1000 + index).padStart(12, "0")}`;
+}
+
+function outboxesOf(bed: DocumentBed): readonly SyncOutbox[] {
+  return [
+    ...bed.module.get(TaskService).syncOutboxes(),
+    ...bed.module.get(CommentService).syncOutboxes(),
+  ];
+}
+
+async function bootWith(
+  name: SyncMutationName,
+  write: Writer,
+): Promise<SyncOutboxBed> {
+  const bed = await bootDocuments({
+    imports: [...soloServerModules(), CoreCommentModule],
+  });
+  let writer = SOLO_WRITER;
+  const outbox = syncOutboxNamed(outboxesOf(bed), name);
   return {
-    outbox: outboxOf(bed, name),
-    attach: (writer) =>
-      bed.module.get(PreferenceService).attachOrganisation(writer),
-    write: (index) => write(bed, index),
+    outbox,
+    attach: async (attached) => {
+      writer = attached;
+      await bed.module.get(PreferenceService).attachOrganisation(attached);
+    },
+    write: (index) => write({ bed, outbox, index, writer }),
     close: () => bed.module.close(),
   };
 }
 
-async function writeTask(bed: DocumentBed, index: number): Promise<string> {
+async function writeTask({ bed, index }: WriteContext): Promise<string> {
   await bed.createTask({ index, title: `Task ${String(index)}` });
   return documentTaskId(index);
+}
+
+async function writeThread({ bed, index }: WriteContext): Promise<string> {
+  const threadId = rowId(1, index);
+  await writeCommentThread(bed.commands, {
+    threadId,
+    taskId: documentTaskId(index),
+    path: "plan.md",
+    commentIds: [rowId(2, index)],
+  });
+  return threadId;
+}
+
+async function writeComment(context: WriteContext): Promise<string> {
+  await writeThread(context);
+  return rowId(2, context.index);
+}
+
+async function resolveTheirs({
+  bed,
+  outbox,
+  index,
+  writer,
+}: WriteContext): Promise<string> {
+  const threadId = rowId(3, index);
+  await outbox.open(writer.orgId);
+  await bed.createTask({ index, title: `Task ${String(index)}` });
+  await resolveTheirThread(bed.module, {
+    ...writer,
+    threadId,
+    taskId: documentTaskId(index),
+  });
+  return threadId;
 }
 
 export const SYNC_OUTBOX_IMPLEMENTATIONS: SyncOutboxImplementation[] = [
   {
     name: "the task outbox",
     queues: true,
+    writableWhenClosed: true,
     uploads: true,
     restamps: true,
     boot: () => bootWith("task.save", writeTask),
+  },
+  {
+    name: "the comment thread outbox",
+    queues: true,
+    writableWhenClosed: true,
+    uploads: true,
+    restamps: true,
+    boot: () => bootWith("commentThread.save", writeThread),
+  },
+  {
+    name: "the comment outbox",
+    queues: true,
+    writableWhenClosed: true,
+    uploads: true,
+    restamps: true,
+    boot: () => bootWith("comment.save", writeComment),
+  },
+  {
+    name: "the resolution outbox",
+    queues: true,
+    writableWhenClosed: false,
+    uploads: false,
+    restamps: false,
+    boot: () => bootWith("commentThread.resolve", resolveTheirs),
   },
 ];

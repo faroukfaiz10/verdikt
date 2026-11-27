@@ -3,6 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import {
+  type SyncOutbox,
+  syncOutboxNamed,
+} from "@repo/core/libs/sync/sync-outbox";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
 import {
   PreferenceService,
@@ -44,6 +48,7 @@ import {
   retitleTask,
   seedArchivedTasks,
 } from "@repo/core/test-utils/sync-testing";
+import type { SyncMutationName } from "@repo/server-contract/sync.contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const OPEN = {
@@ -177,6 +182,10 @@ describe("SyncEngineService", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  function commentOutbox(name: SyncMutationName): SyncOutbox {
+    return syncOutboxNamed(comments.syncOutboxes(), name);
+  }
+
   async function connect(): Promise<void> {
     await server.connect({
       server: "https://verdikt.northwind.dev",
@@ -244,7 +253,9 @@ describe("SyncEngineService", () => {
       member,
     );
     await expect(tasks.restamp(member, 1)).resolves.toBe(false);
-    await expect(comments.restamp(member, 1)).resolves.toBe(false);
+    for (const outbox of comments.syncOutboxes()) {
+      await expect(outbox.restamp(member, 1)).resolves.toBe(false);
+    }
     expect(
       applied.flatMap(({ mutations }) =>
         mutations.map(({ id, name, args }) => [id, name, args.id]),
@@ -280,7 +291,12 @@ describe("SyncEngineService", () => {
     expect(rowsOf(applied, "commentThread.save")).toEqual([commentId(20)]);
     expect(rowsOf(applied, "comment.save")).toEqual([commentId(21)]);
     await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
-    await expect(comments.waiting(member.orgId)).resolves.toBe(0);
+    await expect(
+      commentOutbox("commentThread.save").waiting(member.orgId),
+    ).resolves.toBe(0);
+    await expect(
+      commentOutbox("comment.save").waiting(member.orgId),
+    ).resolves.toBe(0);
   });
 
   it("closes the outboxes on Disconnect, and keeps what waits and the organisation's row", async () => {
@@ -592,9 +608,9 @@ describe("SyncEngineService", () => {
         await engine.wake();
 
         expect(rowsOf(attempts, "commentThread.resolve")).toEqual([threadId]);
-        await expect(comments.resolutionPage(member.orgId, 9)).resolves.toEqual(
-          [],
-        );
+        await expect(
+          commentOutbox("commentThread.resolve").outboxPage(member.orgId, 9),
+        ).resolves.toEqual([]);
         expect(
           bed.logger.messages("warn").includes("the server refused a change"),
         ).toBe(warned);
@@ -978,11 +994,12 @@ describe("SyncEngineService", () => {
 
     it("opens no poke socket when the host shuts down while it reads the last outbox", async () => {
       const opened = vi.spyOn(bed.module.get(SyncPokeService), "open");
-      const outboxPage = comments.outboxPage.bind(comments);
+      const last = commentOutbox("comment.save");
+      const outboxPage = last.outboxPage.bind(last);
       let closing: Promise<void> = Promise.resolve();
-      vi.spyOn(comments, "outboxPage").mockImplementation(async (input) => {
-        const page = await outboxPage(input);
-        if (input.kind === "comment" && page.length === 0) {
+      vi.spyOn(last, "outboxPage").mockImplementation(async (orgId, limit) => {
+        const page = await outboxPage(orgId, limit);
+        if (page.length === 0) {
           closing = engine.beforeApplicationShutdown();
         }
         return page;

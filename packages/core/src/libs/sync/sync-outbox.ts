@@ -1,9 +1,9 @@
 import type { SyncMutationName } from "@repo/server-contract/sync.contract";
 
-export interface SyncRow {
+export type SyncRow = {
   id: string;
   updatedAt: string;
-}
+};
 
 export interface SyncWriter {
   orgId: string;
@@ -44,4 +44,15 @@ export interface SyncOutbox<Args extends SyncRow = SyncRow> {
   ): Promise<readonly SyncOutboxEntry<Args>[]>;
   acknowledge(orgId: string, sent: readonly SyncSent[]): Promise<void>;
   drop(orgId: string, ids: readonly string[]): Promise<void>;
+}
+
+export function syncOutboxNamed(
+  outboxes: readonly SyncOutbox[],
+  name: SyncMutationName,
+): SyncOutbox {
+  const outbox = outboxes.find((candidate) => candidate.name === name);
+  if (outbox === undefined) {
+    throw new Error(`no outbox sends ${name}`);
+  }
+  return outbox;
 }

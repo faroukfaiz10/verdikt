@@ -177,11 +177,11 @@ export class TaskService implements OnApplicationBootstrap {
     return this.outbox.outboxPage(orgId, limit);
   }
 
-  public acknowledge(orgId: string, sent: TaskSent[]): Promise<void> {
+  public acknowledge(orgId: string, sent: readonly TaskSent[]): Promise<void> {
     return this.outbox.acknowledge(orgId, sent);
   }
 
-  public drop(orgId: string, ids: string[]): Promise<void> {
+  public drop(orgId: string, ids: readonly string[]): Promise<void> {
     return this.outbox.drop(orgId, ids);
   }
 

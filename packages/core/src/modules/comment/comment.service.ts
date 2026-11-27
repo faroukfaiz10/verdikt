@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import {
   COMMENT_THREAD_REPOSITORY,
@@ -19,37 +20,19 @@ import {
   type OpenThreadCounts,
 } from "@repo/core/modules/comment/services/comment-count/comment-count.service";
 import { CommentOutboxService } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.service";
-import type {
-  CommentAcknowledgeInput,
-  CommentArgs,
-  CommentDropInput,
-  CommentKind,
-  CommentOutboxPageInput,
-  CommentResolutionEntry,
-  CommentSent,
-  CommentUploadPageInput,
-  CommentUploadScope,
-  CommentOutboxEntry,
-} from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.types";
 import { CommentResolutionOutboxService } from "@repo/core/modules/comment/services/comment-resolution-outbox/comment-resolution-outbox.service";
+import { CommentThreadOutboxService } from "@repo/core/modules/comment/services/comment-thread-outbox/comment-thread-outbox.service";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
-import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
 
 export type {
-  CommentAcknowledgeInput,
   CommentArgs,
-  CommentDropInput,
   CommentKind,
-  CommentOutboxPageInput,
   CommentSaveArgs,
   CommentThreadSaveArgs,
-  CommentUploadPageInput,
-  CommentUploadScope,
   CommentOutboxEntry,
   CommentResolveArgs,
   CommentResolutionEntry,
-  CommentSent,
 } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.types";
 
 export type { OpenThreadCounts };
@@ -85,7 +68,8 @@ export class CommentService {
     @Inject(COMMENT_DB) private readonly db: CommentDb,
     @Inject(COMMENT_THREAD_REPOSITORY)
     private readonly threads: CommentThreadRepositoryPort,
-    private readonly outbox: CommentOutboxService,
+    private readonly threadOutbox: CommentThreadOutboxService,
+    private readonly commentOutbox: CommentOutboxService,
     private readonly resolutions: CommentResolutionOutboxService,
     private readonly authors: CommentAuthorService,
     private readonly counts: CommentCountService,
@@ -166,62 +150,8 @@ export class CommentService {
     return this.threads.forgetMemberTasks([...taskIds]);
   }
 
-  public resolutionPage(
-    orgId: string,
-    limit: number,
-  ): Promise<CommentResolutionEntry[]> {
-    return this.resolutions.page(orgId, limit);
-  }
-
-  public acknowledgeResolutions(
-    orgId: string,
-    sent: readonly CommentSent[],
-  ): Promise<void> {
-    return this.resolutions.acknowledge(orgId, sent);
-  }
-
-  public dropResolutions(orgId: string, ids: readonly string[]): Promise<void> {
-    return this.resolutions.drop(orgId, ids);
-  }
-
-  public openOutbox(orgId: string): Promise<void> {
-    return this.outbox.open(orgId);
-  }
-
-  public closeOutbox(): Promise<void> {
-    return this.outbox.close();
-  }
-
-  public waiting(orgId: string): Promise<number> {
-    return this.outbox.waiting(orgId);
-  }
-
-  public restamp(identity: WriteIdentity, limit: number): Promise<boolean> {
-    return this.outbox.restamp(identity, limit);
-  }
-
-  public uploadPage<Kind extends CommentKind>(
-    input: CommentUploadPageInput<Kind>,
-  ): Promise<CommentArgs[Kind][]> {
-    return this.outbox.uploadPage(input);
-  }
-
-  public uploadCount(scope: CommentUploadScope): Promise<number> {
-    return this.outbox.uploadCount(scope);
-  }
-
-  public outboxPage<Kind extends CommentKind>(
-    input: CommentOutboxPageInput<Kind>,
-  ): Promise<CommentOutboxEntry<Kind>[]> {
-    return this.outbox.outboxPage(input);
-  }
-
-  public acknowledge(input: CommentAcknowledgeInput): Promise<void> {
-    return this.outbox.acknowledge(input);
-  }
-
-  public drop(input: CommentDropInput): Promise<void> {
-    return this.outbox.drop(input);
+  public syncOutboxes(): readonly SyncOutbox[] {
+    return [this.threadOutbox, this.commentOutbox, this.resolutions];
   }
 
   public async count({ taskIds }: CommentCountInput): Promise<number> {

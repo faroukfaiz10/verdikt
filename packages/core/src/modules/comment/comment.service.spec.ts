@@ -1,3 +1,8 @@
+import {
+  type SyncOutbox,
+  syncOutboxNamed,
+  type SyncWriter,
+} from "@repo/core/libs/sync/sync-outbox";
 import { ReopenCommentThreadCommand } from "@repo/core/modules/comment/commands/reopen-comment-thread/reopen-comment-thread.command";
 import { ResolveCommentThreadCommand } from "@repo/core/modules/comment/commands/resolve-comment-thread/resolve-comment-thread.command";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
@@ -13,6 +18,7 @@ import {
   writeCommentThread,
 } from "@repo/core/test-utils/comment-testing";
 import type { TaskCreationBed } from "@repo/core/test-utils/task-creation-testing";
+import type { SyncMutationName } from "@repo/server-contract/sync.contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const OTHER_TASK_ID = "0190a3c2-7b1e-7c00-8000-0000000000c2";
@@ -48,6 +54,16 @@ describe("CommentService", () => {
 
   function db(): CommentDb {
     return bed.module.get<symbol, CommentDb>(COMMENT_DB);
+  }
+
+  function outbox(name: SyncMutationName): SyncOutbox {
+    return syncOutboxNamed(comments.syncOutboxes(), name);
+  }
+
+  async function restampAll(writer: SyncWriter, limit: number): Promise<void> {
+    for (const each of comments.syncOutboxes()) {
+      await each.restamp(writer, limit);
+    }
   }
 
   it("counts nothing before the first comment", async () => {
@@ -145,7 +161,7 @@ describe("CommentService", () => {
 
   it("counts the open threads, mine and theirs, by task and by path", async () => {
     const org = "0193f5a0-7c1e-7a00-8000-000000000001";
-    await comments.openOutbox(org);
+    await outbox("comment.save").open(org);
     await writeCommentThread(bed.commands, {
       threadId: id(10),
       taskId: COMMENT_TASK_ID,
@@ -200,7 +216,7 @@ describe("CommentService", () => {
     const ME = "0190a3c2-7b1e-7c00-8000-0000000000e1";
 
     async function theirThread(): Promise<void> {
-      await comments.openOutbox(ORG);
+      await outbox("comment.save").open(ORG);
       await comments.applyRemote({
         orgId: ORG,
         owner: ME,
@@ -217,7 +233,7 @@ describe("CommentService", () => {
         .selectAll()
         .execute();
 
-      await comments.restamp({ orgId: "another-org", owner: "another" }, 10);
+      await restampAll({ orgId: "another-org", owner: "another" }, 10);
 
       await expect(
         db().selectFrom("member_comment_thread").selectAll().execute(),
@@ -238,7 +254,7 @@ describe("CommentService", () => {
       );
 
       await expect(waiting()).resolves.toEqual([]);
-      const [entry] = await comments.resolutionPage(ORG, 10);
+      const [entry] = await outbox("commentThread.resolve").outboxPage(ORG, 10);
       expect(entry).toMatchObject({
         args: { id: id(10), resolvedAt: null },
         revision: 2,
@@ -251,22 +267,32 @@ describe("CommentService", () => {
         new ResolveCommentThreadCommand({ threadId: id(10) }),
       );
 
-      await comments.acknowledgeResolutions(ORG, []);
-      await comments.acknowledgeResolutions(ORG, [{ id: id(10), revision: 2 }]);
-      await expect(comments.resolutionPage(ORG, 10)).resolves.toHaveLength(1);
-      await comments.dropResolutions(ORG, []);
-      await comments.acknowledgeResolutions(ORG, [{ id: id(10), revision: 1 }]);
-      await expect(comments.resolutionPage(ORG, 10)).resolves.toEqual([]);
+      await outbox("commentThread.resolve").acknowledge(ORG, []);
+      await outbox("commentThread.resolve").acknowledge(ORG, [
+        { id: id(10), revision: 2 },
+      ]);
+      await expect(
+        outbox("commentThread.resolve").outboxPage(ORG, 10),
+      ).resolves.toHaveLength(1);
+      await outbox("commentThread.resolve").drop(ORG, []);
+      await outbox("commentThread.resolve").acknowledge(ORG, [
+        { id: id(10), revision: 1 },
+      ]);
+      await expect(
+        outbox("commentThread.resolve").outboxPage(ORG, 10),
+      ).resolves.toEqual([]);
 
       await bed.commands.execute(
         new ReopenCommentThreadCommand({ threadId: id(10) }),
       );
-      await comments.dropResolutions(ORG, [id(10)]);
-      await expect(comments.resolutionPage(ORG, 10)).resolves.toEqual([]);
+      await outbox("commentThread.resolve").drop(ORG, [id(10)]);
+      await expect(
+        outbox("commentThread.resolve").outboxPage(ORG, 10),
+      ).resolves.toEqual([]);
     });
 
     it("still queues the resolution of my own thread in the outbox of my writes", async () => {
-      await comments.openOutbox(ORG);
+      await outbox("comment.save").open(ORG);
       await writeCommentThread(bed.commands, {
         threadId: id(20),
         taskId: COMMENT_TASK_ID,
@@ -282,7 +308,9 @@ describe("CommentService", () => {
         { kind: "thread", row_id: id(20) },
         { kind: "comment", row_id: id(21) },
       ]);
-      await expect(comments.resolutionPage(ORG, 10)).resolves.toEqual([]);
+      await expect(
+        outbox("commentThread.resolve").outboxPage(ORG, 10),
+      ).resolves.toEqual([]);
     });
 
     it("forgets their threads with their task", async () => {

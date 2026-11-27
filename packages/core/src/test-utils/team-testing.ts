@@ -114,7 +114,9 @@ export async function bootTeam({
         email: TEAM_EMAIL,
         password: TEAM_PASSWORD,
       });
-      await bed.module.get(CommentService).openOutbox(TEAM_ORG);
+      for (const outbox of bed.module.get(CommentService).syncOutboxes()) {
+        await outbox.open(TEAM_ORG);
+      }
     },
   };
 }

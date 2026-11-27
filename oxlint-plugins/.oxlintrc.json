@@ -1,0 +1,29 @@
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../config/oxlint/node.json"],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": ["**/node_modules/**"],
+  "rules": {
+    // oxlint publishes no type for the AST and the context a JS plugin receives (they are internal to oxlint/plugins-dev), so every node a rule reads is `any` to tsc and these rules would flag each property access. The spec of each rule, run by `pnpm test:plugins`, checks what they would.
+    "typescript/no-unsafe-argument": "off",
+    "typescript/no-unsafe-assignment": "off",
+    "typescript/no-unsafe-call": "off",
+    "typescript/no-unsafe-member-access": "off",
+    "typescript/no-unsafe-return": "off",
+    // oxlint calls a rule's create() and its visitors synchronously, so a rule, and the kit helper it calls, cannot await a read of the disk.
+    "node/no-sync": "off"
+  },
+  "overrides": [
+    // oxlint loads a JS plugin from its module's default export.
+    {
+      "files": ["*/*/index.js"],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    }
+  ]
+}

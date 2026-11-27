@@ -1,0 +1,16 @@
+import { definePlugin } from "../../kit/plugin.js";
+import { absenceIsNull } from "./absence-is-null.js";
+import { declarationsBeforeFunctions } from "./declarations-before-functions.js";
+import { noComments } from "./no-comments.js";
+import { noStaticBesideInstanceMembers } from "./no-static-beside-instance-members.js";
+import { onlyProcessAdaptersSignal } from "./only-process-adapters-signal.js";
+import { onlyProcessAdaptersSpawn } from "./only-process-adapters-spawn.js";
+
+export default definePlugin("verdikt-style", [
+  noComments,
+  noStaticBesideInstanceMembers,
+  declarationsBeforeFunctions,
+  absenceIsNull,
+  onlyProcessAdaptersSpawn,
+  onlyProcessAdaptersSignal,
+]);

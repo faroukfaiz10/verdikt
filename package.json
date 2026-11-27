@@ -16,10 +16,16 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test --"
+    "test": "turbo run test --",
+    "lint": "turbo run lint --output-logs=errors-only"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "eslint-import-resolver-typescript": "^4.4.5",
+    "eslint-plugin-boundaries": "^7.2.0",
+    "eslint-plugin-check-file": "^3.3.2",
+    "oxlint": "1.90.0",
+    "oxlint-tsgolint": "7.0.2005",
     "turbo": "2.11.10",
     "typescript": "catalog:"
   }

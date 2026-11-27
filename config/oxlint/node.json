@@ -1,0 +1,101 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["./base.json"],
+  "plugins": ["node"],
+  "rules": {
+    "node/no-sync": "error",
+    "eqeqeq": ["error", "smart"],
+    "no-unused-vars": [
+      "error",
+      {
+        "args": "all",
+        "argsIgnorePattern": "^_",
+        "caughtErrors": "all",
+        "caughtErrorsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_",
+        "ignoreRestSiblings": true,
+        "varsIgnorePattern": "^_"
+      }
+    ],
+
+    "typescript/consistent-type-exports": [
+      "error",
+      { "fixMixedExportsWithInlineTypeSpecifier": true }
+    ],
+    "typescript/explicit-member-accessibility": [
+      "error",
+      { "accessibility": "explicit" }
+    ],
+    "typescript/explicit-module-boundary-types": [
+      "error",
+      {
+        "allowArgumentsExplicitlyTypedAsAny": false,
+        "allowDirectConstAssertionInArrowFunctions": true,
+        "allowHigherOrderFunctions": true,
+        "allowTypedFunctionExpressions": true
+      }
+    ],
+    "typescript/no-empty-object-type": [
+      "error",
+      { "allowInterfaces": "with-single-extends" }
+    ],
+    "typescript/no-misused-spread": "off",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-nullish-coalescing": [
+      "error",
+      { "ignorePrimitives": { "boolean": true, "string": true } }
+    ],
+    "verdikt-style/absence-is-null": "error",
+    "verdikt-style/only-process-adapters-signal": "error",
+    "verdikt-style/only-process-adapters-spawn": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.spec.ts",
+        "**/*.spec.mts",
+        "**/*.spec.js",
+        "**/*.spec.mjs",
+        "e2e/**",
+        "test/**"
+      ],
+      "rules": {
+        "node/no-sync": "off",
+        "typescript/explicit-module-boundary-types": "off",
+        "typescript/no-non-null-assertion": "off",
+        "typescript/no-unnecessary-condition": "off"
+      }
+    },
+    // A file under test/ may be a standalone program a test starts, such as a fake agent, which ends with the exit code the test expects.
+    {
+      "files": ["test/**"],
+      "rules": {
+        "unicorn/no-process-exit": "off"
+      }
+    },
+    // A test starts the processes it checks and stops them itself, the way a spec does.
+    {
+      "files": [
+        "**/*.spec.mts",
+        "**/*.spec.js",
+        "**/*.spec.mjs",
+        "e2e/**",
+        "test/**"
+      ],
+      "rules": {
+        "verdikt-style/only-process-adapters-signal": "off",
+        "verdikt-style/only-process-adapters-spawn": "off"
+      }
+    },
+    // A dev script runs once, outside the host, then exits: blocking its own event loop delays nobody, and ProcessService, a provider of the host, does not exist there.
+    {
+      "files": ["scripts/**"],
+      "rules": {
+        "node/no-sync": "off",
+        "verdikt-style/only-process-adapters-signal": "off",
+        "verdikt-style/only-process-adapters-spawn": "off"
+      }
+    }
+  ]
+}

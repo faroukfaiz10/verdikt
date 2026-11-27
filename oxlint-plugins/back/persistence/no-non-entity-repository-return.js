@@ -1,0 +1,167 @@
+import { toPosix } from "../../kit/paths.js";
+import { collectImportBindings } from "./import-bindings.js";
+
+export const noNonEntityRepositoryReturn = {
+  id: "no-non-entity-repository-return",
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Require repository methods to hand back domain entities and boolean methods to be phrased as questions.",
+    },
+    schema: [],
+  },
+  create(context) {
+    if (!repositorySuffixes.some(endsPathWith(context.filename))) return {};
+    let bindings = new Map();
+
+    function inspectSignature(member, returnType, genericNames) {
+      if (!returnType) return;
+      const name = readMemberName(member);
+      if (!returnsDomainShape(returnType, { genericNames, bindings })) {
+        context.report({
+          node: member,
+          message: `Repository method ${name} hands back a type that is no domain entity. Return an entity or aggregate brought in from a *.entity or *.aggregate module, optionally inside a Paginated, Promise, Array or ReadonlyArray wrapper, or in a union with null or undefined; void and boolean are accepted as well. Ids, DTOs, projections and raw rows let storage details escape the aggregate: give back the entity, rebuild it with the mapper, or move this query into the adapter of a port made for it.`,
+        });
+        return;
+      }
+      if (!yieldsBoolean(returnType) || readsAsQuestion(name)) return;
+      context.report({
+        node: member,
+        message: `Repository method ${name} answers with a boolean, so its name should read like a yes-or-no question, so is, has or exists must come first. Rename it, for example isPaused, hasComments or existsForTask; names opening with delete or insert, such as deleteById or insert, which say whether they wrote, are exempt.`,
+      });
+    }
+
+    return {
+      Program(program) {
+        bindings = collectImportBindings(program);
+      },
+      TSInterfaceDeclaration(node) {
+        const genericNames = listTypeParameterNames(node);
+        for (const signature of node.body.body) {
+          if (signature.type !== "TSMethodSignature") continue;
+          inspectSignature(
+            signature,
+            signature.returnType?.typeAnnotation,
+            genericNames,
+          );
+        }
+      },
+      MethodDefinition(node) {
+        if (node.kind === "constructor" || isHiddenMember(node)) return;
+        inspectSignature(
+          node,
+          node.value.returnType?.typeAnnotation,
+          listTypeParameterNames(findOwningClassDeclaration(node)),
+        );
+      },
+    };
+  },
+};
+
+const repositorySuffixes = ["repository.ts", "repository.port.ts"];
+
+function endsPathWith(filename) {
+  const path = toPosix(filename);
+  return (suffix) => path.endsWith(suffix);
+}
+
+function findOwningClassDeclaration(node) {
+  let current = node.parent;
+  while (current && current.type !== "ClassDeclaration") {
+    current = current.parent;
+  }
+  return current;
+}
+
+function isHiddenMember(node) {
+  return node.accessibility === "private" || node.accessibility === "protected";
+}
+
+function listTypeParameterNames(owner) {
+  const params = owner?.typeParameters?.params ?? [];
+  return new Set(params.map((param) => param.name.name));
+}
+
+function readMemberName(member) {
+  if (member.computed || member.key.type !== "Identifier") return "<computed>";
+  return member.key.name;
+}
+
+function returnsDomainShape(type, scope) {
+  switch (type.type) {
+    case "TSVoidKeyword":
+    case "TSNeverKeyword":
+    case "TSBooleanKeyword":
+    case "TSNullKeyword":
+    case "TSUndefinedKeyword":
+      return true;
+    case "TSArrayType":
+      return returnsDomainShape(type.elementType, scope);
+    case "TSParenthesizedType":
+      return returnsDomainShape(type.typeAnnotation, scope);
+    case "TSUnionType":
+      return type.types.every((member) => returnsDomainShape(member, scope));
+    case "TSTypeReference":
+      return referencesDomainShape(type, scope);
+    default:
+      return false;
+  }
+}
+
+function referencesDomainShape(reference, scope) {
+  if (reference.typeName.type !== "Identifier") return false;
+  const name = reference.typeName.name;
+  if (isEntityWrapper(name)) {
+    const inner = reference.typeArguments?.params[0];
+    return inner === undefined || returnsDomainShape(inner, scope);
+  }
+  if (scope.genericNames.has(name)) return true;
+  return isImportedFromDomainModule(scope.bindings.get(name));
+}
+
+function isEntityWrapper(name) {
+  return ["Promise", "Array", "ReadonlyArray", "Paginated"].includes(name);
+}
+
+function isImportedFromDomainModule(binding) {
+  if (!binding || binding.form === "namespace") return false;
+  return [".aggregate", ".entity"].some((ending) =>
+    binding.source.endsWith(ending),
+  );
+}
+
+function yieldsBoolean(type) {
+  let current = type;
+  for (;;) {
+    if (current.type === "TSParenthesizedType") {
+      current = current.typeAnnotation;
+    } else if (isFilledPromise(current)) {
+      current = current.typeArguments.params[0];
+    } else {
+      return current.type === "TSBooleanKeyword";
+    }
+  }
+}
+
+function isFilledPromise(type) {
+  return (
+    type.type === "TSTypeReference" &&
+    type.typeName.type === "Identifier" &&
+    type.typeName.name === "Promise" &&
+    (type.typeArguments?.params.length ?? 0) > 0
+  );
+}
+
+function readsAsQuestion(name) {
+  return ["is", "has", "exists", "delete", "insert"].some((prefix) =>
+    startsWithWord(name, prefix),
+  );
+}
+
+function startsWithWord(name, prefix) {
+  if (!name.startsWith(prefix)) return false;
+  const next = name[prefix.length];
+  if (next === undefined) return true;
+  return (next >= "A" && next <= "Z") || (next >= "0" && next <= "9");
+}

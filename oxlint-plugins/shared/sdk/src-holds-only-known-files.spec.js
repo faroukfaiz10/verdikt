@@ -1,0 +1,69 @@
+import { suite } from "../../kit/cases.js";
+import { inSdk } from "./sdk-sandbox.js";
+import { srcHoldsOnlyKnownFiles as rule } from "./src-holds-only-known-files.js";
+
+const source = "export const hostPortRequest = 1;";
+const says = {
+  subfolder: /sits in a subfolder of `packages\/sdk\/src`/,
+  unknown: /is not a file `packages\/sdk\/src` accepts/,
+};
+
+suite(rule, {
+  accepts: [
+    ...[
+      "index.ts",
+      "electron-bridge.ts",
+      "electron-client.ts",
+      "exception-codes.ts",
+      "terminal-channel.ts",
+      "terminal-channel.spec.ts",
+      "uuid-v7.ts",
+      "uuid-v7.spec.ts",
+      "task-title.ts",
+      "task-title.spec.ts",
+      "paste-safety.ts",
+      "paste-safety.spec.ts",
+      "system.contract.ts",
+      "feature-flags.contract.ts",
+      "electron-client.spec.ts",
+      "index.spec.ts",
+      "system.contract.spec.ts",
+    ].map((fileName) => ({
+      title: `the sdk file ${fileName}`,
+      file: inSdk(fileName),
+      source,
+    })),
+    {
+      title: "a file of another package",
+      file: "/work/verdikt/packages/host/src/rpc/host.router.ts",
+      source,
+    },
+    {
+      title: "a file of the sdk outside src",
+      file: "/work/verdikt/packages/sdk/vitest.config.ts",
+      source,
+    },
+  ],
+  rejects: [
+    {
+      title: "a file in a subfolder",
+      file: inSdk("contracts/system.contract.ts"),
+      source,
+      problems: [{ says: says.subfolder, line: 1, column: 1 }],
+    },
+    ...[
+      "helpers.ts",
+      "system.schema.ts",
+      "System.contract.ts",
+      "system.contract.tsx",
+      "helpers.spec.ts",
+      "electron-client.test.ts",
+      ".contract.ts",
+    ].map((fileName) => ({
+      title: `the unknown file ${fileName}`,
+      file: inSdk(fileName),
+      source,
+      problems: [{ says: says.unknown }],
+    })),
+  ],
+});

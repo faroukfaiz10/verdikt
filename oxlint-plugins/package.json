@@ -1,0 +1,20 @@
+{
+  "name": "@repo/oxlint-plugins",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "type": "module",
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "10.13.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "cd .. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c oxlint-plugins/.oxlintrc.json oxlint-plugins"
+  }
+}

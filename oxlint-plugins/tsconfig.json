@@ -1,0 +1,15 @@
+{
+  "extends": "@repo/typescript-config/base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": true,
+    // oxlint publishes no type for the AST and the context its JS plugins receive: they are internal to oxlint/plugins-dev. A node or a context that a rule takes is therefore untyped, and noImplicitAny would ask for a type that does not exist.
+    "noImplicitAny": false,
+    "noEmit": true
+  },
+  "include": ["**/*.js"]
+}

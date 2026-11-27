@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["./node.json"],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": ["**/node_modules/**"],
+  "overrides": [
+    // The globs of an override are read from the folder of this config, so they start with **/. A script of scripts/ runs once, by hand, outside the host, where ProcessService does not exist.
+    {
+      "files": ["**/scripts/**"],
+      "rules": {
+        "node/no-sync": "off",
+        "verdikt-style/only-process-adapters-signal": "off",
+        "verdikt-style/only-process-adapters-spawn": "off"
+      }
+    }
+  ]
+}

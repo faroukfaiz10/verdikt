@@ -1,0 +1,44 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["./node.json"],
+  "jsPlugins": [
+    "../../oxlint-plugins/back/cqrs/index.js",
+    "../../oxlint-plugins/back/hexagonal/index.js",
+    "../../oxlint-plugins/back/nest/index.js"
+  ],
+  "rules": {
+    "typescript/no-extraneous-class": "off",
+
+    "verdikt-cqrs/bus-result-is-inferred": "error",
+    "verdikt-cqrs/handler-is-a-provider": "error",
+    "verdikt-cqrs/handler-matches-its-message": "error",
+    "verdikt-cqrs/message-extends-typed-base": "error",
+    "verdikt-cqrs/message-props-are-required": "error",
+
+    "verdikt-hexagonal/adapter-implements-its-port": "error",
+    "verdikt-hexagonal/client-wraps-an-outside-dependency": "error",
+    "verdikt-hexagonal/only-wiring-imports-concrete-adapters": "error",
+    "verdikt-hexagonal/port-declares-an-injection-token": "error",
+    "verdikt-hexagonal/real-adapter-has-a-fake": "error",
+
+    "verdikt-nest/no-more-than-two-positional-params": "error",
+    "verdikt-nest/module-exports-service-only": "error",
+    "verdikt-nest/no-module-ref-in-factory": "error",
+    "verdikt-nest/no-type-only-di-param": "error",
+    "verdikt-nest/request-dto-stays-at-the-http-edge": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.dto.ts"],
+      "rules": {
+        "typescript/explicit-member-accessibility": "off"
+      }
+    },
+    {
+      "files": ["**/*.middleware.ts"],
+      "rules": {
+        "verdikt-nest/no-more-than-two-positional-params": "off"
+      }
+    }
+  ]
+}

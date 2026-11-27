@@ -1,0 +1,166 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "plugins": ["import", "oxc", "promise", "typescript", "unicorn", "vitest"],
+  "jsPlugins": [
+    "../../oxlint-plugins/shared/eslint-core/index.js",
+    "../../oxlint-plugins/shared/style/index.js"
+  ],
+  "env": {
+    "builtin": true,
+    "es2024": true
+  },
+  "options": {
+    "typeAware": true
+  },
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "complexity": ["error", { "max": 20 }],
+    "dot-notation": "error",
+    "eqeqeq": "error",
+    "max-lines": [
+      "error",
+      { "max": 500, "skipBlankLines": false, "skipComments": false }
+    ],
+    "no-shadow": "error",
+    "no-underscore-dangle": "error",
+    "no-useless-concat": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "preserve-caught-error": "error",
+
+    "import/no-cycle": [
+      "error",
+      { "ignoreExternal": true, "maxDepth": 2147483647 }
+    ],
+    "import/no-default-export": "error",
+    "import/no-duplicates": "error",
+    "import/no-named-as-default": "error",
+    "import/no-unassigned-import": "error",
+
+    "promise/always-return": ["error", { "ignoreLastCallback": true }],
+
+    "typescript/await-thenable": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/consistent-return": "error",
+    "typescript/consistent-type-assertions": [
+      "error",
+      { "assertionStyle": "never" }
+    ],
+    "typescript/no-base-to-string": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          {
+            "from": "package",
+            "package": "node:test",
+            "name": [
+              "after",
+              "afterEach",
+              "before",
+              "beforeEach",
+              "describe",
+              "it",
+              "suite",
+              "test"
+            ]
+          }
+        ]
+      }
+    ],
+    "typescript/no-misused-promises": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-redundant-type-constituents": "error",
+    "typescript/no-unnecessary-boolean-literal-compare": "error",
+    "typescript/no-unnecessary-template-expression": "error",
+    "typescript/no-unnecessary-type-arguments": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unnecessary-type-conversion": "error",
+    "typescript/no-unnecessary-type-parameters": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/prefer-optional-chain": "error",
+    "typescript/strict-boolean-expressions": [
+      "error",
+      {
+        "allowAny": true,
+        "allowNullableBoolean": true,
+        "allowNullableEnum": true,
+        "allowNullableNumber": true,
+        "allowNullableObject": true,
+        "allowNullableString": true,
+        "allowNumber": true,
+        "allowString": true
+      }
+    ],
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/unbound-method": "error",
+
+    "unicorn/consistent-function-scoping": "error",
+    "unicorn/filename-case": ["error", { "case": "kebabCase" }],
+    "unicorn/no-array-fill-with-reference-type": "error",
+    "unicorn/no-array-reverse": "error",
+    "unicorn/no-array-sort": "error",
+    "unicorn/no-new-array": "error",
+    "unicorn/no-useless-fallback-in-spread": "error",
+    "unicorn/no-useless-length-check": "error",
+
+    "vitest/consistent-test-it": ["error", { "fn": "it" }],
+    "vitest/no-conditional-expect": "error",
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/require-to-throw-message": "error",
+
+    "eslint-core/require-atomic-updates": "error",
+    "verdikt-style/no-comments": "error",
+    "verdikt-style/no-static-beside-instance-members": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.spec.ts",
+        "**/*.spec.tsx",
+        "**/*.spec.mts",
+        "**/*.spec.js",
+        "**/*.spec.mjs",
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "e2e/**",
+        "test/**"
+      ],
+      "rules": {
+        "max-lines": [
+          "error",
+          { "max": 1000, "skipBlankLines": false, "skipComments": false }
+        ],
+        "typescript/consistent-type-assertions": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-type-assertion": "off"
+      }
+    },
+    // Vite, Vitest, Playwright, tsdown, lint-staged and size-limit read their config from the module's default export.
+    {
+      "files": [
+        "**/.size-limit.ts",
+        "**/lint-staged.config.mts",
+        "**/playwright.config.ts",
+        "**/tsdown.config.ts",
+        "**/vite.config.ts",
+        "**/vitest.config.ts"
+      ],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    }
+  ]
+}

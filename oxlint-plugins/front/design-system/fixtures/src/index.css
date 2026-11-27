@@ -1,0 +1,85 @@
+@layer components {
+  .text-mono,
+  .text-mono-bold {
+    @apply font-mono;
+  }
+
+  .text-tally,
+  .text-metric {
+    @apply font-sans tabular-nums;
+  }
+
+  .text-body-muted {
+    @apply text-muted-foreground font-sans;
+  }
+  .text-fine {
+    @apply text-muted-foreground font-sans;
+  }
+  .text-overline {
+    @apply uppercase text-muted-foreground font-sans;
+  }
+
+  .text-display,
+  .text-section,
+  .text-heading,
+  .text-intro,
+  .text-intro-bold,
+  .text-body,
+  .text-label {
+    @apply font-sans;
+  }
+}
+
+@theme inline {
+  --text-display: var(--text-4xl);
+  --text-section: var(--text-2xl);
+  --text-heading: var(--text-lg);
+  --text-intro: var(--text-base);
+  --text-intro-bold: var(--text-base);
+  --text-body: var(--text-sm);
+  --text-body-muted: var(--text-sm);
+  --text-fine: var(--text-xs);
+  --text-overline: var(--text-xs);
+  --text-tally: var(--text-sm);
+  --text-label: var(--text-sm);
+  --text-mono: var(--text-sm);
+  --text-mono-bold: var(--text-sm);
+  --text-metric: var(--text-3xl);
+  --text-display--line-height: var(--leading-tight);
+  --text-section--line-height: var(--leading-relaxed);
+  --text-heading--line-height: var(--leading-normal);
+  --text-intro--line-height: var(--leading-relaxed);
+  --text-intro-bold--line-height: var(--leading-relaxed);
+  --text-body--line-height: calc(var(--spacing) * 5);
+  --text-body-muted--line-height: calc(var(--spacing) * 5);
+  --text-fine--line-height: calc(var(--spacing) * 4);
+  --text-overline--line-height: var(--leading-tight);
+  --text-tally--line-height: calc(var(--spacing) * 5);
+  --text-label--line-height: var(--leading-normal);
+  --text-mono--line-height: var(--leading-tight);
+  --text-mono-bold--line-height: var(--leading-tight);
+  --text-metric--line-height: var(--text-3xl--line-height);
+
+  --text-display--letter-spacing: var(--tracking-tight);
+  --text-overline--letter-spacing: var(--tracking-wide);
+  --text-mono--letter-spacing: var(--tracking-tight);
+  --text-mono-bold--letter-spacing: var(--tracking-tight);
+  --text-metric--letter-spacing: var(--tracking-tight);
+
+  --text-display--font-weight: var(--font-weight-semibold);
+  --text-section--font-weight: var(--font-weight-semibold);
+  --text-heading--font-weight: var(--font-weight-semibold);
+  --text-intro--font-weight: var(--font-weight-normal);
+  --text-intro-bold--font-weight: var(--font-weight-semibold);
+  --text-body--font-weight: var(--font-weight-normal);
+  --text-body-muted--font-weight: var(--font-weight-normal);
+  --text-fine--font-weight: var(--font-weight-normal);
+  --text-overline--font-weight: var(--font-weight-normal);
+  --text-tally--font-weight: var(--font-weight-semibold);
+  --text-label--font-weight: var(--font-weight-medium);
+  --text-mono--font-weight: var(--font-weight-normal);
+  --text-mono-bold--font-weight: var(--font-weight-semibold);
+  --text-metric--font-weight: var(--font-weight-semibold);
+
+  --color-surface: var(--background);
+}

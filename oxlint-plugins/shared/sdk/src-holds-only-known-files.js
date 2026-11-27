@@ -1,0 +1,48 @@
+import { reportOnWholeFile } from "../../kit/plugin.js";
+import { locateInSdkSource, readContractName } from "./sdk-file.js";
+
+const fixedFiles = new Set([
+  "index.ts",
+  "electron-bridge.ts",
+  "electron-client.ts",
+  "exception-codes.ts",
+  "terminal-channel.ts",
+  "uuid-v7.ts",
+  "task-title.ts",
+  "paste-safety.ts",
+]);
+const specEnding = ".spec.ts";
+
+export const srcHoldsOnlyKnownFiles = {
+  id: "src-holds-only-known-files",
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Restrict packages/sdk/src to contracts, index.ts, the Electron bridge and client, the exception codes, the terminal channel, the UUIDv7 minter, the task title rule, the paste safety rule, and their specs, with no subfolder.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return reportOnWholeFile(
+      context,
+      describeUnknownFile(locateInSdkSource(context.filename)),
+    );
+  },
+};
+
+function describeUnknownFile(place) {
+  if (place === null) return null;
+  if (place.folders.length > 0) {
+    return `\`${[...place.folders, place.fileName].join("/")}\` sits in a subfolder of \`packages/sdk/src\`, which stays flat so the whole host contract reads at a glance. Move it to \`src/\` as a \`<module>.contract.ts\`, or out of the sdk if it is not part of the contract or the Electron client.`;
+  }
+  if (isKnownFile(place.fileName)) return null;
+  return `\`${place.fileName}\` is not a file \`packages/sdk/src\` accepts: only \`<module>.contract.ts\`, \`index.ts\`, \`electron-bridge.ts\`, \`electron-client.ts\`, \`exception-codes.ts\`, \`terminal-channel.ts\`, \`uuid-v7.ts\`, \`task-title.ts\` and a \`*.spec.ts\` beside one of them, because everything here ships to the UI bundle. Fold it into one of those files or move it out of the sdk.`;
+}
+
+function isKnownFile(fileName) {
+  const tested = fileName.endsWith(specEnding)
+    ? `${fileName.slice(0, -specEnding.length)}.ts`
+    : fileName;
+  return fixedFiles.has(tested) || readContractName(tested) !== null;
+}

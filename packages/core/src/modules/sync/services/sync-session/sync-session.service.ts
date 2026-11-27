@@ -110,14 +110,14 @@ export class SyncSessionService {
       : this.soloSnapshot();
   }
 
-  public async soloSnapshot(): Promise<SyncSnapshot> {
+  private async soloSnapshot(): Promise<SyncSnapshot> {
     return {
       mode: "solo",
       identity: await this.preferences.localIdentity(this.clock.now()),
     };
   }
 
-  public async organisationSnapshot(): Promise<SyncSnapshot> {
+  private async organisationSnapshot(): Promise<SyncSnapshot> {
     return { mode: "organisation", identity: await this.memberIdentity() };
   }
 
@@ -130,21 +130,9 @@ export class SyncSessionService {
       : { ok: false, failure: "detached" };
   }
 
-  public pushSolo(batch: PushBatch): Promise<SyncAnswer<SyncPushed>> {
-    return Promise.resolve({
-      ok: true,
-      value: {
-        lastMutationId: batch.mutations.at(-1)?.id ?? 0,
-        results: batch.mutations.map(({ id }) => ({
-          id,
-          outcome: "applied",
-          code: null,
-        })),
-      },
-    });
-  }
-
-  public async pushToServer(batch: PushBatch): Promise<SyncAnswer<SyncPushed>> {
+  private async pushToServer(
+    batch: PushBatch,
+  ): Promise<SyncAnswer<SyncPushed>> {
     try {
       const answer = await this.server.pushMutations(batch);
       return answer.kind === "out-of-order"
@@ -177,14 +165,14 @@ export class SyncSessionService {
       : { ok: false, failure: "detached" };
   }
 
-  public pullSolo(window: PullWindow): Promise<SyncAnswer<PullResult>> {
+  private pullSolo(window: PullWindow): Promise<SyncAnswer<PullResult>> {
     return Promise.resolve({
       ok: true,
       value: { changes: [], cursor: window.after, reached: 0, more: false },
     });
   }
 
-  public async pullFromServer(
+  private async pullFromServer(
     window: PullWindow,
   ): Promise<SyncAnswer<PullResult>> {
     return attempt(() => this.server.pullChanges(window));
@@ -199,11 +187,7 @@ export class SyncSessionService {
       : DETACHED;
   }
 
-  public putDocumentSolo(): Promise<SyncAnswer<boolean>> {
-    return Promise.resolve({ ok: true, value: true });
-  }
-
-  public putDocumentToServer(
+  private putDocumentToServer(
     upload: DocumentUpload,
   ): Promise<SyncAnswer<boolean>> {
     return attempt(() => this.server.putDocument(upload));
@@ -221,11 +205,11 @@ export class SyncSessionService {
       : DETACHED;
   }
 
-  public documentsSolo(): Promise<SyncAnswer<ServerDocument[]>> {
+  private documentsSolo(): Promise<SyncAnswer<ServerDocument[]>> {
     return Promise.resolve({ ok: true, value: [] });
   }
 
-  public documentsFromServer(
+  private documentsFromServer(
     taskId: string,
   ): Promise<SyncAnswer<ServerDocument[]>> {
     return attempt(() => this.server.listDocuments(taskId));
@@ -243,11 +227,11 @@ export class SyncSessionService {
       : DETACHED;
   }
 
-  public readDocumentSolo(): Promise<SyncAnswer<DocumentContent | null>> {
+  private readDocumentSolo(): Promise<SyncAnswer<DocumentContent | null>> {
     return Promise.resolve({ ok: true, value: null });
   }
 
-  public readDocumentFromServer(
+  private readDocumentFromServer(
     id: string,
   ): Promise<SyncAnswer<DocumentContent | null>> {
     return attempt(() => this.server.readDocument(id));

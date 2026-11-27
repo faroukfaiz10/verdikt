@@ -29,8 +29,6 @@ import type {
 } from "@repo/core/modules/server/server.service";
 import { FakeSyncAdapter } from "@repo/core/modules/sync/adapters/sync/fake-sync.adapter";
 import type { FakeSyncScriptInput } from "@repo/core/modules/sync/adapters/sync/fake-sync.schema";
-import { NoServerSyncAdapter } from "@repo/core/modules/sync/adapters/sync/no-server-sync.adapter";
-import { ServerSyncAdapter } from "@repo/core/modules/sync/adapters/sync/server-sync.adapter";
 import { SessionSelectedSyncAdapter } from "@repo/core/modules/sync/adapters/sync/session-selected-sync.adapter";
 import type {
   SyncPort,
@@ -172,17 +170,6 @@ const BATCH: PushBatch = {
 };
 
 const PUSH: SyncPushInput = { identity: MEMBER, batch: BATCH };
-
-const APPLIED = {
-  ok: true,
-  value: {
-    lastMutationId: 8,
-    results: [
-      { id: 7, outcome: "applied", code: null },
-      { id: 8, outcome: "applied", code: null },
-    ],
-  },
-};
 
 const UPLOAD: FakeSyncScriptInput = {
   upload: {
@@ -590,95 +577,6 @@ describe.each([
     await expect(
       create({ ...CONNECTED, disconnectsOnRead: true }).organisation(),
     ).resolves.toEqual({ mode: "organisation", identity: null });
-  });
-});
-
-describe("ServerSyncAdapter", () => {
-  it("never plays an upload, even when a test script asks for one", async () => {
-    await writeFile(scriptFile, JSON.stringify(UPLOAD));
-
-    await expect(
-      new ServerSyncAdapter(sessionOf(CONNECTED)).status(),
-    ).resolves.toEqual({
-      connected: true,
-      link: "reachable",
-      compatible: true,
-      played: null,
-    });
-  });
-
-  it("shares with the organisation the server names, and hands its answer back", async () => {
-    const sync = new ServerSyncAdapter(sessionOf(CONNECTED));
-
-    await expect(sync.mode()).resolves.toBe("organisation");
-    await expect(sync.organisation()).resolves.toEqual({
-      mode: "organisation",
-      identity: MEMBER,
-    });
-    await expect(sync.push(PUSH)).resolves.toEqual(APPLIED);
-    await expect(
-      sync.putDocument({ identity: LOCAL, upload: UPLOADED }),
-    ).resolves.toEqual({ ok: true, value: true });
-    await expect(
-      sync.documents({ identity: LOCAL, taskId: TASK_ID }),
-    ).resolves.toEqual({ ok: true, value: [SERVER_DOCUMENT] });
-  });
-});
-
-describe("NoServerSyncAdapter", () => {
-  it("runs solo under the local identity, and answers every mutation applied, the Mac being the only copy", async () => {
-    const sync = new NoServerSyncAdapter(
-      sessionOf({ ...CONNECTED, session: false }),
-    );
-
-    await expect(sync.mode()).resolves.toBe("solo");
-    await expect(sync.organisation()).resolves.toEqual({
-      mode: "solo",
-      identity: LOCAL,
-    });
-    await expect(sync.push(PUSH)).resolves.toEqual(APPLIED);
-  });
-
-  it("pulls nothing and never pokes, the Mac being the only copy", async () => {
-    const seqs: number[] = [];
-    const sync = new NoServerSyncAdapter(
-      sessionOf({ ...CONNECTED, pull: () => Promise.resolve(CHANGED) }),
-    );
-
-    await expect(
-      sync.pull({ identity: LOCAL, window: { after: 3, limit: 10 } }),
-    ).resolves.toEqual({
-      ok: true,
-      value: { changes: [], cursor: 3, reached: 0, more: false },
-    });
-    sync
-      .watch({ poke: (seq) => seqs.push(seq), closed: () => undefined })
-      .close();
-    expect(seqs).toEqual([]);
-  });
-
-  it("keeps every document on the Mac, the Mac being the only copy", async () => {
-    const uploads: DocumentUpload[] = [];
-    const sync = new NoServerSyncAdapter(
-      sessionOf({
-        ...CONNECTED,
-        put: (upload) => {
-          uploads.push(upload);
-          return Promise.resolve(true);
-        },
-      }),
-    );
-
-    await expect(
-      sync.putDocument({ identity: LOCAL, upload: UPLOADED }),
-    ).resolves.toEqual({ ok: true, value: true });
-    await expect(
-      sync.documents({ identity: LOCAL, taskId: TASK_ID }),
-    ).resolves.toEqual({ ok: true, value: [] });
-    await expect(
-      sync.readDocument({ identity: LOCAL, id: SERVER_DOCUMENT.id }),
-    ).resolves.toEqual({ ok: true, value: null });
-    expect(uploads).toEqual([]);
   });
 });
 

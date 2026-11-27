@@ -54,7 +54,7 @@ export async function openBoard(page: Page): Promise<void> {
   await boardEntry(page).click();
   await expect(page).toHaveURL(isBoardPath);
   await expect(myColumn(page)).toBeVisible();
-  await expect(myColumn(page).getByRole("link").first()).toBeVisible();
+  await expect(boardCards(page).first()).toBeVisible();
 }
 
 function colleagueCard(page: Page): Locator {

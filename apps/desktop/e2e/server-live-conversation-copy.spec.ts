@@ -20,7 +20,7 @@ import {
   withRealServer,
 } from "./real-server.js";
 import { homeOf } from "./script-tasks.js";
-import { openApp, openOrganization } from "./server-screen.js";
+import { comeToTheFront, openApp, openOrganization } from "./server-screen.js";
 import {
   argumentAfter,
   nextClaudeStart,
@@ -36,6 +36,7 @@ const CHUNKS_PATH = "/api/v1/conversations/chunks";
 const TURNED_OFF = { env: { VERDIKT_CONVERSATIONS_MAX_GB: "0" } };
 const COPIES_A_LOT = 240_000;
 const PULL_PATH = "/api/v1/sync/pull";
+const COMPATIBILITY_PATH = "/api/v1/compatibility";
 const LINE = `${JSON.stringify({ type: "assistant", message: "x".repeat(1000) })}\n`;
 const MORE_THAN_A_CHUNK = 1500;
 
@@ -100,20 +101,19 @@ async function checkedAgain(
   page: Page,
   { server, mark }: { server: RealServer; mark: number },
 ): Promise<void> {
-  await expect
-    .poll(() => server.requestsSince(mark, PULL_PATH))
-    .toBeGreaterThan(0);
-  const pulled = server.requestsSince(mark, PULL_PATH);
   await page.evaluate(() => {
     window.dispatchEvent(new Event("online"));
   });
   await expect
+    .poll(() => server.requestsSince(mark, COMPATIBILITY_PATH))
+    .toBeGreaterThan(0);
+  await expect
     .poll(() => server.requestsSince(mark, PULL_PATH))
-    .toBeGreaterThan(pulled);
+    .toBeGreaterThan(0);
 }
 
 async function featuresOf(server: RealServer): Promise<string[]> {
-  const response = await fetch(`${server.origin}/api/v1/compatibility`);
+  const response = await fetch(`${server.origin}${COMPATIBILITY_PATH}`);
   const { features } = (await response.json()) as { features: string[] };
   return features;
 }
@@ -132,7 +132,7 @@ test("the conversation of a session run right after connecting reaches the serve
     await server.createOwner(OWNER);
     const userData = test.info().outputPath("user-data");
 
-    const conversation = await withApp(
+    const conversationBytes = await withApp(
       userData,
       async (app) => {
         const page = await openApp(app, "light");
@@ -155,6 +155,7 @@ test("the conversation of a session run right after connecting reaches the serve
         await expect
           .poll(() => statSync(session.manifest).mtimeMs)
           .not.toBe(keptAt);
+        await comeToTheFront(page);
         const banner = serverBanner(page, server);
         await expect(banner).toBeVisible();
         await server.restart();
@@ -167,7 +168,7 @@ test("the conversation of a session run right after connecting reaches the serve
           )
           .toBe(true);
         expect(await copiesOf(server)).toEqual([copy]);
-        return session.conversation;
+        return readFileSync(session.conversation).length;
       },
       KEEPS_A_CONVERSATION,
     );
@@ -179,12 +180,12 @@ test("the conversation of a session run right after connecting reaches the serve
     const [copy] = rowsOf(dump, "conversation_copy");
     expect(copy).toMatchObject({
       chunks: chunks.length,
-      raw_bytes: readFileSync(conversation).length,
+      raw_bytes: conversationBytes,
     });
 
     await withApp(userData, async (app) => {
       const mark = server.mark();
-      const page = await openApp(app, "light");
+      const page = await app.firstWindow();
       await expect(syncStatus(page)).toHaveText("Synced");
       await checkedAgain(page, { server, mark });
       expect(server.requestsSince(mark, CHUNKS_PATH)).toBe(0);

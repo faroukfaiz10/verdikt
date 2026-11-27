@@ -143,6 +143,54 @@ it("offers Turn on for a task left on whose launch is stopped, and Turn off whil
   expect(turnOf(undefined)).toBe("Turn off");
 });
 
+it("offers Turn off next to Turn on for a task left on, so its teardown can still run", () => {
+  const actions = rowActions(
+    { kind: "task", task: task() },
+    { ...BLOCKED, runningOf: () => "stopped" },
+  );
+
+  expect(actions.slice(0, 2)).toEqual([
+    {
+      id: "turn",
+      label: "Turn on",
+      shortcut: null,
+      disabled: true,
+      detail: null,
+    },
+    {
+      id: "turn-off",
+      label: "Turn off",
+      shortcut: null,
+      disabled: false,
+      detail: null,
+    },
+  ]);
+  expect(
+    labels(
+      rowActions(
+        { kind: "task", task: task({ state: "off" }) },
+        { ...READY, runningOf: () => "stopped" },
+      ),
+    ),
+  ).toEqual(["Turn on", "Pin", "Rename", "Mark as unread", "Archive"]);
+});
+
+it("offers Turn off, not Turn on, for a task whose worktree is being created", () => {
+  expect(
+    labels(
+      rowActions(
+        {
+          kind: "task",
+          task: task({
+            worktree: { status: "creating", path: null, failure: null },
+          }),
+        },
+        { ...READY, runningOf: () => "stopped" },
+      ),
+    ),
+  ).toEqual(["Turn off", "Pin", "Rename", "Mark as unread"]);
+});
+
 it("offers a session Turn off, Rename, Mark as unread then Archive session, and no Pin, even in a pinned task", () => {
   expect(
     labels(

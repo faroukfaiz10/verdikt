@@ -3,7 +3,7 @@ import type { ShortcutId } from "@repo/sdk/electron-bridge";
 
 import { readSessionStatus } from "~/hooks/use-session-statuses";
 import { readTaskRunning } from "~/hooks/use-task-running";
-import { readsOff } from "~/lib/missing-worktree";
+import { leftOn, readsOff } from "~/lib/missing-worktree";
 import type { OpenInMenu } from "~/lib/open-in-menu";
 
 export type RowTarget =
@@ -14,6 +14,7 @@ export type RowActionId =
   | "open-in"
   | "open-in-finder"
   | "turn"
+  | "turn-off"
   | "pin"
   | "rename"
   | "mark-unread"
@@ -77,6 +78,27 @@ export function sessionToMark(
   return target.kind === "session"
     ? target.session
     : currentSession(target.task, shownSessionId);
+}
+
+function turnOffLeftOnActions(
+  target: RowTarget,
+  context: RowContext,
+): RowAction[] {
+  if (
+    target.kind !== "task" ||
+    !leftOn(target.task, context.runningOf(target.task.id))
+  ) {
+    return [];
+  }
+  return [
+    {
+      id: "turn-off",
+      label: "Turn off",
+      shortcut: null,
+      disabled: false,
+      detail: null,
+    },
+  ];
 }
 
 function turnAction(target: RowTarget, context: RowContext): RowAction {
@@ -188,6 +210,7 @@ export function rowActions(
 ): RowAction[] {
   const shared: RowAction[] = [
     turnAction(target, context),
+    ...turnOffLeftOnActions(target, context),
     ...pinActions(target),
     {
       id: "rename",

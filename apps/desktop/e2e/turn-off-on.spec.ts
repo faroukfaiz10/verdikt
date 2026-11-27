@@ -343,6 +343,45 @@ test("a teardown.sh changed since it was trusted asks again with its diff", asyn
   );
 });
 
+test("a task left on across a relaunch reads off, and Turn off from its menu runs teardown", async () => {
+  const platform = keep(
+    repoWithScripts({ launch: LAUNCH, teardown: TEARDOWN }),
+  );
+  const userData = test.info().outputPath("user-data");
+  const testHome = prepareTestHome();
+  home = testHome;
+  let worktree = "";
+  await withApp(
+    userData,
+    async (app) => {
+      const page = await app.firstWindow();
+      ({ worktree } = await startTask(app, page, platform));
+      await expect(taskShell(page)).toBeVisible();
+    },
+    { home: testHome },
+  );
+
+  await withApp(
+    userData,
+    async (app) => {
+      const page = await app.firstWindow();
+      const row = taskRow(page, `${TASK}, off`);
+      await row.click({ button: "right" });
+      await page
+        .getByRole("menu")
+        .getByRole("menuitem", { name: "Turn off", exact: true })
+        .click();
+      await trustDialog(page)
+        .getByRole("button", { name: /Trust and run/u })
+        .click();
+
+      await expect.poll(() => marker(worktree, "torn-down")).not.toBeNull();
+      await expect(row).toHaveAttribute("data-off", "true");
+    },
+    { home: testHome },
+  );
+});
+
 test("Turn off during a launch that loops stops it, then runs teardown", async () => {
   const platform = keep(repoWithScripts({ launch: LOOPS, teardown: TEARDOWN }));
   await withApp(test.info().outputPath("user-data"), async (app) => {

@@ -18,6 +18,7 @@ const ICONS: Record<RowActionId, LucideIcon> = {
   "open-in": SquareArrowOutUpRight,
   "open-in-finder": openInIcon("finder"),
   turn: Power,
+  "turn-off": Power,
   pin: Pin,
   rename: Pencil,
   "mark-unread": CircleDot,

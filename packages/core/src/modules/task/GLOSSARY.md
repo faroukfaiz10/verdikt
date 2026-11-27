@@ -32,6 +32,10 @@ _Avoid_: status, power
 The change of a task from on to off, or from off to on.
 _Avoid_: toggle
 
+**Left on**:
+A task whose state is on but that runs nothing and whose `launch` has not passed since the app opened, as every task on across a relaunch (ADR-0114). Its menus offer Turn on, which runs `launch` again, and Turn off, which runs `teardown` (ADR-0121).
+_Avoid_: stale task, zombie task, dead task
+
 **Archived**:
 A task the user put away at a date, which stays off, with its sessions off, until the user restores it, which the archive module calls a [Restore](../archive/GLOSSARY.md) (ADR-0089, ADR-0090, ADR-0091).
 _Avoid_: deleted, closed, hidden, done

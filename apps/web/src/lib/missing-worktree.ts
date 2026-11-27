@@ -11,6 +11,8 @@ import { messageOf } from "~/lib/messages";
 
 export type MissingPresence = WorktreePresence & { kind: "missing" };
 
+type ReadTask = Pick<Task, "state" | "worktree">;
+
 export type RestoreChoice = {
   branch: RestoreWorktreeInput["branch"];
   label: string;
@@ -53,10 +55,20 @@ export function isMissing(
 }
 
 export function readsOff(
-  task: Pick<Task, "state">,
+  task: ReadTask,
   running: TaskRunning | undefined,
 ): boolean {
-  return task.state === "off" || running === "stopped";
+  if (task.state === "off") {
+    return true;
+  }
+  return task.worktree?.status !== "creating" && running === "stopped";
+}
+
+export function leftOn(
+  task: ReadTask,
+  running: TaskRunning | undefined,
+): boolean {
+  return task.state === "on" && readsOff(task, running);
 }
 
 export function showsOff(

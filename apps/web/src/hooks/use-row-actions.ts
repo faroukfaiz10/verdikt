@@ -110,6 +110,9 @@ export function useRunRowAction<Renamed>({
       case "turn":
         turn(target);
         return;
+      case "turn-off":
+        turnTask({ taskId: target.task.id, state: "off" });
+        return;
       case "pin":
         pin(target);
         return;

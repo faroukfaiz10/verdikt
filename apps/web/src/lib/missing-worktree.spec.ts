@@ -4,7 +4,9 @@ import { expect, it } from "vitest";
 import {
   asksAgain,
   isMissing,
+  leftOn,
   type MissingPresence,
+  readsOff,
   replayedBranch,
   restoreChoiceOf,
   showsOff,
@@ -78,6 +80,41 @@ it("shows a task off when it is off or its worktree is missing", () => {
   expect(showsOff({ state: "off" }, false)).toBe(true);
   expect(showsOff({ state: "on" }, true)).toBe(true);
   expect(showsOff({ state: "on" }, false)).toBe(false);
+});
+
+const CREATING = {
+  status: "creating",
+  path: null,
+  failure: null,
+} as const;
+const READY_WORKTREE = { ...CREATING, status: "ready" } as const;
+
+it("reads a task off when it is off, or on with its launch stopped", () => {
+  expect(readsOff({ state: "off", worktree: null }, undefined)).toBe(true);
+  expect(readsOff({ state: "on", worktree: READY_WORKTREE }, "stopped")).toBe(
+    true,
+  );
+  expect(readsOff({ state: "on", worktree: READY_WORKTREE }, "ready")).toBe(
+    false,
+  );
+});
+
+it("reads a task on while its worktree is being created, whatever its launch reads", () => {
+  expect(readsOff({ state: "on", worktree: CREATING }, "stopped")).toBe(false);
+  expect(readsOff({ state: "off", worktree: CREATING }, "stopped")).toBe(true);
+});
+
+it("calls a task left on when its state is on but it reads off", () => {
+  expect(leftOn({ state: "on", worktree: READY_WORKTREE }, "stopped")).toBe(
+    true,
+  );
+  expect(leftOn({ state: "off", worktree: READY_WORKTREE }, "stopped")).toBe(
+    false,
+  );
+  expect(leftOn({ state: "on", worktree: READY_WORKTREE }, "running")).toBe(
+    false,
+  );
+  expect(leftOn({ state: "on", worktree: CREATING }, "stopped")).toBe(false);
 });
 
 function failed(

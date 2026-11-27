@@ -297,6 +297,7 @@ test("a pinned task is still pinned after a relaunch of the app", async () => {
         await sidebarTaskRow(page, PINNED_TITLE).click({ button: "right" });
         await expectMenuItems(page, [
           "Turn on",
+          "Turn off",
           "Unpin",
           "Rename",
           "Mark as unreadU",

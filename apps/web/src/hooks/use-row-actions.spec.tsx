@@ -249,6 +249,23 @@ it("turns on, rerunning launch, a task left on whose launch is stopped", async (
   });
 });
 
+it("turns off a task left on whose launch is stopped, so its teardown runs", async () => {
+  host.turnTask.mockResolvedValue(null);
+  const { run } = runner({ runningOf: () => "stopped" });
+
+  act(() => {
+    run(taskTarget("on"), "turn-off");
+  });
+
+  await vi.waitFor(() => {
+    expect(host.turnTask).toHaveBeenCalledWith({
+      taskId: TASK_ID,
+      state: "off",
+    });
+  });
+  expect(host.notify).toHaveBeenCalledWith("TASK.TURNED_OFF");
+});
+
 it("says the change was not saved when the host refuses to turn a task", async () => {
   host.turnTask.mockRejectedValue(new Error("refused"));
   const { run } = runner();

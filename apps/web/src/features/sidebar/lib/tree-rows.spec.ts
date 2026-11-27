@@ -254,6 +254,19 @@ describe("a task that is off", () => {
     ]);
   });
 
+  it("is not shown off while its worktree is being created, even when its launch reads stopped", () => {
+    const [, creating] = toTreeRows(
+      [
+        task("a", {
+          worktree: { status: "creating", path: null, failure: null },
+        }),
+      ],
+      { expanded: new Set(), readings: new Map([["a", "stopped"]]) },
+    );
+
+    expect(creating).toMatchObject({ off: false });
+  });
+
   it("is shown off while its worktree is known to be missing, sessions dimmed as for a task turned off", () => {
     const rows = toTreeRows([task("a"), task("b")], {
       expanded: new Set(["task:a", "task:b"]),

@@ -3,6 +3,7 @@ import { describe, test } from "node:test";
 
 import {
   extraIdentifiers,
+  identifiersToCheck,
   type Identifier,
   personalHits,
 } from "./personal-info.mts";
@@ -89,5 +90,24 @@ describe("extraIdentifiers", () => {
       ),
       [{ file: "docs/a.md", line: 1, what: "an entry of your personal list" }],
     );
+  });
+});
+
+const localIdentity = (): Identifier[] => [
+  { value: "robin", what: "your git name" },
+];
+
+describe("identifiersToCheck", () => {
+  const entry = { value: "robin-gh", what: "an entry of your personal list" };
+
+  test("checks nothing, not even this machine's identity, without a personal list", () => {
+    assert.deepEqual(identifiersToCheck([], localIdentity), []);
+  });
+
+  test("adds this machine's identity to the list of whoever keeps one", () => {
+    assert.deepEqual(identifiersToCheck([entry], localIdentity), [
+      ...localIdentity(),
+      entry,
+    ]);
   });
 });

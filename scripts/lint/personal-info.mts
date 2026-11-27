@@ -95,6 +95,13 @@ export function extraIdentifiers(
     .map((value) => ({ value, what: EXTRA_WHAT }));
 }
 
+export function identifiersToCheck(
+  list: readonly Identifier[],
+  local: () => Identifier[],
+): Identifier[] {
+  return list.length === 0 ? [] : [...local(), ...list];
+}
+
 function personalList(): Identifier[] {
   return extraIdentifiers(
     existsSync(EXTRA_FILE) ? readFileSync(EXTRA_FILE, "utf8") : null,
@@ -109,6 +116,16 @@ function trackedFiles(): string[] {
 }
 
 function main(named: readonly string[]): void {
+  const identifiers = identifiersToCheck(
+    personalList(),
+    process.env[IN_CI] === "true" ? () => [] : localIdentifiers,
+  );
+  if (identifiers.length === 0) {
+    console.log(
+      `${NAME}: skipped, no personal list (${EXTRA_FILE} or ${EXTRA_VARIABLE})`,
+    );
+    return;
+  }
   const files = (named.length > 0 ? named : trackedFiles())
     .map((file) => relative(process.cwd(), file))
     .filter(
@@ -120,8 +137,7 @@ function main(named: readonly string[]): void {
         ? []
         : [{ file, text: buffer.toString("utf8") }];
     });
-  const machine = process.env[IN_CI] === "true" ? [] : localIdentifiers();
-  const hits = personalHits(files, [...machine, ...personalList()]);
+  const hits = personalHits(files, identifiers);
   console.log(`${NAME}: ${files.length} file(s) checked`);
   for (const { file, line, what } of hits)
     console.error(`${file}:${line}: holds ${what}`);

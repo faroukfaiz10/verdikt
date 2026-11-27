@@ -116,6 +116,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # `latest` follows the newest release only: filling an older one again
+      # by hand must not move it back.
+      - id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -124,7 +132,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}},value=${{ env.TAG }}
             type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.newest.outputs.newest == 'true' }}
       - id: version
         run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

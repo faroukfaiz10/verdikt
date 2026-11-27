@@ -4,16 +4,14 @@ import type {
   SyncMutationName,
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
 
-export type SyncArgs = SyncRow;
-
 export interface Carried {
-  rows: readonly SyncArgs[];
+  rows: readonly SyncRow[];
   refused: number;
 }
 
 export interface PushInput {
   name: SyncMutationName;
-  rows: readonly SyncArgs[];
+  rows: readonly SyncRow[];
   realign?: boolean;
 }
 

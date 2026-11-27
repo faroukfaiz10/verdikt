@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
+import type { SyncOutbox, SyncRow } from "@repo/core/libs/sync/sync-outbox";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
 import {
   type DocumentSaveArgs,
@@ -12,10 +12,7 @@ import {
   type SyncUploadTotals,
 } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.types";
 import { SyncDocumentCarryService } from "@repo/core/modules/sync/services/sync-document-carry/sync-document-carry.service";
-import type {
-  Carried,
-  SyncArgs,
-} from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
+import type { Carried } from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
 import { TaskService } from "@repo/core/modules/task/task.service";
 
 const RESTAMP_PAGE_SIZE = 500;
@@ -33,10 +30,10 @@ export interface SyncTotalsInput {
 
 export interface SyncCarryInput {
   outbox: SyncOutbox;
-  rows: readonly SyncArgs[];
+  rows: readonly SyncRow[];
 }
 
-function isDocumentSave(row: SyncArgs): row is DocumentSaveArgs {
+function isDocumentSave(row: SyncRow): row is DocumentSaveArgs {
   return "contentHash" in row;
 }
 

@@ -7,7 +7,7 @@ import {
 import { EventsHandler, type IEventHandler } from "@nestjs/cqrs";
 import { CoalescedRun } from "@repo/core/libs/async/coalesced-run";
 import { uuidV7 } from "@repo/core/libs/ids/uuid-v7";
-import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
+import type { SyncOutbox, SyncRow } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CommentThreadSavedEvent } from "@repo/core/modules/comment/domain/comment-thread/comment-thread-saved.event";
 import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
@@ -48,7 +48,6 @@ import type {
   Carried,
   PushInput,
   Pushed,
-  SyncArgs,
 } from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
 import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
@@ -65,18 +64,15 @@ type SyncTrigger =
 
 interface UploadPageInput {
   outbox: SyncOutbox;
-  rows: readonly SyncArgs[];
+  rows: readonly SyncRow[];
 }
 
 interface UploadedPage {
-  passed: readonly SyncArgs[];
+  passed: readonly SyncRow[];
   counted: number;
 }
 
-function refusedIds(
-  rows: readonly SyncArgs[],
-  pushed: Pushed | null,
-): string[] {
+function refusedIds(rows: readonly SyncRow[], pushed: Pushed | null): string[] {
   return rows
     .filter((_row, index) => pushed?.outcomes[index] === "refused")
     .map(({ id }) => id);
@@ -93,7 +89,7 @@ function nextPhase(phase: SyncUploadPhase): SyncUploadPhase | null {
   return SYNC_UPLOAD_PHASES[SYNC_UPLOAD_PHASES.indexOf(phase) + 1] ?? null;
 }
 
-function afterRow({ id, updatedAt }: SyncArgs): SyncUploadPosition["after"] {
+function afterRow({ id, updatedAt }: SyncRow): SyncUploadPosition["after"] {
   return { updatedAt: new Date(updatedAt), id };
 }
 
@@ -346,7 +342,7 @@ export class SyncEngineService
   private bounded(
     organisation: SyncOrganisationAggregate,
     { name, rows }: Pick<PushInput, "name" | "rows">,
-  ): SyncPushPage<SyncArgs> {
+  ): SyncPushPage<SyncRow> {
     return this.pages.pageOf({
       clientId: organisation.clientId,
       firstId: organisation.lastMutationId + 1,

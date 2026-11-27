@@ -29,9 +29,9 @@ const UPGRADE_REQUIRED = 426;
 
 const SERVICE_UNAVAILABLE = 503;
 
-const SECONDS = /^\d+$/;
+const RETRY_AFTER_SECONDS = /^\d+$/;
 
-const HTTP_DATE = / GMT$/;
+const ENDS_IN_GMT = / GMT$/;
 
 function loadModules(): Promise<PokeModules> {
   return Promise.all([
@@ -46,10 +46,10 @@ function retryAfterMs(header: string | string[] | undefined): number | null {
     return null;
   }
   const value = header.trim();
-  if (SECONDS.test(value)) {
+  if (RETRY_AFTER_SECONDS.test(value)) {
     return Number(value) * 1000;
   }
-  const at = HTTP_DATE.test(value) ? Date.parse(value) : Number.NaN;
+  const at = ENDS_IN_GMT.test(value) ? Date.parse(value) : Number.NaN;
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 

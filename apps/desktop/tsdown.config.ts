@@ -20,7 +20,7 @@ export default defineConfig([
     outExtensions: () => ({ js: ".mjs" }),
     outputOptions: { chunkFileNames: "chunks/[name].mjs" },
     inputOptions: {
-      resolve: { conditionNames: ["source", "import", "node", "default"] },
+      resolve: { conditionNames: ["source"] },
     },
     deps: { alwaysBundle: [/.*/], neverBundle: ["electron"] },
   },

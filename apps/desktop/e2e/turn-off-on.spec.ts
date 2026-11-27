@@ -140,7 +140,10 @@ function view(page: Page): Locator {
   return page.getByRole("main", { name: "Task" });
 }
 
-function turnButton(page: Page, name: "Turn off" | "Turn on"): Locator {
+function turnButton(
+  page: Page,
+  name: "Turn off" | "Turn on" | "Resume",
+): Locator {
   return view(page).getByRole("button", { name, exact: true });
 }
 
@@ -343,7 +346,7 @@ test("a teardown.sh changed since it was trusted asks again with its diff", asyn
   );
 });
 
-test("a task left on across a relaunch reads off, and Turn off from its menu runs teardown", async () => {
+test("a task on across a relaunch reads paused, and Turn off from its menu runs teardown", async () => {
   const platform = keep(
     repoWithScripts({ launch: LAUNCH, teardown: TEARDOWN }),
   );
@@ -365,8 +368,16 @@ test("a task left on across a relaunch reads off, and Turn off from its menu run
     userData,
     async (app) => {
       const page = await app.firstWindow();
-      const row = taskRow(page, `${TASK}, off`);
-      await row.click({ button: "right" });
+      const paused = taskRow(page, `${TASK}, paused`);
+      await expect(paused).toHaveAttribute("data-paused", "true");
+      await expect(paused).not.toHaveAttribute("data-off");
+      await expect(paused.getByText("paused", { exact: true })).toBeVisible();
+      await expect(paused.getByRole("link")).toHaveCSS("opacity", "0.65");
+      await scanBothThemes(page);
+      await paused.click({ button: "right" });
+      await expect(
+        page.getByRole("menu").getByRole("menuitem").first(),
+      ).toHaveText("Resume");
       await page
         .getByRole("menu")
         .getByRole("menuitem", { name: "Turn off", exact: true })
@@ -376,7 +387,50 @@ test("a task left on across a relaunch reads off, and Turn off from its menu run
         .click();
 
       await expect.poll(() => marker(worktree, "torn-down")).not.toBeNull();
-      await expect(row).toHaveAttribute("data-off", "true");
+      await expect(taskRow(page, `${TASK}, off`)).toHaveAttribute(
+        "data-off",
+        "true",
+      );
+    },
+    { home: testHome },
+  );
+});
+
+test("a task on across a relaunch reads Paused in its view, and Resume runs launch again with the same port", async () => {
+  const platform = keep(
+    repoWithScripts({ launch: LAUNCH, teardown: TEARDOWN }),
+  );
+  const userData = test.info().outputPath("user-data");
+  const testHome = prepareTestHome();
+  home = testHome;
+  let first: StartedTask = { worktree: "", port: 0 };
+  await withApp(
+    userData,
+    async (app) => {
+      const page = await app.firstWindow();
+      first = await startTask(app, page, platform);
+      await expect(taskShell(page)).toBeVisible();
+    },
+    { home: testHome },
+  );
+
+  await withApp(
+    userData,
+    async (app) => {
+      const page = await app.firstWindow();
+      await taskRow(page, `${TASK}, paused`).click();
+      await expect(page).toHaveURL(/\/tasks\/[^/]+$/u);
+      await expect(view(page)).toContainText("PausedResume");
+      await expectMockupPadding(turnButton(page, "Resume"));
+
+      await turnButton(page, "Resume").click();
+
+      await expect(page.getByText("Turning on…")).toBeVisible();
+      await expect
+        .poll(() => marker(first.worktree, "launches"))
+        .toBe(`${String(first.port)}\n${String(first.port)}`);
+      captured(Number(marker(first.worktree, "server.pid")));
+      await expect(taskRow(page, TASK)).not.toHaveAttribute("data-paused");
     },
     { home: testHome },
   );

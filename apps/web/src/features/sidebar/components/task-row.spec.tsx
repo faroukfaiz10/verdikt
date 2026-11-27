@@ -1,4 +1,4 @@
-import type { Session, Task } from "@repo/sdk";
+import type { Session, Task, TaskRunning } from "@repo/sdk";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -62,9 +62,11 @@ function renderRow(
     sessions = [],
     renaming = NOT_RENAMING,
     sharedFrom,
+    running,
   }: Pick<Partial<Task>, "state" | "sessions"> & {
     renaming?: Renaming;
     sharedFrom?: string;
+    running?: TaskRunning;
   } = {},
 ): void {
   const [, row] = toTreeRows(
@@ -87,6 +89,7 @@ function renderRow(
           ? []
           : [[TASK_ID, { memberTaskId: "c1", memberName: sharedFrom }]],
       ),
+      readings: new Map(running === undefined ? [] : [[TASK_ID, running]]),
     },
   );
   if (row?.kind !== "task") throw new Error("no task row");
@@ -163,12 +166,32 @@ it("names a task that is off as such, and marks its row off", async () => {
   expect(within(row).queryByRole("button")).not.toBeInTheDocument();
 });
 
+it("names a task that is on but runs nothing since the app opened as paused, dimmed, and not off", async () => {
+  renderRow(
+    { status: "ready", path: "/w", failure: null },
+    { running: "stopped" },
+  );
+
+  const row = await screen.findByRole("treeitem", {
+    name: "Fix the login, paused",
+  });
+  expect(row).toHaveAttribute("data-paused", "true");
+  expect(row).toHaveAttribute("data-dim", "true");
+  expect(row).not.toHaveAttribute("data-off");
+  expect(within(row).getByText("paused")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(row).toHaveTextContent(/^Fix the login paused$/u);
+});
+
 it("does not mark a task that is on as off", async () => {
   renderRow({ status: "ready", path: "/w", failure: null });
 
   const row = await screen.findByRole("treeitem", { name: "Fix the login" });
   expect(row).not.toHaveAttribute("data-off");
   expect(row).not.toHaveAttribute("data-dim");
+  expect(row).not.toHaveAttribute("data-paused");
   expect(within(row).queryByText("off")).not.toBeInTheDocument();
 });
 

@@ -64,7 +64,7 @@ export function readsOff(
   return task.worktree?.status !== "creating" && running === "stopped";
 }
 
-export function leftOn(
+export function readsPaused(
   task: ReadTask,
   running: TaskRunning | undefined,
 ): boolean {

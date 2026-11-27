@@ -136,14 +136,14 @@ it("offers Turn on for a task that is off", () => {
   ).toEqual(["Turn on", "Pin", "Rename", "Mark as unread", "Archive"]);
 });
 
-it("offers Turn on for a task left on whose launch is stopped, and Turn off while it runs or before any reading", () => {
-  expect(turnOf("stopped")).toBe("Turn on");
+it("offers Resume for a paused task, whose launch is stopped, and Turn off while it runs or before any reading", () => {
+  expect(turnOf("stopped")).toBe("Resume");
   expect(turnOf("running")).toBe("Turn off");
   expect(turnOf("ready")).toBe("Turn off");
   expect(turnOf(undefined)).toBe("Turn off");
 });
 
-it("offers Turn off next to Turn on for a task left on, so its teardown can still run", () => {
+it("offers Turn off next to Resume for a paused task, so its teardown can still run", () => {
   const actions = rowActions(
     { kind: "task", task: task() },
     { ...BLOCKED, runningOf: () => "stopped" },
@@ -152,7 +152,7 @@ it("offers Turn off next to Turn on for a task left on, so its teardown can stil
   expect(actions.slice(0, 2)).toEqual([
     {
       id: "turn",
-      label: "Turn on",
+      label: "Resume",
       shortcut: null,
       disabled: true,
       detail: null,

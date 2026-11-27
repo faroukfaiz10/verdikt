@@ -25,6 +25,13 @@ type TaskRowProps = {
   onRenameEnd: () => void;
 };
 
+type Mark = "off" | "paused";
+
+const MARK_NAMES = {
+  off: "TASK.OFF_NAME",
+  paused: "TASK.PAUSED_NAME",
+} as const satisfies Record<Mark, keyof typeof MESSAGES>;
+
 function stopPropagation(event: React.SyntheticEvent): void {
   event.stopPropagation();
 }
@@ -45,9 +52,18 @@ function nameOf(row: TaskRowProps["row"]): string {
       () => row.task.title,
     );
   }
-  return row.off
-    ? MESSAGES["TASK.OFF_NAME"].text.replace("{title}", () => row.task.title)
-    : row.task.title;
+  const marked = markOf(row);
+  return marked === null
+    ? row.task.title
+    : MESSAGES[MARK_NAMES[marked]].text.replace(
+        "{title}",
+        () => row.task.title,
+      );
+}
+
+function markOf(row: TaskRowProps["row"]): Mark | null {
+  if (row.paused) return "paused";
+  return row.off ? "off" : null;
 }
 
 function SharedFromMark({ memberName }: { memberName: string }) {
@@ -82,6 +98,7 @@ export function TaskRow({
   const sessionsNeedYou = useSessionsNeedYou(row.task.sessions);
   const sessionFailed = useSessionsFailed(row.task.sessions);
   const needsYou = row.worktreeFailed || sessionsNeedYou;
+  const mark = markOf(row);
   return (
     <div
       id={`row-${row.key}`}
@@ -99,7 +116,8 @@ export function TaskRow({
       data-drop-after={drop === "bottom" || undefined}
       data-needs-you={needsYou || undefined}
       data-off={row.off || undefined}
-      data-dim={row.off || undefined}
+      data-paused={row.paused || undefined}
+      data-dim={mark !== null || undefined}
       data-menu={menu || undefined}
       className="group/row relative flex h-full cursor-pointer items-center gap-1 rounded-md pr-1.5 pl-3 text-item select-none hover:bg-sidebar-accent/60 data-menu:bg-sidebar-accent/60 aria-selected:bg-sidebar-accent aria-selected:text-sidebar-accent-foreground data-dragging:opacity-40 data-drop-after:after:absolute data-drop-after:after:inset-x-1 data-drop-after:after:-bottom-px data-drop-after:after:h-0.5 data-drop-after:after:rounded-full data-drop-after:after:bg-ring data-drop-before:before:absolute data-drop-before:before:inset-x-1 data-drop-before:before:-top-px data-drop-before:before:h-0.5 data-drop-before:before:rounded-full data-drop-before:before:bg-ring"
     >
@@ -145,12 +163,12 @@ export function TaskRow({
       {row.sharedFrom !== null && (
         <SharedFromMark memberName={row.sharedFrom.memberName} />
       )}
-      {row.off && (
+      {mark !== null && (
         <span
           aria-hidden="true"
           className="shrink-0 rounded-sm border px-1.5 text-label text-muted-foreground"
         >
-          {" off"}
+          {` ${mark}`}
         </span>
       )}
       {needsYou && (

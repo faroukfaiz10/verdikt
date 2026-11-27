@@ -4,9 +4,9 @@ import { expect, it } from "vitest";
 import {
   asksAgain,
   isMissing,
-  leftOn,
   type MissingPresence,
   readsOff,
+  readsPaused,
   replayedBranch,
   restoreChoiceOf,
   showsOff,
@@ -104,17 +104,19 @@ it("reads a task on while its worktree is being created, whatever its launch rea
   expect(readsOff({ state: "off", worktree: CREATING }, "stopped")).toBe(true);
 });
 
-it("calls a task left on when its state is on but it reads off", () => {
-  expect(leftOn({ state: "on", worktree: READY_WORKTREE }, "stopped")).toBe(
-    true,
-  );
-  expect(leftOn({ state: "off", worktree: READY_WORKTREE }, "stopped")).toBe(
+it("reads a task paused when its state is on but it runs nothing since the app opened, as across a relaunch", () => {
+  expect(
+    readsPaused({ state: "on", worktree: READY_WORKTREE }, "stopped"),
+  ).toBe(true);
+  expect(
+    readsPaused({ state: "off", worktree: READY_WORKTREE }, "stopped"),
+  ).toBe(false);
+  expect(
+    readsPaused({ state: "on", worktree: READY_WORKTREE }, "running"),
+  ).toBe(false);
+  expect(readsPaused({ state: "on", worktree: CREATING }, "stopped")).toBe(
     false,
   );
-  expect(leftOn({ state: "on", worktree: READY_WORKTREE }, "running")).toBe(
-    false,
-  );
-  expect(leftOn({ state: "on", worktree: CREATING }, "stopped")).toBe(false);
 });
 
 function failed(

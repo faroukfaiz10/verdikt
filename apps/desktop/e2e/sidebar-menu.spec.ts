@@ -31,8 +31,8 @@ const TASKS_FIRST_VIEW = /\/tasks\/00000000-0000-4000-8000-000000000001$/u;
 const PINNED_TITLE = "Keep this task pinned";
 const SESSION_TITLE = "Fix the login";
 const TURNED_TITLE = "Turn this task off and on";
-const LEFT_ON_MENU = [
-  "Turn on",
+const PAUSED_MENU = [
+  "Resume",
   "Turn off",
   "Pin",
   "Rename",
@@ -70,8 +70,8 @@ function item(page: Page, name: string): Locator {
   return tree(page).getByRole("treeitem", { level: 1, name: onOrOff(name) });
 }
 
-function offName(title: string): string {
-  return `${title}, off`;
+function pausedName(title: string): string {
+  return `${title}, paused`;
 }
 
 function rowMenu(page: Page): Locator {
@@ -117,7 +117,7 @@ async function activeRow(page: Page): Promise<string | null> {
 
 async function expectSelectionKept(page: Page): Promise<void> {
   await expect(page).toHaveURL(PINNED_FIRST_VIEW);
-  expect(await activeRow(page)).toBe(offName(PINNED_FIRST));
+  expect(await activeRow(page)).toBe(pausedName(PINNED_FIRST));
 }
 
 test("a right click opens a task's menu at the pointer, without selecting the row or leaving the page", async () => {
@@ -128,7 +128,7 @@ test("a right click opens a task's menu at the pointer, without selecting the ro
     await row.click({ button: "right", position: { x: 60, y: 10 } });
 
     await expect(rowMenu(page)).toBeVisible();
-    await expectMenuItems(page, LEFT_ON_MENU);
+    await expectMenuItems(page, PAUSED_MENU);
     await expect(row).toHaveAttribute("data-menu", "true");
     await expect(row).toHaveAttribute("aria-selected", "false");
     await expectSelectionKept(page);
@@ -217,7 +217,7 @@ test("Turn off and Turn on from the menu dim the task and bring it back, where t
 
     const turnedOff = tree(page).getByRole("treeitem", {
       level: 1,
-      name: offName(TURNED_TITLE),
+      name: `${TURNED_TITLE}, off`,
       exact: true,
     });
     await expect(turnedOff).toHaveAttribute("data-off", "true");
@@ -248,11 +248,11 @@ test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to
     await expect
       .poll(async () => (await sectionOrder(page)).slice(0, 5))
       .toEqual([
-        `1/4 ${offName(PINNED_FIRST)}`,
-        `2/4 ${offName(TASKS_FIRST)}`,
-        `3/4 ${offName("Widget dark mode")}`,
-        `4/4 ${offName("Embed snippet loads twice on SPA pages")}`,
-        `1/56 ${offName(CRON)}`,
+        `1/4 ${pausedName(PINNED_FIRST)}`,
+        `2/4 ${pausedName(TASKS_FIRST)}`,
+        `3/4 ${pausedName("Widget dark mode")}`,
+        `4/4 ${pausedName("Embed snippet loads twice on SPA pages")}`,
+        `1/56 ${pausedName(CRON)}`,
       ]);
     await expectSelectionKept(page);
     await pressCommandDigit(app, "2");
@@ -260,7 +260,7 @@ test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to
 
     await item(page, PINNED_FIRST).click({ button: "right" });
     await expectMenuItems(page, [
-      "Turn on",
+      "Resume",
       "Turn off",
       "Unpin",
       "Rename",
@@ -272,11 +272,11 @@ test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to
     await expect
       .poll(async () => (await sectionOrder(page)).slice(0, 5))
       .toEqual([
-        `1/3 ${offName(TASKS_FIRST)}`,
-        `2/3 ${offName("Widget dark mode")}`,
-        `3/3 ${offName("Embed snippet loads twice on SPA pages")}`,
-        `1/57 ${offName(PINNED_FIRST)}`,
-        `2/57 ${offName(CRON)}`,
+        `1/3 ${pausedName(TASKS_FIRST)}`,
+        `2/3 ${pausedName("Widget dark mode")}`,
+        `3/3 ${pausedName("Embed snippet loads twice on SPA pages")}`,
+        `1/57 ${pausedName(PINNED_FIRST)}`,
+        `2/57 ${pausedName(CRON)}`,
       ]);
     await pressCommandDigit(app, "4");
     await expect(page).toHaveURL(PINNED_FIRST_VIEW);
@@ -316,10 +316,10 @@ test("a pinned task is still pinned after a relaunch of the app", async () => {
         ).toBeVisible();
         await expect
           .poll(() => sectionOrder(page))
-          .toEqual([`1/1 ${PINNED_TITLE}, off`]);
+          .toEqual([`1/1 ${PINNED_TITLE}, paused`]);
         await sidebarTaskRow(page, PINNED_TITLE).click({ button: "right" });
         await expectMenuItems(page, [
-          "Turn on",
+          "Resume",
           "Turn off",
           "Unpin",
           "Rename",

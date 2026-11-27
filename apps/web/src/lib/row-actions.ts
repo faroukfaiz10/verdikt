@@ -3,7 +3,7 @@ import type { ShortcutId } from "@repo/sdk/electron-bridge";
 
 import { readSessionStatus } from "~/hooks/use-session-statuses";
 import { readTaskRunning } from "~/hooks/use-task-running";
-import { leftOn, readsOff } from "~/lib/missing-worktree";
+import { readsOff, readsPaused } from "~/lib/missing-worktree";
 import type { OpenInMenu } from "~/lib/open-in-menu";
 
 export type RowTarget =
@@ -80,13 +80,13 @@ export function sessionToMark(
     : currentSession(target.task, shownSessionId);
 }
 
-function turnOffLeftOnActions(
+function turnOffPausedActions(
   target: RowTarget,
   context: RowContext,
 ): RowAction[] {
   if (
     target.kind !== "task" ||
-    !leftOn(target.task, context.runningOf(target.task.id))
+    !readsPaused(target.task, context.runningOf(target.task.id))
   ) {
     return [];
   }
@@ -101,13 +101,19 @@ function turnOffLeftOnActions(
   ];
 }
 
+function turnLabel(off: boolean, paused: boolean): string {
+  if (paused) return "Resume";
+  return off ? "Turn on" : "Turn off";
+}
+
 function turnAction(target: RowTarget, context: RowContext): RowAction {
   const blocked = context.agentLaunchBlock !== null;
   if (target.kind === "task") {
-    const off = readsOff(target.task, context.runningOf(target.task.id));
+    const running = context.runningOf(target.task.id);
+    const off = readsOff(target.task, running);
     return {
       id: "turn",
-      label: off ? "Turn on" : "Turn off",
+      label: turnLabel(off, readsPaused(target.task, running)),
       shortcut: null,
       disabled: off && blocked,
       detail: null,
@@ -210,7 +216,7 @@ export function rowActions(
 ): RowAction[] {
   const shared: RowAction[] = [
     turnAction(target, context),
-    ...turnOffLeftOnActions(target, context),
+    ...turnOffPausedActions(target, context),
     ...pinActions(target),
     {
       id: "rename",

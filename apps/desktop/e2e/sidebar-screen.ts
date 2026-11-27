@@ -5,7 +5,7 @@ function escaped(text: string): string {
 }
 
 export function onOrOff(title: string): RegExp {
-  return new RegExp(`^${escaped(title)}(?:, off)?$`, "u");
+  return new RegExp(`^${escaped(title)}(?:, (?:off|paused))?$`, "u");
 }
 
 export function sidebarTaskRow(page: Page, title: string): Locator {

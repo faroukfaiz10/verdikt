@@ -233,7 +233,7 @@ it("turns a task that is off back on and says it is turning on", async () => {
   expect(host.notify).toHaveBeenCalledWith("TASK.TURNING_ON");
 });
 
-it("turns on, rerunning launch, a task left on whose launch is stopped", async () => {
+it("resumes a paused task, whose launch is stopped, by turning it on so launch runs again", async () => {
   host.turnTask.mockResolvedValue(null);
   const { run } = runner({ runningOf: () => "stopped" });
 
@@ -249,7 +249,7 @@ it("turns on, rerunning launch, a task left on whose launch is stopped", async (
   });
 });
 
-it("turns off a task left on whose launch is stopped, so its teardown runs", async () => {
+it("turns off a paused task, whose launch is stopped, so its teardown runs", async () => {
   host.turnTask.mockResolvedValue(null);
   const { run } = runner({ runningOf: () => "stopped" });
 

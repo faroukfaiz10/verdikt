@@ -4,6 +4,8 @@ status: accepted
 
 # 0121 — A task reads on while its worktree is created, and turns off when left on
 
+[ADR-0123](0123-a-task-on-across-a-relaunch-reads-paused-with-resume.md) replaces how a task left on reads and names its first action: it reads Paused, with "Resume", instead of Off with "Turn on".
+
 [ADR-0114](0114-a-task-reads-what-it-runs-not-its-flag.md) pairs the state of a task with a reading of what it runs, and calls a task that is on but reads `stopped` Off, with "Turn on". That left two holes. A task the user just created reads `stopped` while `git worktree add` runs, since nothing runs yet and its `launch` has not passed, so its sidebar row was named "<title>, off" until its `launch` started. And a task left on across a relaunch offers only "Turn on", so nothing in the page could turn it off and run its `teardown`, which runs only on a turn off. This ADR replaces the sentence of ADR-0114 that says a task that is on reads Off with "Turn on" when it is `stopped`; the rest of ADR-0114 stands.
 
 **A task whose worktree is being created reads On, whatever the reading says.** Its worktree's status is already `creating`, which the task view shows as "Creating the worktree…"; the page reads that status before the reading, so the row of a task being created is named by its title alone, as a task that is on. A task that is off still reads Off while its worktree is created. The host is left as it is: the reading is the script module's, and the worktree's status is the task's, both already on the page.

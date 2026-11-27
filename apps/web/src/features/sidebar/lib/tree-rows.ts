@@ -6,7 +6,7 @@ import type {
   TaskRunning,
 } from "@repo/sdk";
 
-import { readsOff } from "~/lib/missing-worktree";
+import { readsOff, readsPaused } from "~/lib/missing-worktree";
 import type { RowTarget } from "~/lib/row-actions";
 import { SIDEBAR_SECTIONS } from "~/lib/sidebar-sections";
 
@@ -27,6 +27,7 @@ export type TreeRow =
       expanded: boolean;
       worktreeFailed: boolean;
       off: boolean;
+      paused: boolean;
       sharedFrom: SharedFrom | null;
       setSize: number;
       posInSet: number;
@@ -137,7 +138,11 @@ export function toTreeRows(
       ...section.flatMap((task, index) =>
         taskRows(task, {
           expanded: expanded.has(taskRowKey(task.id)),
-          off: readsOff(task, readings.get(task.id)) || missing.has(task.id),
+          ...readingOf({
+            task,
+            running: readings.get(task.id),
+            missing: missing.has(task.id),
+          }),
           sharedFrom: sharedFrom.get(task.id) ?? null,
           setSize: section.length,
           posInSet: index + 1,
@@ -147,15 +152,30 @@ export function toTreeRows(
   });
 }
 
+function readingOf({
+  task,
+  running,
+  missing,
+}: {
+  task: Task;
+  running: TaskRunning | undefined;
+  missing: boolean;
+}): { off: boolean; paused: boolean } {
+  const paused = !missing && readsPaused(task, running);
+  return { off: !paused && (missing || readsOff(task, running)), paused };
+}
+
 function taskRows(
   task: Task,
   {
-    off: taskOff,
+    off,
+    paused,
     sharedFrom,
     ...position
   }: {
     expanded: boolean;
     off: boolean;
+    paused: boolean;
     sharedFrom: SharedFrom | null;
     setSize: number;
     posInSet: number;
@@ -166,7 +186,8 @@ function taskRows(
     key: taskRowKey(task.id),
     task,
     worktreeFailed: worktreeFailed(task),
-    off: taskOff,
+    off,
+    paused,
     sharedFrom,
     ...position,
   };
@@ -178,7 +199,7 @@ function taskRows(
       kind: "session",
       key: sessionRowKey(task.id, session.id),
       taskId: task.id,
-      taskOff,
+      taskOff: off || paused,
       session,
       setSize,
       posInSet: index + 1,

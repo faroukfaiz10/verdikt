@@ -121,7 +121,8 @@
 
     "eslint-core/require-atomic-updates": "error",
     "verdikt-style/no-comments": "error",
-    "verdikt-style/no-static-beside-instance-members": "error"
+    "verdikt-style/no-static-beside-instance-members": "error",
+    "verdikt-style/tsdown-resolves-source-alone": "error"
   },
   "overrides": [
     {

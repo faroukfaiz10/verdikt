@@ -6,6 +6,7 @@ import { noComments } from "./no-comments.js";
 import { noStaticBesideInstanceMembers } from "./no-static-beside-instance-members.js";
 import { onlyProcessAdaptersSignal } from "./only-process-adapters-signal.js";
 import { onlyProcessAdaptersSpawn } from "./only-process-adapters-spawn.js";
+import { tsdownResolvesSourceAlone } from "./tsdown-resolves-source-alone.js";
 
 export default definePlugin("verdikt-style", [
   noComments,
@@ -15,4 +16,5 @@ export default definePlugin("verdikt-style", [
   onlyProcessAdaptersSpawn,
   onlyProcessAdaptersSignal,
   maxParamsOutsideCallbacks,
+  tsdownResolvesSourceAlone,
 ]);

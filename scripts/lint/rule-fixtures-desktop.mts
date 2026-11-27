@@ -15,6 +15,18 @@ export function desktopSamples(pkg: DesktopPackage): Sample[] {
     ...blockingCalls(main),
     {
       guards:
+        "a bundle config lists the import condition, so a require() of a dual package bundles its ES build",
+      path: `${main}/lint-fixture-bundle/tsdown.config.ts`,
+      source: lines(
+        "export const lintFixtureBundle = {",
+        `  inputOptions: { resolve: { conditionNames: ["source", "import"] } },`,
+        "};",
+      ),
+      fires: ["verdikt-style/tsdown-resolves-source-alone"],
+      silent: [],
+    },
+    {
+      guards:
         "a main file opens its own window with loose preferences and loads a file",
       path: `${main}/lint-fixture-window.ts`,
       source: lines(

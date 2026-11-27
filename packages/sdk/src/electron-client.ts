@@ -323,6 +323,9 @@ function close(connection: Connection | null): void {
 function adoptPort(state: ConnectionState, port: MessagePort): void {
   const previous = state.current;
   const reconnected = state.status !== "connecting";
+  console.info(
+    reconnected ? "adopted a new host port" : "adopted the first host port",
+  );
   const life: PortLife = { ended: new AbortController() };
   port.addEventListener("close", () => {
     endPort(life);

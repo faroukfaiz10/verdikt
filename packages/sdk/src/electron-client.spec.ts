@@ -202,6 +202,7 @@ function settle(): Promise<void> {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const connection of connections.splice(0)) {
     connection.dispose();
   }
@@ -546,6 +547,20 @@ describe("ElectronHostConnection status", () => {
 
     expect(connection.status()).toBe("connected");
     expect(seen).toEqual(["reconnecting", "connected"]);
+  });
+
+  it("logs each host port it adopts, which the desktop app keeps in verbose mode", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const fake = createFakeWindow();
+    connect(fake);
+
+    fake.deliver(serveHost("1.0.0").port);
+    fake.deliver(serveHost("2.0.0").port);
+
+    expect(info.mock.calls).toEqual([
+      ["adopted the first host port"],
+      ["adopted a new host port"],
+    ]);
   });
 
   it("does not report a change when a new port replaces a live one", () => {

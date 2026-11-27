@@ -146,6 +146,7 @@ export class HostPortBroker {
     const { port1, port2 } = new MessageChannelMain();
     this.options.supervisor.connect(port1);
     CHANNELS[kind].give(contents, port2);
+    this.options.logger.info("gave the page a host port", { kind });
   }
 }
 

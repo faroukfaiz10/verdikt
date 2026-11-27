@@ -56,6 +56,10 @@ describe("HostPortBroker", () => {
   let restartHost: () => void;
   let loseHost: () => void;
   let broker: HostPortBroker;
+  let logger: {
+    warn: ReturnType<typeof vi.fn>;
+    info: ReturnType<typeof vi.fn>;
+  };
   let request: (contents: FakeContents, frame?: { origin: string }) => void;
   let askRestart: (contents: FakeContents, frame?: { origin: string }) => void;
   let requestExtra: (
@@ -79,9 +83,10 @@ describe("HostPortBroker", () => {
       isLost: vi.fn(() => false),
       restart: vi.fn(),
     };
+    logger = { warn: vi.fn(), info: vi.fn() };
     broker = new HostPortBroker({
       supervisor: supervisor as unknown as HostSupervisor,
-      logger: { warn: vi.fn(), info: vi.fn() } as unknown as Logger,
+      logger: logger as unknown as Logger,
       isTrustedOrigin: (origin) => origin === ORIGIN,
       extraPorts: true,
     });
@@ -122,6 +127,36 @@ describe("HostPortBroker", () => {
     expect(contents.postMessage).toHaveBeenCalledWith(HOST_PORT_MESSAGE, null, [
       { side: "page" },
     ]);
+  });
+
+  it("logs each host port it gives, and of which kind", () => {
+    const contents = fakeContents();
+
+    request(contents);
+    requestExtra(contents);
+
+    expect(logger.info).toHaveBeenNthCalledWith(
+      1,
+      "gave the page a host port",
+      {
+        kind: "own",
+      },
+    );
+    expect(logger.info).toHaveBeenNthCalledWith(
+      2,
+      "gave the page a host port",
+      {
+        kind: "extra",
+      },
+    );
+  });
+
+  it("logs no host port when the host is lost", () => {
+    supervisor.isLost.mockReturnValue(true);
+
+    request(fakeContents());
+
+    expect(logger.info).not.toHaveBeenCalled();
   });
 
   it("gives every page it connected a new host port when the host restarts", () => {

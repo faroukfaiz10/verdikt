@@ -5,7 +5,13 @@ import {
   test,
 } from "@playwright/test";
 
-import { board, breadcrumb, memberTask } from "./board-screen.js";
+import {
+  board,
+  boardCards,
+  breadcrumb,
+  memberTask,
+  openBoard,
+} from "./board-screen.js";
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
 import { keepMachineClipboard } from "./machine-clipboard.js";
@@ -117,6 +123,10 @@ test("on a real server, the link a member copies on their plan opens its server 
       await withApp(test.info().outputPath("me", "user-data"), async (me) => {
         const myPage = await openApp(me, "light");
         await connectAs(me, myPage, server, OWNER);
+        await openBoard(myPage);
+        await expect(
+          boardCards(myPage).filter({ hasText: TITLE }),
+        ).toContainText("document");
 
         await comeToTheFront(myPage);
         expect(await followLink(me, appLink)).toBe(true);
@@ -124,7 +134,9 @@ test("on a real server, the link a member copies on their plan opens its server 
         await expect(myPage).toHaveURL(
           new RegExp(`/board/tasks/${shared.taskId}\\?`, "u"),
         );
-        await expect(memberTask(myPage).getByText(TITLE)).toBeVisible();
+        await expect(
+          memberTask(myPage).getByRole("heading", { level: 1, name: TITLE }),
+        ).toBeVisible();
         await expect(tab(myPage, "plan.md")).toHaveAttribute(
           "aria-selected",
           "true",

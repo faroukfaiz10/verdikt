@@ -18,6 +18,7 @@ import {
   markUnreadItem,
   startHookedSession,
 } from "./session-status-screen.js";
+import { sidebarTaskRow } from "./sidebar-screen.js";
 
 const FAKE_TASKS = { VERDIKT_FAKE_TASKS: "60" };
 
@@ -292,10 +293,10 @@ test("a pinned task is still pinned after a relaunch of the app", async () => {
         ).toBeVisible();
         await expect
           .poll(() => sectionOrder(page))
-          .toEqual([`1/1 ${PINNED_TITLE}`]);
-        await item(page, PINNED_TITLE).click({ button: "right" });
+          .toEqual([`1/1 ${PINNED_TITLE}, off`]);
+        await sidebarTaskRow(page, PINNED_TITLE).click({ button: "right" });
         await expectMenuItems(page, [
-          "Turn off",
+          "Turn on",
           "Unpin",
           "Rename",
           "Mark as unreadU",

@@ -11,14 +11,13 @@ import {
   submitSession,
 } from "./new-task-screen.js";
 import { repoWithoutLaunch, type ScriptRepo } from "./script-tasks.js";
+import { sidebarTaskRow } from "./sidebar-screen.js";
 import { expectTerminalText, terminalScreen } from "./terminal-screen.js";
 
 const STATUS_LABEL = /^(?:Working|Unread|Needs input|Failed)$/u;
 
 export function taskRow(page: Page, title: string): Locator {
-  return page
-    .getByRole("tree", { name: "Tasks" })
-    .getByRole("treeitem", { level: 1, name: title, exact: true });
+  return sidebarTaskRow(page, title);
 }
 
 export async function showTaskView(page: Page, title: string): Promise<void> {

@@ -1,7 +1,6 @@
 import {
   type ElectronApplication,
   expect,
-  type Locator,
   type Page,
   test,
 } from "@playwright/test";
@@ -14,6 +13,7 @@ import {
   submitTask,
 } from "./new-task-screen.js";
 import { taskShell } from "./script-tasks.js";
+import { sidebarTaskRow } from "./sidebar-screen.js";
 
 const APP_URL = "verdikt-app://app/";
 const NEW_TASK_SEEN = "__verdiktNewTaskSeen";
@@ -58,12 +58,6 @@ function taskView(taskId: string): string {
   return `${APP_URL}tasks/${taskId}`;
 }
 
-function treeItem(page: Page, name: string): Locator {
-  return page
-    .getByRole("tree", { name: "Tasks" })
-    .getByRole("treeitem", { level: 1, name, exact: true });
-}
-
 async function openSettings(app: ElectronApplication, page: Page) {
   await pressWithCommand(app, ",");
   await expect(page).toHaveURL(/\/settings\//u);
@@ -78,7 +72,7 @@ test("a relaunch opens straight on the task view of the task looked at last, and
     await submitTask(page, "Speed up the build");
     await expect(taskShell(page)).toBeVisible();
 
-    await treeItem(page, "Fix the login").click();
+    await sidebarTaskRow(page, "Fix the login").click();
     await expect(page).toHaveURL(taskView(first.taskId));
     return first.taskId;
   });
@@ -96,7 +90,7 @@ test("a relaunch opens straight on the task view of the task looked at last, and
     await page.getByRole("link", { name: "Back to app" }).click();
     await expect(page).toHaveURL(taskView(looked));
 
-    await treeItem(page, "Speed up the build").click();
+    await sidebarTaskRow(page, "Speed up the build").click();
     await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/u);
     const other = page.url();
     expect(other).not.toBe(taskView(looked));

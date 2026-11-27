@@ -35,6 +35,7 @@ import {
   sessionTerminal,
   worktreeOf,
 } from "./session-screen.js";
+import { sidebarTaskRow } from "./sidebar-screen.js";
 import { expectTerminalText, terminalScreen } from "./terminal-screen.js";
 
 const PROMPT = "Fix the login\n\n-v and --help both fail";
@@ -333,10 +334,7 @@ test("after a relaunch of the app the session is off, and a click on it resumes 
       userData,
       async (app) => {
         const page = await app.firstWindow();
-        await page
-          .getByRole("tree", { name: "Tasks" })
-          .getByRole("treeitem", { level: 1, name: TITLE, exact: true })
-          .click();
+        await sidebarTaskRow(page, TITLE).click();
         await expect(sessionRow(page, TITLE)).toHaveAccessibleName(
           `${TITLE}, off`,
         );

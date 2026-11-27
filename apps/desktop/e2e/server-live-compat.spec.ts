@@ -25,6 +25,7 @@ import {
   openOrganization,
   sidebar,
 } from "./server-screen.js";
+import { sidebarTaskRow } from "./sidebar-screen.js";
 
 const OWNER = { email: "marie@northwind.dev", password: "owner-password-1" };
 
@@ -51,12 +52,6 @@ function serverBanner(page: Page, server: RealServer): Locator {
   return page
     .getByRole("status")
     .filter({ hasText: `Can't reach ${new URL(server.origin).host}.` });
-}
-
-function task(page: Page, name: string): Locator {
-  return page
-    .getByRole("tree", { name: "Tasks" })
-    .getByRole("treeitem", { level: 1, name, exact: true });
 }
 
 function fakeShell(): Record<string, string> {
@@ -89,7 +84,7 @@ function taskOrder(page: Page): Promise<string[]> {
     .evaluateAll((rows) =>
       rows
         .filter((row) => row.getAttribute("aria-level") === "1")
-        .map((row) => row.getAttribute("aria-label") ?? ""),
+        .map((row) => row.querySelector("a")?.textContent ?? ""),
     );
 }
 
@@ -103,7 +98,7 @@ async function expectLocalWorkGoesOn(
   await expect.poll(() => taskOrder(page)).toHaveLength(2);
   const [first = "", second = ""] = await taskOrder(page);
 
-  await task(page, second).dragTo(task(page, first), {
+  await sidebarTaskRow(page, second).dragTo(sidebarTaskRow(page, first), {
     targetPosition: { x: 40, y: 4 },
   });
 

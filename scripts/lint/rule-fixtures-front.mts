@@ -264,6 +264,21 @@ function reactHabits(slice: string): Sample[] {
       silent: [],
     },
     {
+      guards: "a front helper takes three positional parameters",
+      path: `${slice}/lib/lint-fixture-span.ts`,
+      source: `export function lintFixtureSpan(from: number, to: number, step: number): number[] {\n  return [from, to, step];\n}\n`,
+      fires: ["verdikt-style/max-params-outside-callbacks"],
+      silent: [],
+    },
+    {
+      guards:
+        "a callback in the options of a library call keeps the library's signature",
+      path: `${slice}/lib/lint-fixture-callbacks.ts`,
+      source: `declare function useLintFixtureMutation(options: { onError: (error: Error, input: string, context: unknown) => void }): void;\n\nexport function useLintFixtureSave(): void {\n  useLintFixtureMutation({\n    onError(error, input, context) {\n      console.error(error, input, context);\n    },\n  });\n}\n`,
+      fires: [],
+      silent: ["verdikt-style/max-params-outside-callbacks"],
+    },
+    {
       guards: "a zustand store is exported raw",
       path: store,
       source: `import { create } from "zustand";\n\nexport const useLintFixtureWorktreeStore = create<{ branch: string }>(() => ({ branch: "main" }));\n`,

@@ -145,6 +145,21 @@
         "typescript/no-unsafe-type-assertion": "off"
       }
     },
+    // Playwright serialises a `page.evaluate` callback into the page, so a helper it needs must be declared inside it.
+    {
+      "files": ["e2e/**"],
+      "rules": {
+        "unicorn/consistent-function-scoping": "off"
+      }
+    },
+    // A declaration file augments a module's types with a bare `import` and an empty `export {}`.
+    {
+      "files": ["**/*.d.ts"],
+      "rules": {
+        "import/no-unassigned-import": "off",
+        "unicorn/require-module-specifiers": "off"
+      }
+    },
     // Vite, Vitest, Playwright, tsdown, lint-staged and size-limit read their config from the module's default export.
     {
       "files": [

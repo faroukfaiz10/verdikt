@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -31,6 +32,14 @@ type LibInput = {
 };
 
 const libs: LibInput[] = [
+  {
+    file: "route-tree.gen.ts",
+    why: "a lib git ignores, such as generated code its wrapper imports",
+    flagged: false,
+    source: "export const routeTree = 1;\n",
+    board: 'import { routeTree } from "~/lib/route-tree.gen";',
+    extra: { ".gitignore": "src/lib/route-tree.gen.ts\n" },
+  },
   {
     file: "task-format.ts",
     why: "a lib reached by a single file through the ~ alias",
@@ -180,6 +189,7 @@ describe(RULE, () => {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, body);
     }
+    execFileSync("git", ["init", "--quiet"], { cwd: workspace });
     found = singleConsumerLibs(join(workspace, "tsconfig.json"));
   });
 

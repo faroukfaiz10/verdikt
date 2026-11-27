@@ -4,7 +4,7 @@
   "plugins": ["react", "jsx-a11y"],
   "jsPlugins": ["eslint-plugin-boundaries", "eslint-plugin-check-file"],
   "rules": {
-    "max-params": [
+    "verdikt-style/max-params-outside-callbacks": [
       "error",
       {
         "max": 2

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -106,6 +107,21 @@ const isCandidate = (path: string) =>
   !/\.d\.tsx?$/.test(path) &&
   path.split(sep).includes("lib");
 
+function ignoredByGit(dir: string, files: string[]): Set<string> {
+  const run = spawnSync("git", ["check-ignore", "--stdin", "-z"], {
+    cwd: dir,
+    input: files.join("\0"),
+    encoding: "utf8",
+  });
+  if (run.status !== 0) return new Set();
+  return new Set(
+    run.stdout
+      .split("\0")
+      .filter((path) => path !== "")
+      .map((path) => resolve(dir, path)),
+  );
+}
+
 export function singleConsumerLibs(projectPath: string): Violation[] {
   const project = readProject(projectPath);
   const ownFiles = project.fileNames.map((path) => resolve(path));
@@ -131,7 +147,9 @@ export function singleConsumerLibs(projectPath: string): Violation[] {
     }
   }
   const violations: Violation[] = [];
-  for (const file of ownFiles.filter(isCandidate)) {
+  const candidates = ownFiles.filter(isCandidate);
+  const ignored = ignoredByGit(dirname(resolve(projectPath)), candidates);
+  for (const file of candidates.filter((path) => !ignored.has(path))) {
     const users = consumers.get(file);
     if (users?.size !== 1) continue;
     const [consumer = ""] = users;
@@ -160,7 +178,7 @@ function main(): void {
   }
   if (violations.length > 0) {
     console.error(
-      `\n${RULE}: ${violations.length} lib file(s) with a single consumer. Move the code into the file that uses it. A lib file stays when it has a second consumer (its own spec counts), when merging would exceed ${MAX_MERGED_LINES} lines, or when it opens with "// single-consumer-lib-disable -- <reason>".`,
+      `\n${RULE}: ${violations.length} lib file(s) with a single consumer. Move the code into the file that uses it. A lib file stays when it has a second consumer (its own spec counts), when git ignores it, as generated code, when merging would exceed ${MAX_MERGED_LINES} lines, or when it opens with "// single-consumer-lib-disable -- <reason>".`,
     );
     process.exitCode = 1;
   }

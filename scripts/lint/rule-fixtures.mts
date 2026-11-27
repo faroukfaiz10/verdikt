@@ -341,6 +341,12 @@ async function main(): Promise<number> {
     if (gap !== null) report.problems.push(gap);
   }
   for (const target of targets) {
+    for (const sample of [...target.scaffold, ...target.samples]) {
+      if (!sample.path.startsWith(`${target.scope}/`))
+        report.problems.push(
+          `${TAG} the fixture "${sample.guards}" (${sample.path}) sits outside ${target.scope}, the only folder this script lints with ${target.config}, so it would pass without checking anything. Move it under ${target.scope}/.`,
+        );
+    }
     for (const sample of target.samples.filter(isVacuous)) {
       report.problems.push(
         `${TAG} the fixture "${sample.guards}" (${sample.path}) names no rule; give it a rule it must trip or one it must leave silent.`,

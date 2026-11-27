@@ -1,5 +1,17 @@
-import { useMatchRoute, useNavigate, useParams } from "@tanstack/react-router";
-import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import {
+  useMatchRoute,
+  useNavigate,
+  useParams,
+  useRouter,
+} from "@tanstack/react-router";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useState,
+} from "react";
 
 import { useAgentLaunchBlock } from "~/api/claude-code.queries";
 import { useNewerRelease } from "~/api/release.queries";
@@ -38,7 +50,7 @@ import { askWake, keepWakeOf } from "~/lib/session-wake";
 import { focusTerminalOf } from "~/lib/terminal-focus";
 
 type OpenPlace = {
-  taskId: string;
+  taskId: string | null;
   sessionId: string | null;
   newSession: boolean;
 };
@@ -52,6 +64,9 @@ const LazyRowMenu = lazy(() =>
 );
 
 function selectionOf({ taskId, sessionId, newSession }: OpenPlace): TreeMove {
+  if (taskId === null) {
+    return { selected: null, expand: null, collapse: null };
+  }
   if (sessionId !== null) {
     return {
       selected: sessionRowKey(taskId, sessionId),
@@ -92,6 +107,7 @@ export function SidebarContainer({ footer }: SidebarContainerProps) {
     strict: false,
     select: (params) => params.sessionId ?? null,
   });
+  const router = useRouter();
   const rowContext = rowContextOf(
     { surface: "row-menu", shownSessionId: openSessionId, openIn: null },
     agentLaunchBlock,
@@ -116,17 +132,33 @@ export function SidebarContainer({ footer }: SidebarContainerProps) {
           readings,
         });
 
+  const selectOpenRow = useEffectEvent(() => {
+    actions.navigate(
+      selectionOf({
+        taskId: openTaskId,
+        sessionId: openSessionId,
+        newSession: onNewSession,
+      }),
+    );
+  });
+
   useEffect(() => {
     actions.navigate(
-      openTaskId === null
-        ? { selected: null, expand: null, collapse: null }
-        : selectionOf({
-            taskId: openTaskId,
-            sessionId: openSessionId,
-            newSession: onNewSession,
-          }),
+      selectionOf({
+        taskId: openTaskId,
+        sessionId: openSessionId,
+        newSession: onNewSession,
+      }),
     );
   }, [openTaskId, openSessionId, onNewSession, actions]);
+
+  useEffect(
+    () =>
+      router.subscribe("onResolved", () => {
+        selectOpenRow();
+      }),
+    [router],
+  );
 
   const targetAt = (key: string) =>
     taskList.data === undefined ? null : targetOf(taskList.data.tasks, key);

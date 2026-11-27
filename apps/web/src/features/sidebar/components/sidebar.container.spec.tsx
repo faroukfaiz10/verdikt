@@ -24,7 +24,10 @@ import { ToasterMount } from "~/components/app-shell/toaster-mount";
 import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { SidebarContainer } from "~/features/sidebar/sidebar.container";
-import type { RowMenuPoint } from "~/features/sidebar/stores/sidebar";
+import {
+  type RowMenuPoint,
+  useSidebarActions,
+} from "~/features/sidebar/stores/sidebar";
 import { useSessionStatusActions } from "~/hooks/use-session-statuses";
 import { takeWake } from "~/lib/session-wake";
 
@@ -482,6 +485,53 @@ it("selects the row of the task whose work is open", async () => {
   expect(
     await screen.findByRole("status", { name: "Selected row" }),
   ).toHaveTextContent(`task:${SECOND}`);
+});
+
+function ArrowDownToTheSecondTask() {
+  const actions = useSidebarActions();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        actions.navigate({
+          selected: `task:${SECOND}`,
+          expand: null,
+          collapse: null,
+        });
+      }}
+    >
+      Arrow down to the second task
+    </button>
+  );
+}
+
+it("selects the open task again when it is opened again after the keyboard moved away from it", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  const view = renderSidebar(
+    <ArrowDownToTheSecondTask />,
+    `/tasks/${FIRST}/work`,
+  );
+  await vi.waitFor(() => {
+    expect(
+      screen.getByRole("status", { name: "Selected row" }),
+    ).toHaveTextContent(`task:${FIRST}`);
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Arrow down to the second task" }),
+  );
+  expect(
+    screen.getByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`task:${SECOND}`);
+
+  await act(() =>
+    view.navigate({ to: "/tasks/$taskId/work", params: { taskId: FIRST } }),
+  );
+
+  expect(
+    screen.getByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`task:${FIRST}`);
 });
 
 it("selects the row of the session that is open", async () => {

@@ -1,0 +1,78 @@
+import type { Migrations } from "@repo/db/migrator/database-migrator";
+import * as createPreference from "@repo/db/sqlite/migrations/0001-create-preference";
+import * as createStrictPreference from "@repo/db/sqlite/migrations/0002-create-strict-preference";
+import * as copyPreferenceRows from "@repo/db/sqlite/migrations/0003-copy-preference-rows";
+import * as replacePreference from "@repo/db/sqlite/migrations/0004-replace-preference";
+import * as createRepo from "@repo/db/sqlite/migrations/0005-create-repo";
+import * as createTask from "@repo/db/sqlite/migrations/0006-create-task";
+import * as createWorktree from "@repo/db/sqlite/migrations/0007-create-worktree";
+import * as createTrustedScript from "@repo/db/sqlite/migrations/0008-create-trusted-script";
+import * as createPortRange from "@repo/db/sqlite/migrations/0009-create-port-range";
+import * as createScriptRun from "@repo/db/sqlite/migrations/0010-create-script-run";
+import * as addTaskState from "@repo/db/sqlite/migrations/0011-add-task-state";
+import * as createSession from "@repo/db/sqlite/migrations/0012-create-session";
+import * as addSessionStatus from "@repo/db/sqlite/migrations/0013-add-session-status";
+import * as createSessionEvent from "@repo/db/sqlite/migrations/0014-create-session-event";
+import * as addSessionConversationFile from "@repo/db/sqlite/migrations/0015-add-session-conversation-file";
+import * as addTaskPinned from "@repo/db/sqlite/migrations/0016-add-task-pinned";
+import * as addSessionMarkedUnread from "@repo/db/sqlite/migrations/0017-add-session-marked-unread";
+import * as createOutsideDocument from "@repo/db/sqlite/migrations/0018-create-outside-document";
+import * as createComment from "@repo/db/sqlite/migrations/0019-create-comment";
+import * as addTaskArchive from "@repo/db/sqlite/migrations/0020-add-task-archive";
+import * as addSessionArchivedAt from "@repo/db/sqlite/migrations/0021-add-session-archived-at";
+import * as createArchiveRun from "@repo/db/sqlite/migrations/0022-create-archive-run";
+import * as createRestoreRun from "@repo/db/sqlite/migrations/0023-create-restore-run";
+import * as addRestoreRunKind from "@repo/db/sqlite/migrations/0024-add-restore-run-kind";
+import * as createTaskOutbox from "@repo/db/sqlite/migrations/0025-create-task-outbox";
+import * as createCommentOutbox from "@repo/db/sqlite/migrations/0026-create-comment-outbox";
+import * as createSyncOrganisation from "@repo/db/sqlite/migrations/0027-create-sync-organisation";
+import * as createDocument from "@repo/db/sqlite/migrations/0028-create-document";
+import * as createDocumentOutbox from "@repo/db/sqlite/migrations/0029-create-document-outbox";
+import * as createMemberDirectory from "@repo/db/sqlite/migrations/0030-create-member-directory";
+import * as createMemberTask from "@repo/db/sqlite/migrations/0031-create-member-task";
+import * as createMemberComment from "@repo/db/sqlite/migrations/0032-create-member-comment";
+import * as resetPullCursor from "@repo/db/sqlite/migrations/0033-reset-pull-cursor";
+import * as createSharedFolder from "@repo/db/sqlite/migrations/0034-create-shared-folder";
+import * as createMemberDocumentCopy from "@repo/db/sqlite/migrations/0035-create-member-document-copy";
+import * as createConversationUpload from "@repo/db/sqlite/migrations/0036-create-conversation-upload";
+import * as createSessionScreen from "@repo/db/sqlite/migrations/0037-create-session-screen";
+
+export const sqliteMigrations: Migrations = {
+  "0001-create-preference": createPreference,
+  "0002-create-strict-preference": createStrictPreference,
+  "0003-copy-preference-rows": copyPreferenceRows,
+  "0004-replace-preference": replacePreference,
+  "0005-create-repo": createRepo,
+  "0006-create-task": createTask,
+  "0007-create-worktree": createWorktree,
+  "0008-create-trusted-script": createTrustedScript,
+  "0009-create-port-range": createPortRange,
+  "0010-create-script-run": createScriptRun,
+  "0011-add-task-state": addTaskState,
+  "0012-create-session": createSession,
+  "0013-add-session-status": addSessionStatus,
+  "0014-create-session-event": createSessionEvent,
+  "0015-add-session-conversation-file": addSessionConversationFile,
+  "0016-add-task-pinned": addTaskPinned,
+  "0017-add-session-marked-unread": addSessionMarkedUnread,
+  "0018-create-outside-document": createOutsideDocument,
+  "0019-create-comment": createComment,
+  "0020-add-task-archive": addTaskArchive,
+  "0021-add-session-archived-at": addSessionArchivedAt,
+  "0022-create-archive-run": createArchiveRun,
+  "0023-create-restore-run": createRestoreRun,
+  "0024-add-restore-run-kind": addRestoreRunKind,
+  "0025-create-task-outbox": createTaskOutbox,
+  "0026-create-comment-outbox": createCommentOutbox,
+  "0027-create-sync-organisation": createSyncOrganisation,
+  "0028-create-document": createDocument,
+  "0029-create-document-outbox": createDocumentOutbox,
+  "0030-create-member-directory": createMemberDirectory,
+  "0031-create-member-task": createMemberTask,
+  "0032-create-member-comment": createMemberComment,
+  "0033-reset-pull-cursor": resetPullCursor,
+  "0034-create-shared-folder": createSharedFolder,
+  "0035-create-member-document-copy": createMemberDocumentCopy,
+  "0036-create-conversation-upload": createConversationUpload,
+  "0037-create-session-screen": createSessionScreen,
+};

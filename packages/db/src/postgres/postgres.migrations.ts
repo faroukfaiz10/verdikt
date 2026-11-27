@@ -1,0 +1,34 @@
+import type { Migrations } from "@repo/db/migrator/database-migrator";
+import * as createAuthTables from "@repo/db/postgres/migrations/0001-create-auth-tables";
+import * as createLink from "@repo/db/postgres/migrations/0002-create-link";
+import * as createServerSetting from "@repo/db/postgres/migrations/0003-create-server-setting";
+import * as indexLinkForeignKeys from "@repo/db/postgres/migrations/0004-index-link-foreign-keys";
+import * as createTask from "@repo/db/postgres/migrations/0005-create-task";
+import * as addTaskState from "@repo/db/postgres/migrations/0006-add-task-state";
+import * as checkTaskState from "@repo/db/postgres/migrations/0007-check-task-state";
+import * as addTaskPinned from "@repo/db/postgres/migrations/0008-add-task-pinned";
+import * as addTaskArchive from "@repo/db/postgres/migrations/0009-add-task-archive";
+import * as widenTaskStateCheck from "@repo/db/postgres/migrations/0010-widen-task-state-check";
+import * as createComment from "@repo/db/postgres/migrations/0011-create-comment";
+import * as addTaskSyncSeq from "@repo/db/postgres/migrations/0012-add-task-sync-seq";
+import * as createSyncJournal from "@repo/db/postgres/migrations/0013-create-sync-journal";
+import * as createDocument from "@repo/db/postgres/migrations/0014-create-document";
+import * as createConversationCopy from "@repo/db/postgres/migrations/0015-create-conversation-copy";
+
+export const postgresMigrations: Migrations = {
+  "0001-create-auth-tables": createAuthTables,
+  "0002-create-link": createLink,
+  "0003-create-server-setting": createServerSetting,
+  "0004-index-link-foreign-keys": indexLinkForeignKeys,
+  "0005-create-task": createTask,
+  "0006-add-task-state": addTaskState,
+  "0007-check-task-state": checkTaskState,
+  "0008-add-task-pinned": addTaskPinned,
+  "0009-add-task-archive": addTaskArchive,
+  "0010-widen-task-state-check": widenTaskStateCheck,
+  "0011-create-comment": createComment,
+  "0012-add-task-sync-seq": addTaskSyncSeq,
+  "0013-create-sync-journal": createSyncJournal,
+  "0014-create-document": createDocument,
+  "0015-create-conversation-copy": createConversationCopy,
+};

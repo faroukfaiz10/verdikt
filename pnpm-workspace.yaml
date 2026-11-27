@@ -42,7 +42,10 @@ catalog:
   "@orpc/openapi": 1.16.1
   "@orpc/server": ^1.16.1
   "@orpc/zod": 1.16.1
+  "@types/better-sqlite3": ^9.6.0
   "@types/node": ^24.19.2
+  better-sqlite3: ^13.0.3
+  kysely: 0.29.7
   testcontainers: ^12.2.1
   tsdown: 0.23.4
   tsx: ^4.23.13

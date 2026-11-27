@@ -1,0 +1,192 @@
+import {
+  ARCHIVE_RUN_COLUMNS,
+  type ArchiveRunTable,
+} from "@repo/db/sqlite/tables/archive-run.table";
+import {
+  COMMENT_OUTBOX_TARGET_COLUMNS,
+  type CommentOutboxTargetTable,
+} from "@repo/db/sqlite/tables/comment-outbox-target.table";
+import {
+  COMMENT_OUTBOX_COLUMNS,
+  type CommentOutboxTable,
+} from "@repo/db/sqlite/tables/comment-outbox.table";
+import {
+  COMMENT_RESOLUTION_OUTBOX_COLUMNS,
+  type CommentResolutionOutboxTable,
+} from "@repo/db/sqlite/tables/comment-resolution-outbox.table";
+import {
+  CONVERSATION_UPLOAD_COLUMNS,
+  type ConversationUploadTable,
+} from "@repo/db/sqlite/tables/conversation-upload.table";
+import {
+  DOCUMENT_FILE_COLUMNS,
+  type DocumentFileTable,
+} from "@repo/db/sqlite/tables/document-file.table";
+import {
+  DOCUMENT_OUTBOX_COLUMNS,
+  DOCUMENT_OUTBOX_TARGET_COLUMNS,
+  type DocumentOutboxTable,
+  type DocumentOutboxTargetTable,
+} from "@repo/db/sqlite/tables/document-outbox.table";
+import {
+  MEMBER_COMMENT_THREAD_COLUMNS,
+  type MemberCommentThreadTable,
+} from "@repo/db/sqlite/tables/member-comment-thread.table";
+import {
+  MEMBER_COMMENT_COLUMNS,
+  type MemberCommentTable,
+} from "@repo/db/sqlite/tables/member-comment.table";
+import {
+  MEMBER_DIRECTORY_COLUMNS,
+  type MemberDirectoryTable,
+} from "@repo/db/sqlite/tables/member-directory.table";
+import {
+  MEMBER_DOCUMENT_COPY_COLUMNS,
+  type MemberDocumentCopyTable,
+} from "@repo/db/sqlite/tables/member-document-copy.table";
+import {
+  MEMBER_DOCUMENT_COLUMNS,
+  type MemberDocumentTable,
+} from "@repo/db/sqlite/tables/member-document.table";
+import {
+  MEMBER_TASK_OUTSIDE_COLUMNS,
+  type MemberTaskOutsideTable,
+} from "@repo/db/sqlite/tables/member-task-outside.table";
+import {
+  MEMBER_TASK_COLUMNS,
+  type MemberTaskTable,
+} from "@repo/db/sqlite/tables/member-task.table";
+import {
+  OUTSIDE_DOCUMENT_COLUMNS,
+  type OutsideDocumentTable,
+} from "@repo/db/sqlite/tables/outside-document.table";
+import {
+  PORT_RANGE_COLUMNS,
+  type PortRangeTable,
+} from "@repo/db/sqlite/tables/port-range.table";
+import {
+  PREFERENCE_COLUMNS,
+  type PreferenceTable,
+} from "@repo/db/sqlite/tables/preference.table";
+import {
+  REPO_COLUMNS,
+  type RepoTable,
+} from "@repo/db/sqlite/tables/repo.table";
+import {
+  RESTORE_RUN_COLUMNS,
+  type RestoreRunTable,
+} from "@repo/db/sqlite/tables/restore-run.table";
+import {
+  SCRIPT_RUN_COLUMNS,
+  type ScriptRunTable,
+} from "@repo/db/sqlite/tables/script-run.table";
+import {
+  SESSION_EVENT_COLUMNS,
+  type SessionEventTable,
+} from "@repo/db/sqlite/tables/session-event.table";
+import {
+  SESSION_SCREEN_COLUMNS,
+  type SessionScreenTable,
+} from "@repo/db/sqlite/tables/session-screen.table";
+import {
+  SESSION_COLUMNS,
+  type SessionTable,
+} from "@repo/db/sqlite/tables/session.table";
+import {
+  SHARED_FOLDER_COLUMNS,
+  type SharedFolderTable,
+} from "@repo/db/sqlite/tables/shared-folder.table";
+import {
+  SYNC_ORGANISATION_COLUMNS,
+  type SyncOrganisationTable,
+} from "@repo/db/sqlite/tables/sync-organisation.table";
+import {
+  TASK_OUTBOX_TARGET_COLUMNS,
+  type TaskOutboxTargetTable,
+} from "@repo/db/sqlite/tables/task-outbox-target.table";
+import {
+  TASK_OUTBOX_COLUMNS,
+  type TaskOutboxTable,
+} from "@repo/db/sqlite/tables/task-outbox.table";
+import {
+  TRUSTED_SCRIPT_COLUMNS,
+  type TrustedScriptTable,
+} from "@repo/db/sqlite/tables/trusted-script.table";
+import {
+  WORKTREE_COLUMNS,
+  type WorktreeTable,
+} from "@repo/db/sqlite/tables/worktree.table";
+import {
+  SYNCED_COLUMNS,
+  type SyncedDatabase,
+} from "@repo/db/synced/synced.database";
+import type { DatabaseColumns } from "@repo/db/table-columns/table-columns";
+
+export interface HostTables {
+  preference: PreferenceTable;
+  repo: RepoTable;
+  worktree: WorktreeTable;
+  trusted_script: TrustedScriptTable;
+  port_range: PortRangeTable;
+  script_run: ScriptRunTable;
+  session: SessionTable;
+  session_event: SessionEventTable;
+  outside_document: OutsideDocumentTable;
+  archive_run: ArchiveRunTable;
+  restore_run: RestoreRunTable;
+  task_outbox: TaskOutboxTable;
+  task_outbox_target: TaskOutboxTargetTable;
+  comment_outbox: CommentOutboxTable;
+  comment_outbox_target: CommentOutboxTargetTable;
+  document_outbox: DocumentOutboxTable;
+  document_outbox_target: DocumentOutboxTargetTable;
+  document_file: DocumentFileTable;
+  sync_organisation: SyncOrganisationTable;
+  member_directory: MemberDirectoryTable;
+  member_task: MemberTaskTable;
+  member_document: MemberDocumentTable;
+  member_task_outside: MemberTaskOutsideTable;
+  member_comment_thread: MemberCommentThreadTable;
+  member_comment: MemberCommentTable;
+  comment_resolution_outbox: CommentResolutionOutboxTable;
+  shared_folder: SharedFolderTable;
+  member_document_copy: MemberDocumentCopyTable;
+  conversation_upload: ConversationUploadTable;
+  session_screen: SessionScreenTable;
+}
+
+export type SqliteDatabase = SyncedDatabase & HostTables;
+
+export const SQLITE_COLUMNS = {
+  ...SYNCED_COLUMNS,
+  preference: PREFERENCE_COLUMNS,
+  repo: REPO_COLUMNS,
+  worktree: WORKTREE_COLUMNS,
+  trusted_script: TRUSTED_SCRIPT_COLUMNS,
+  port_range: PORT_RANGE_COLUMNS,
+  script_run: SCRIPT_RUN_COLUMNS,
+  session: SESSION_COLUMNS,
+  session_event: SESSION_EVENT_COLUMNS,
+  outside_document: OUTSIDE_DOCUMENT_COLUMNS,
+  archive_run: ARCHIVE_RUN_COLUMNS,
+  restore_run: RESTORE_RUN_COLUMNS,
+  task_outbox: TASK_OUTBOX_COLUMNS,
+  task_outbox_target: TASK_OUTBOX_TARGET_COLUMNS,
+  comment_outbox: COMMENT_OUTBOX_COLUMNS,
+  comment_outbox_target: COMMENT_OUTBOX_TARGET_COLUMNS,
+  document_outbox: DOCUMENT_OUTBOX_COLUMNS,
+  document_outbox_target: DOCUMENT_OUTBOX_TARGET_COLUMNS,
+  document_file: DOCUMENT_FILE_COLUMNS,
+  sync_organisation: SYNC_ORGANISATION_COLUMNS,
+  member_directory: MEMBER_DIRECTORY_COLUMNS,
+  member_task: MEMBER_TASK_COLUMNS,
+  member_document: MEMBER_DOCUMENT_COLUMNS,
+  member_task_outside: MEMBER_TASK_OUTSIDE_COLUMNS,
+  member_comment_thread: MEMBER_COMMENT_THREAD_COLUMNS,
+  member_comment: MEMBER_COMMENT_COLUMNS,
+  comment_resolution_outbox: COMMENT_RESOLUTION_OUTBOX_COLUMNS,
+  shared_folder: SHARED_FOLDER_COLUMNS,
+  member_document_copy: MEMBER_DOCUMENT_COPY_COLUMNS,
+  conversation_upload: CONVERSATION_UPLOAD_COLUMNS,
+  session_screen: SESSION_SCREEN_COLUMNS,
+} as const satisfies DatabaseColumns<SqliteDatabase>;

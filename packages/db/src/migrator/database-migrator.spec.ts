@@ -1,0 +1,578 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  DatabaseFromNewerVersionError,
+  DatabaseMigrator,
+  ForeignKeyViolationError,
+  MigrationFailedError,
+  type Migrations,
+} from "@repo/db/migrator/database-migrator";
+import * as createPreference from "@repo/db/sqlite/migrations/0001-create-preference";
+import { sqliteMigrations } from "@repo/db/sqlite/sqlite.migrations";
+import Database from "better-sqlite3";
+import { Kysely, SqliteDialect, sql } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const createTable = (name: string) => ({
+  up: async (database: Kysely<unknown>) => {
+    await sql
+      .raw(`create table ${name} (id text primary key)`)
+      .execute(database);
+  },
+});
+
+const failing = {
+  up: async () => {
+    throw new Error("boom");
+  },
+};
+
+function gate(): { promise: Promise<void>; resolve: () => void } {
+  const settlers: (() => void)[] = [];
+  const promise = new Promise<void>((settle) => {
+    settlers.push(settle);
+  });
+  return {
+    promise,
+    resolve: () => {
+      for (const settle of settlers) {
+        settle();
+      }
+    },
+  };
+}
+
+function open(filename: string, busyTimeoutMs = 5000): Kysely<any> {
+  return new Kysely({
+    dialect: new SqliteDialect({
+      database: () => {
+        const database = new Database(filename);
+        database.pragma("journal_mode = WAL");
+        database.pragma("foreign_keys = ON");
+        database.pragma(`busy_timeout = ${busyTimeoutMs}`);
+        return Promise.resolve(database);
+      },
+    }),
+  });
+}
+
+async function userTables(db: Kysely<any>): Promise<string[]> {
+  const tables = await db.introspection.getTables();
+  return tables.map((table) => table.name).toSorted();
+}
+
+async function bookkeeping(db: Kysely<any>): Promise<string[]> {
+  const tables = await db.introspection.getTables({
+    withInternalKyselyTables: true,
+  });
+  if (!tables.some((table) => table.name === "kysely_migration")) {
+    return [];
+  }
+  const rows = await db
+    .selectFrom("kysely_migration")
+    .select("name")
+    .orderBy("name")
+    .execute();
+  return rows.map((row: { name: string }) => row.name);
+}
+
+async function foreignKeys(db: Kysely<any>): Promise<number | undefined> {
+  const { rows } = await sql<{
+    foreign_keys: number;
+  }>`pragma foreign_keys`.execute(db);
+  return rows[0]?.foreign_keys;
+}
+
+describe("DatabaseMigrator", () => {
+  let directory: string;
+  let filename: string;
+  let db: Kysely<any>;
+  const opened: Kysely<any>[] = [];
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "verdikt-migrator-"));
+    filename = join(directory, "app.db");
+    db = open(filename);
+    opened.push(db);
+  });
+
+  afterEach(async () => {
+    for (const database of opened.splice(0)) {
+      await database.destroy();
+    }
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("applies the migrations in the order of their names", async () => {
+    const migrator = new DatabaseMigrator(db, {
+      "0002-second": createTable("second"),
+      "0001-first": createTable("first"),
+    });
+
+    await expect(migrator.migrateToLatest()).resolves.toEqual([
+      "0001-first",
+      "0002-second",
+    ]);
+    await expect(userTables(db)).resolves.toEqual(["first", "second"]);
+  });
+
+  it("applies nothing the second time", async () => {
+    const migrations = { "0001-first": createTable("first") };
+    await new DatabaseMigrator(db, migrations).migrateToLatest();
+
+    await expect(
+      new DatabaseMigrator(db, migrations).migrateToLatest(),
+    ).resolves.toEqual([]);
+  });
+
+  it("lists the migrations not applied yet", async () => {
+    await new DatabaseMigrator(db, {
+      "0001-first": createTable("first"),
+    }).migrateToLatest();
+
+    await expect(
+      new DatabaseMigrator(db, {
+        "0001-first": createTable("first"),
+        "0002-second": createTable("second"),
+      }).state(),
+    ).resolves.toEqual({ executed: ["0001-first"], pending: ["0002-second"] });
+  });
+
+  it("names the migration that failed", async () => {
+    const migrator = new DatabaseMigrator(db, {
+      "0001-first": createTable("first"),
+      "0002-broken": {
+        up: async (database) => {
+          await sql.raw("create tabel broken").execute(database);
+        },
+      },
+    });
+
+    await expect(migrator.migrateToLatest()).rejects.toThrow(
+      MigrationFailedError,
+    );
+    await expect(migrator.migrateToLatest()).rejects.toThrow(/0002-broken/);
+  });
+
+  describe("on SQLite", () => {
+    it("leaves a fresh file empty when a migration of the run fails", async () => {
+      await expect(
+        new DatabaseMigrator(db, {
+          "0001-first": createTable("first"),
+          "0002-second": createTable("second"),
+          "0003-broken": failing,
+        }).migrateToLatest(),
+      ).rejects.toThrow(/0003-broken/);
+
+      await expect(userTables(db)).resolves.toEqual([]);
+      await expect(bookkeeping(db)).resolves.toEqual([]);
+    });
+
+    it("keeps the schema and bookkeeping of earlier runs when a later run fails", async () => {
+      await new DatabaseMigrator(db, {
+        "0001-first": createTable("first"),
+      }).migrateToLatest();
+
+      await expect(
+        new DatabaseMigrator(db, {
+          "0001-first": createTable("first"),
+          "0002-second": createTable("second"),
+          "0003-broken": failing,
+        }).migrateToLatest(),
+      ).rejects.toThrow(MigrationFailedError);
+
+      await expect(userTables(db)).resolves.toEqual(["first"]);
+      await expect(bookkeeping(db)).resolves.toEqual(["0001-first"]);
+    });
+
+    it("keeps nothing of a run when the file is reopened after it failed", async () => {
+      await expect(
+        new DatabaseMigrator(db, {
+          "0001-first": createTable("first"),
+          "0002-broken": failing,
+        }).migrateToLatest(),
+      ).rejects.toThrow(MigrationFailedError);
+      await db.destroy();
+      opened.splice(0);
+
+      const reopened = open(filename);
+      opened.push(reopened);
+
+      await expect(userTables(reopened)).resolves.toEqual([]);
+      await expect(bookkeeping(reopened)).resolves.toEqual([]);
+    });
+
+    it("rejects a run that leaves a row pointing at nothing", async () => {
+      await expect(
+        new DatabaseMigrator(db, {
+          "0001-parent": createTable("parent"),
+          "0002-child": {
+            up: async (database: Kysely<unknown>) => {
+              await sql`create table child (id text primary key, parent_id text not null references parent (id))`.execute(
+                database,
+              );
+              await sql`insert into child (id, parent_id) values ('c1', 'missing')`.execute(
+                database,
+              );
+            },
+          },
+        }).migrateToLatest(),
+      ).rejects.toThrow(ForeignKeyViolationError);
+
+      await expect(userTables(db)).resolves.toEqual([]);
+      await expect(bookkeeping(db)).resolves.toEqual([]);
+    });
+
+    it("lets a run rebuild a referenced table and turns foreign keys back on", async () => {
+      const child = {
+        up: async (database: Kysely<unknown>) => {
+          await sql`create table child (id text primary key, parent_id text not null references parent (id))`.execute(
+            database,
+          );
+          await sql`insert into parent (id) values ('p1')`.execute(database);
+          await sql`insert into child (id, parent_id) values ('c1', 'p1')`.execute(
+            database,
+          );
+        },
+      };
+      await new DatabaseMigrator(db, {
+        "0001-parent": createTable("parent"),
+        "0002-child": child,
+      }).migrateToLatest();
+
+      await new DatabaseMigrator(db, {
+        "0001-parent": createTable("parent"),
+        "0002-child": child,
+        "0003-rebuild-parent": {
+          up: async (database: Kysely<unknown>) => {
+            await sql`create table parent_next (id text primary key, name text)`.execute(
+              database,
+            );
+            await sql`insert into parent_next (id) select id from parent`.execute(
+              database,
+            );
+            await sql`drop table parent`.execute(database);
+            await sql`alter table parent_next rename to parent`.execute(
+              database,
+            );
+          },
+        },
+      }).migrateToLatest();
+
+      await expect(foreignKeys(db)).resolves.toBe(1);
+      await expect(
+        sql`insert into child (id, parent_id) values ('c2', 'missing')`.execute(
+          db,
+        ),
+      ).rejects.toThrow(/FOREIGN KEY/);
+    });
+
+    it("turns foreign keys back on after a failed run", async () => {
+      await expect(
+        new DatabaseMigrator(db, {
+          "0001-broken": failing,
+        }).migrateToLatest(),
+      ).rejects.toThrow(MigrationFailedError);
+
+      await expect(foreignKeys(db)).resolves.toBe(1);
+    });
+
+    it("lets only one connection migrate the file at a time", async () => {
+      const held = gate();
+      const running = gate();
+      const migrations: Migrations = {
+        "0001-slow": {
+          up: async (database: Kysely<unknown>) => {
+            await createTable("slow").up(database);
+            running.resolve();
+            await held.promise;
+          },
+        },
+      };
+      const first = new DatabaseMigrator(db, migrations).migrateToLatest();
+      await running.promise;
+      const other = open(filename, 0);
+      opened.push(other);
+
+      await expect(
+        new DatabaseMigrator(other, migrations).migrateToLatest(),
+      ).rejects.toThrow(/locked|busy/i);
+
+      held.resolve();
+      await expect(first).resolves.toEqual(["0001-slow"]);
+      await expect(
+        new DatabaseMigrator(other, migrations).migrateToLatest(),
+      ).resolves.toEqual([]);
+    });
+  });
+
+  describe("the host's own list", () => {
+    it("rebuilds a released preference table as STRICT, keeping every row", async () => {
+      await new DatabaseMigrator(db, {
+        "0001-create-preference": createPreference,
+      }).migrateToLatest();
+      await sql`insert into preference (name, value, created_at, updated_at) values ('theme', '{"v":1,"value":"dark"}', '2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z')`.execute(
+        db,
+      );
+
+      const throughThePreferenceRebuild = Object.fromEntries(
+        Object.entries(sqliteMigrations).filter(
+          ([name]) => name <= "0004-replace-preference",
+        ),
+      );
+
+      await expect(
+        new DatabaseMigrator(db, throughThePreferenceRebuild).migrateToLatest(),
+      ).resolves.toEqual([
+        "0002-create-strict-preference",
+        "0003-copy-preference-rows",
+        "0004-replace-preference",
+      ]);
+
+      await expect(userTables(db)).resolves.toEqual(["preference"]);
+      const { rows: strict } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'preference'`.execute(
+        db,
+      );
+      expect(strict).toEqual([{ strict: 1 }]);
+      await expect(
+        db.selectFrom("preference").selectAll().execute(),
+      ).resolves.toEqual([
+        {
+          name: "theme",
+          value: '{"v":1,"value":"dark"}',
+          created_at: "2026-11-01T00:00:00.000Z",
+          updated_at: "2026-11-02T00:00:00.000Z",
+        },
+      ]);
+    });
+
+    it("creates the member directory as a STRICT table", async () => {
+      const throughTheMemberDirectory = Object.fromEntries(
+        Object.entries(sqliteMigrations).filter(
+          ([name]) => name <= "0030-create-member-directory",
+        ),
+      );
+
+      await new DatabaseMigrator(
+        db,
+        throughTheMemberDirectory,
+      ).migrateToLatest();
+
+      await expect(userTables(db)).resolves.toContain("member_directory");
+      const { rows: strict } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'member_directory'`.execute(
+        db,
+      );
+      expect(strict).toEqual([{ strict: 1 }]);
+    });
+
+    it("creates the rows of other members apart, as STRICT tables", async () => {
+      await new DatabaseMigrator(db, sqliteMigrations).migrateToLatest();
+
+      const { rows } = await sql<{
+        name: string;
+        strict: number;
+      }>`select name, strict from pragma_table_list where name in ('member_task', 'member_document', 'member_task_outside', 'member_comment_thread', 'member_comment', 'comment_resolution_outbox') order by name`.execute(
+        db,
+      );
+      expect(rows).toEqual([
+        { name: "comment_resolution_outbox", strict: 1 },
+        { name: "member_comment", strict: 1 },
+        { name: "member_comment_thread", strict: 1 },
+        { name: "member_document", strict: 1 },
+        { name: "member_task", strict: 1 },
+        { name: "member_task_outside", strict: 1 },
+      ]);
+    });
+
+    it("moves every pull cursor back to 0 and keeps the rest of the row", async () => {
+      const beforeTheReset = Object.fromEntries(
+        Object.entries(sqliteMigrations).filter(
+          ([name]) => name < "0033-reset-pull-cursor",
+        ),
+      );
+      await new DatabaseMigrator(db, beforeTheReset).migrateToLatest();
+      await sql`insert into sync_organisation (org_id, owner, client_id, attached, stage, last_mutation_id, cursor, created_at, updated_at) values ('org-1', 'me', 'client-1', 1, 'live', 7, 42, '2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z')`.execute(
+        db,
+      );
+
+      const throughTheReset = Object.fromEntries(
+        Object.entries(sqliteMigrations).filter(
+          ([name]) => name <= "0033-reset-pull-cursor",
+        ),
+      );
+      await expect(
+        new DatabaseMigrator(db, throughTheReset).migrateToLatest(),
+      ).resolves.toEqual(["0033-reset-pull-cursor"]);
+
+      await expect(
+        db
+          .selectFrom("sync_organisation")
+          .select([
+            "org_id",
+            "owner",
+            "client_id",
+            "attached",
+            "stage",
+            "last_mutation_id",
+            "cursor",
+            "created_at",
+            "updated_at",
+          ])
+          .execute(),
+      ).resolves.toEqual([
+        {
+          org_id: "org-1",
+          owner: "me",
+          client_id: "client-1",
+          attached: 1,
+          stage: "live",
+          last_mutation_id: 7,
+          cursor: 0,
+          created_at: "2026-11-01T00:00:00.000Z",
+          updated_at: "2026-11-02T00:00:00.000Z",
+        },
+      ]);
+    });
+
+    it("creates the shared folder links as a STRICT table", async () => {
+      await new DatabaseMigrator(db, sqliteMigrations).migrateToLatest();
+
+      const { rows } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'shared_folder'`.execute(
+        db,
+      );
+      expect(rows).toEqual([{ strict: 1 }]);
+    });
+
+    it("creates the index of member document copies as a STRICT table keyed by task and path", async () => {
+      await new DatabaseMigrator(db, sqliteMigrations).migrateToLatest();
+
+      const { rows } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'member_document_copy'`.execute(
+        db,
+      );
+      const { rows: keys } = await sql<{
+        name: string;
+        pk: number;
+      }>`select name, pk from pragma_table_info('member_document_copy') where pk > 0 order by pk`.execute(
+        db,
+      );
+      expect(rows).toEqual([{ strict: 1 }]);
+      expect(keys).toEqual([
+        { name: "task_id", pk: 1 },
+        { name: "path", pk: 2 },
+      ]);
+    });
+
+    it("creates the conversation uploads as a STRICT table, one per conversation of a member", async () => {
+      await new DatabaseMigrator(db, sqliteMigrations).migrateToLatest();
+      const insert = (id: string) =>
+        sql`insert into conversation_upload (id, org_id, owner, conversation_id, session_id, task_id, file, copy_id, "offset", next_seq, tail_start, state, created_at, updated_at) values (${id}, 'org-1', 'me', 'conv-1', 's', 't', '/f', 'c', 0, 0, 0, 'following', 'a', 'b')`.execute(
+          db,
+        );
+
+      const { rows } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'conversation_upload'`.execute(
+        db,
+      );
+      await insert("u-1");
+
+      expect(rows).toEqual([{ strict: 1 }]);
+      await expect(insert("u-2")).rejects.toThrow(/UNIQUE/u);
+    });
+
+    it("creates the last screens of sessions as a STRICT table, one per session, indexed by task", async () => {
+      await new DatabaseMigrator(db, sqliteMigrations).migrateToLatest();
+      const insert = (taskId: string) =>
+        sql`insert into session_screen (session_id, task_id, screen, created_at, updated_at) values ('session-1', ${taskId}, 'screen', 'a', 'b')`.execute(
+          db,
+        );
+
+      const { rows } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'session_screen'`.execute(
+        db,
+      );
+      const { rows: indexes } = await sql<{
+        name: string;
+      }>`select name from pragma_index_list('session_screen') where origin = 'c'`.execute(
+        db,
+      );
+      await insert("task-1");
+
+      expect(rows).toEqual([{ strict: 1 }]);
+      expect(indexes).toEqual([{ name: "session_screen_task_index" }]);
+      await expect(insert("task-2")).rejects.toThrow(/UNIQUE/u);
+    });
+
+    it("keeps the old table untouched when the rebuild fails halfway", async () => {
+      await new DatabaseMigrator(db, {
+        "0001-create-preference": createPreference,
+      }).migrateToLatest();
+      await sql`insert into preference (name, value, created_at, updated_at) values ('theme', 'x', 'a', 'b')`.execute(
+        db,
+      );
+
+      await expect(
+        new DatabaseMigrator(db, {
+          ...sqliteMigrations,
+          "0005-broken": failing,
+        }).migrateToLatest(),
+      ).rejects.toThrow(MigrationFailedError);
+
+      await expect(userTables(db)).resolves.toEqual(["preference"]);
+      await expect(bookkeeping(db)).resolves.toEqual([
+        "0001-create-preference",
+      ]);
+      const { rows: strict } = await sql<{
+        strict: number;
+      }>`select strict from pragma_table_list where name = 'preference'`.execute(
+        db,
+      );
+      expect(strict).toEqual([{ strict: 0 }]);
+    });
+  });
+
+  describe("on a database a newer version wrote", () => {
+    beforeEach(async () => {
+      await new DatabaseMigrator(db, {
+        "0001-first": createTable("first"),
+        "0002-second": createTable("second"),
+      }).migrateToLatest();
+    });
+
+    it("refuses to migrate and names the migrations it does not know", async () => {
+      const migrator = new DatabaseMigrator(db, {
+        "0001-first": createTable("first"),
+        "0002-renamed": createTable("renamed"),
+      });
+
+      const error = await migrator.migrateToLatest().catch((caught) => caught);
+
+      expect(error).toBeInstanceOf(DatabaseFromNewerVersionError);
+      expect(error).toMatchObject({ unknownMigrations: ["0002-second"] });
+      await expect(userTables(db)).resolves.toEqual(["first", "second"]);
+      await expect(bookkeeping(db)).resolves.toEqual([
+        "0001-first",
+        "0002-second",
+      ]);
+    });
+
+    it("refuses to report its state", async () => {
+      await expect(
+        new DatabaseMigrator(db, {
+          "0001-first": createTable("first"),
+        }).state(),
+      ).rejects.toThrow(DatabaseFromNewerVersionError);
+    });
+  });
+});

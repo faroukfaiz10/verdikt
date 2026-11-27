@@ -1,0 +1,25 @@
+import type { TableColumns } from "@repo/db/table-columns/table-columns";
+
+export interface MemberTaskTable {
+  id: string;
+  org_id: string;
+  owner: string;
+  title: string;
+  repo_name: string;
+  branch: string | null;
+  archived_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export const MEMBER_TASK_COLUMNS = {
+  id: { kind: "text", nullable: false, optional: false },
+  org_id: { kind: "text", nullable: false, optional: false },
+  owner: { kind: "text", nullable: false, optional: false },
+  title: { kind: "text", nullable: false, optional: false },
+  repo_name: { kind: "text", nullable: false, optional: false },
+  branch: { kind: "text", nullable: true, optional: true },
+  archived_at: { kind: "timestamp", nullable: true, optional: true },
+  created_at: { kind: "timestamp", nullable: false, optional: false },
+  updated_at: { kind: "timestamp", nullable: false, optional: false },
+} as const satisfies TableColumns<MemberTaskTable>;

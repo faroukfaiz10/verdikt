@@ -1,0 +1,119 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/node.json"],
+  "jsPlugins": ["../../oxlint-plugins/back/db/index.js"],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/db/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/db/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["*", "!@repo/db/**", "!kysely", "!kysely/**"],
+            "message": "@repo/db imports only kysely and its own files, because the host bundles it into the desktop app and the server runs it, so anything else would ship to both."
+          }
+        ]
+      }
+    ],
+    "typescript/consistent-type-imports": [
+      "error",
+      { "fixStyle": "inline-type-imports", "prefer": "type-imports" }
+    ],
+
+    "verdikt-db/destructive-change-is-acknowledged": "error",
+    "verdikt-db/ids-are-minted-by-the-app": "error",
+    "verdikt-db/migration-exports-only-up": "error",
+    "verdikt-db/migration-imports-are-frozen": "error",
+    "verdikt-db/migration-is-listed": "error",
+    "verdikt-db/migration-list-is-ordered": "error",
+    "verdikt-db/migration-list-only-lists": "error",
+    "verdikt-db/postgres-locking-change-is-acknowledged": "error",
+    "verdikt-db/raw-sql-is-acknowledged": "error",
+    "verdikt-db/schema-and-data-stay-apart": "error",
+    "verdikt-db/sqlite-added-column-is-supported": "error",
+    "verdikt-db/sqlite-alter-table-is-supported": "error",
+    "verdikt-db/sqlite-no-foreign-keys-pragma": "error",
+    "verdikt-db/src-holds-only-known-files": "error",
+    "verdikt-db/synced-column-type-is-portable": "error",
+    "verdikt-db/synced-foreign-keys-never-rewrite-rows": "error",
+    "verdikt-db/synced-table-has-sync-index": "error"
+  },
+  "overrides": [
+    // These import patterns guard what the package ships; a build or test config runs on the developer's machine and ships nothing.
+    {
+      "files": ["tsdown.config.ts", "vitest.config.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": ["src/migrator/database-migrator.ts", "src/*/migrations/*.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "off"
+      }
+    },
+    {
+      "files": ["src/*/migrations/*.ts"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "createType",
+            "message": "`createType()` makes a Postgres enum, which SQLite has no counterpart for, so the two databases would disagree on the column and adding a value later needs `ALTER TYPE`. Use a `text` column with a `check()` listing the values, as `SyncedTableColumns` does for `visibility`."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.spec.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "*",
+                  "!@repo/db/**",
+                  "!better-sqlite3",
+                  "!kysely",
+                  "!kysely/**",
+                  "!node:*",
+                  "!vitest",
+                  "!vitest/**"
+                ],
+                "message": "A spec of @repo/db imports only kysely, better-sqlite3, vitest, Node built-ins and the package's own files, so the package keeps no dependency beyond the database it tests against."
+              }
+            ]
+          }
+        ],
+        "typescript/no-explicit-any": "off"
+      }
+    }
+  ]
+}

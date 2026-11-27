@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+unset GIT_DIR
+pnpm run lint && pnpm run typecheck

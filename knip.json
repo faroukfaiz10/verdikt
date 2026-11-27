@@ -5,9 +5,16 @@
   },
   "workspaces": {
     ".": {
+      "entry": [
+        "scripts/dev/*.spec.mts",
+        "scripts/lint/lint-staged.config.mts",
+        "scripts/lint/*.spec.mts",
+        "scripts/test-env/*.spec.{mts,ts}"
+      ],
       "oxlint": {
         "config": ["config/oxlint/*.json"]
-      }
+      },
+      "ignoreDependencies": ["@playwright/test"]
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]

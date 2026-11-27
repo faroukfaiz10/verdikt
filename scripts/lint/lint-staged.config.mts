@@ -1,0 +1,33 @@
+import { relative } from "node:path";
+
+import type { Configuration } from "lint-staged";
+
+import {
+  type LintTarget,
+  lintTargetOf,
+  lintTargets,
+  SOURCE,
+  workspaceScripts,
+} from "./lint-targets.mts";
+
+function oxlintCommands(files: readonly string[]): string[] {
+  const targets = lintTargets(workspaceScripts());
+  const byTarget = new Map<LintTarget, string[]>();
+  for (const file of files.map((path) => relative(process.cwd(), path))) {
+    const target = SOURCE.test(file) ? lintTargetOf(file, targets) : null;
+    if (target === null) continue;
+    byTarget.set(target, [...(byTarget.get(target) ?? []), file]);
+  }
+  return [...byTarget].map(([target, paths]) =>
+    ["oxlint", ...target.flags, "-c", target.config, ...paths].join(" "),
+  );
+}
+
+const config: Configuration = {
+  "*": (files) => [
+    `oxfmt --no-error-on-unmatched-pattern ${files.join(" ")}`,
+    ...oxlintCommands(files),
+  ],
+};
+
+export default config;

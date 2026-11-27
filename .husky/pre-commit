@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+unset GIT_DIR
+pnpm exec lint-staged --config scripts/lint/lint-staged.config.mts

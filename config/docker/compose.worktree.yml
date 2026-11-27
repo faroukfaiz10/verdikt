@@ -1,0 +1,10 @@
+# Overlay for a linked git worktree: each worktree runs its own compose
+# project (verdikt-<slug>), so its database lives in its own volume.
+# Postgres is published on a port Docker picks, read back by
+# scripts/dev/dev-server.mts. The default bridge network is reused so that many
+# worktree stacks do not exhaust Docker's pool of network subnets.
+services:
+  postgres:
+    network_mode: bridge
+    ports:
+      - "127.0.0.1::5432"

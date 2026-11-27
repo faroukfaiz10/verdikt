@@ -1,0 +1,270 @@
+import type { Sample } from "./rule-fixtures-kit.mts";
+
+export type DbPackage = { config: string; scope: string };
+
+const lines = (...parts: string[]): string => `${parts.join("\n")}\n`;
+
+const KYSELY = `import { type Kysely, sql } from "kysely";`;
+const UP = "export async function up(db: Kysely<any>): Promise<void> {";
+
+export function dbSamples(pkg: DbPackage): Sample[] {
+  const src = pkg.scope;
+  const sqlite = `${src}/sqlite/migrations`;
+  const postgres = `${src}/postgres/migrations`;
+  return [
+    {
+      guards: "a file at the root of the db package",
+      path: `${src}/lint-fixture-helpers.ts`,
+      source: lines(`export const lintFixtureDbLabel = "db";`),
+      fires: ["verdikt-db/src-holds-only-known-files"],
+      silent: [],
+    },
+    {
+      guards: "a migration without its four-digit number",
+      path: `${sqlite}/lint-fixture-create-note.ts`,
+      source: lines(
+        `import type { Kysely } from "kysely";`,
+        "",
+        UP,
+        `  await db.schema.createTable("lint_fixture").execute();`,
+        "}",
+      ),
+      fires: ["verdikt-db/src-holds-only-known-files"],
+      silent: [],
+    },
+    {
+      guards:
+        "a migration list that imports core, misnumbers its key and names another file",
+      path: `${src}/sqlite/lint-fixture.migrations.ts`,
+      source: lines(
+        `import { SystemService } from "@repo/core/modules/system/system.service";`,
+        `import type { Migrations } from "@repo/db/migrator/database-migrator";`,
+        `import * as lintFixtureNote from "@repo/db/sqlite/migrations/0001-lint-fixture-create-note";`,
+        "",
+        "export const sqliteMigrations: Migrations = {",
+        `  "0002-lint-fixture-create-note": lintFixtureNote,`,
+        `  "0003-lint-fixture-other": SystemService,`,
+        "};",
+      ),
+      fires: [
+        "verdikt-db/src-holds-only-known-files",
+        "verdikt-db/migration-list-only-lists",
+        "verdikt-db/migration-list-is-ordered",
+        "eslint/no-restricted-imports",
+      ],
+      silent: [],
+    },
+    {
+      guards:
+        "a migration that is not listed, exports down, imports core and its table types",
+      path: `${postgres}/0001-lint-fixture-shape.ts`,
+      source: lines(
+        `import type { Kysely } from "kysely";`,
+        `import type { SystemService } from "@repo/core/modules/system/system.service";`,
+        `import type { PostgresDatabase } from "@repo/db/postgres/postgres.database";`,
+        "",
+        "export type LintFixtureTypes = [SystemService, PostgresDatabase];",
+        "",
+        "export async function up(db: Kysely<PostgresDatabase>): Promise<void> {",
+        `  await db.schema.createTable("lint_fixture").execute();`,
+        "}",
+        "",
+        UP,
+        `  await db.schema.dropTable("lint_fixture").execute();`,
+        "}",
+      ),
+      fires: [
+        "verdikt-db/migration-is-listed",
+        "verdikt-db/migration-exports-only-up",
+        "verdikt-db/migration-imports-are-frozen",
+        "eslint/no-restricted-imports",
+      ],
+      silent: [],
+    },
+    {
+      guards:
+        "a migration that drops a table, writes raw SQL and changes data beside the schema",
+      path: `${postgres}/0002-lint-fixture-destroy.ts`,
+      source: lines(
+        KYSELY,
+        "",
+        UP,
+        `  await db.schema.dropTable("lint_fixture").execute();`,
+        "  await sql`delete from lint_fixture_log`.execute(db);",
+        `  await db.insertInto("lint_fixture_log").values({ id: "1" }).execute();`,
+        "}",
+      ),
+      fires: [
+        "verdikt-db/destructive-change-is-acknowledged",
+        "verdikt-db/raw-sql-is-acknowledged",
+        "verdikt-db/schema-and-data-stay-apart",
+      ],
+      silent: [],
+    },
+    {
+      guards:
+        "a SQLite migration that alters a column, adds a unique NOT NULL column and sets the foreign keys pragma",
+      path: `${sqlite}/0001-lint-fixture-alter.ts`,
+      source: lines(
+        KYSELY,
+        "",
+        "export const acknowledged = {",
+        `  destructive: "the lint fixture table never holds a row",`,
+        `  rawSql: "the lint fixture checks the pragma",`,
+        "};",
+        "",
+        UP,
+        "  await sql`PRAGMA foreign_keys = OFF`.execute(db);",
+        "  await db.schema",
+        `    .alterTable("lint_fixture")`,
+        `    .alterColumn("body", (column) => column.setDataType("integer"))`,
+        "    .execute();",
+        "  await db.schema",
+        `    .alterTable("lint_fixture")`,
+        `    .addColumn("title", "text", (column) => column.notNull().unique())`,
+        "    .execute();",
+        "}",
+      ),
+      fires: [
+        "verdikt-db/sqlite-alter-table-is-supported",
+        "verdikt-db/sqlite-added-column-is-supported",
+        "verdikt-db/sqlite-no-foreign-keys-pragma",
+      ],
+      silent: [
+        "verdikt-db/destructive-change-is-acknowledged",
+        "verdikt-db/raw-sql-is-acknowledged",
+        "verdikt-db/migration-exports-only-up",
+        "verdikt-db/migration-imports-are-frozen",
+      ],
+    },
+    {
+      guards:
+        "a Postgres migration that indexes, constrains and retypes a table it did not create",
+      path: `${postgres}/0004-lint-fixture-lock.ts`,
+      source: lines(
+        `import type { Kysely } from "kysely";`,
+        "",
+        UP,
+        "  await db.schema",
+        `    .createIndex("lint_fixture_body_index")`,
+        `    .on("lint_fixture")`,
+        `    .column("body")`,
+        "    .execute();",
+        "  await db.schema",
+        `    .alterTable("lint_fixture")`,
+        `    .alterColumn("body", (column) => column.setDataType("varchar(80)"))`,
+        "    .execute();",
+        "}",
+      ),
+      fires: ["verdikt-db/postgres-locking-change-is-acknowledged"],
+      silent: [],
+    },
+    {
+      guards:
+        "an acknowledged Postgres migration, typed Kysely<any>, that SQLite would refuse",
+      path: `${postgres}/0003-lint-fixture-acknowledged.ts`,
+      source: lines(
+        KYSELY,
+        `import { SyncedTableColumns } from "@repo/db/synced-table/synced-table";`,
+        "",
+        "export const acknowledged = {",
+        `  destructive: "the lint fixture table never holds a row",`,
+        `  rawSql: "the lint fixture needs a server-side default",`,
+        "};",
+        "",
+        UP,
+        '  await new SyncedTableColumns("postgres")',
+        `    .addTo(db.schema.createTable("lint_fixture_copy"))`,
+        "    .execute();",
+        '  await new SyncedTableColumns("postgres")',
+        `    .createSyncIndex(db.schema, "lint_fixture_copy")`,
+        "    .execute();",
+        "  await db.schema",
+        `    .alterTable("lint_fixture")`,
+        `    .alterColumn("body", (column) => column.setDefault(sql\`now()\`))`,
+        `    .addColumn("title", "text", (column) => column.notNull())`,
+        "    .execute();",
+        "}",
+      ),
+      silent: [
+        "verdikt-db/src-holds-only-known-files",
+        "verdikt-db/migration-exports-only-up",
+        "verdikt-db/migration-imports-are-frozen",
+        "verdikt-db/destructive-change-is-acknowledged",
+        "verdikt-db/raw-sql-is-acknowledged",
+        "verdikt-db/schema-and-data-stay-apart",
+        "verdikt-db/sqlite-alter-table-is-supported",
+        "verdikt-db/sqlite-added-column-is-supported",
+        "verdikt-db/synced-table-has-sync-index",
+        "verdikt-db/synced-column-type-is-portable",
+        "verdikt-db/ids-are-minted-by-the-app",
+        "verdikt-db/postgres-locking-change-is-acknowledged",
+        "typescript/no-explicit-any",
+        "eslint/no-restricted-imports",
+      ],
+      fires: [],
+    },
+    {
+      guards:
+        "a migration that makes an enum and a synced table without sync index, numbered by the database, with a timestamp and a cascade",
+      path: `${postgres}/0004-lint-fixture-synced.ts`,
+      source: lines(
+        `import type { Kysely } from "kysely";`,
+        `import { SyncedTableColumns } from "@repo/db/synced-table/synced-table";`,
+        "",
+        UP,
+        `  await db.schema.createType("lint_fixture_mood").asEnum(["calm"]).execute();`,
+        '  await new SyncedTableColumns("postgres")',
+        `    .addTo(db.schema.createTable("lint_fixture_synced"))`,
+        `    .addColumn("rank", "serial")`,
+        `    .addColumn("due", "timestamp")`,
+        `    .addColumn("parent_id", "text", (column) =>`,
+        `      column.references("lint_fixture_synced.id").onDelete("cascade"),`,
+        "    )",
+        "    .execute();",
+        "}",
+      ),
+      fires: [
+        "eslint/no-restricted-properties",
+        "verdikt-db/ids-are-minted-by-the-app",
+        "verdikt-db/synced-column-type-is-portable",
+        "verdikt-db/synced-foreign-keys-never-rewrite-rows",
+        "verdikt-db/synced-table-has-sync-index",
+      ],
+      silent: [],
+    },
+    {
+      guards: "db source opens a SQLite file and types a value any",
+      path: `${src}/sqlite/lint-fixture-open.ts`,
+      source: lines(
+        `import Database from "better-sqlite3";`,
+        "",
+        "export const lintFixtureOpen = (path: string): any => new Database(path);",
+      ),
+      fires: [
+        "eslint/no-restricted-imports",
+        "typescript/no-explicit-any",
+        "verdikt-db/src-holds-only-known-files",
+      ],
+      silent: [],
+    },
+    {
+      guards: "a db spec may open a SQLite file with better-sqlite3 and vitest",
+      path: `${src}/sqlite/lint-fixture-open.spec.ts`,
+      source: lines(
+        `import Database from "better-sqlite3";`,
+        `import type { Kysely } from "kysely";`,
+        `import { it } from "vitest";`,
+        "",
+        "export let lintFixtureDb: Kysely<any> | null = null;",
+        `it("opens", () => new Database(":memory:"));`,
+      ),
+      silent: [
+        "eslint/no-restricted-imports",
+        "typescript/no-explicit-any",
+        "verdikt-db/src-holds-only-known-files",
+      ],
+      fires: [],
+    },
+  ];
+}

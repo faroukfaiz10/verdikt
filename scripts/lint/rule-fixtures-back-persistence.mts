@@ -1,0 +1,236 @@
+import { ENTITY_BASE, lines } from "./rule-fixtures-back-kit.mts";
+import { type Sample } from "./rule-fixtures-kit.mts";
+
+const mapperInterfaceImport = (name: string): string =>
+  `import type { ${name} } from "@repo/core/libs/ddd/mapper.interface";`;
+
+export function persistence(home: string): Sample[] {
+  const database = `${home}/database`;
+  const mappers = `${home}/mappers`;
+  return [
+    {
+      guards: "a repository hands back something that is not an entity",
+      path: `${database}/lint-fixture-return/lint-fixture-return.repository.ts`,
+      source: lines(
+        "export class LintFixtureReturnRepository {",
+        "  public async findBranchNames(): Promise<string[]> {",
+        "    return [];",
+        "  }",
+        "}",
+      ),
+      fires: ["verdikt-persistence/no-non-entity-repository-return"],
+      silent: [],
+    },
+    {
+      guards: "a repository writes a JSON column by hand",
+      path: `${database}/lint-fixture-json/lint-fixture-json.repository.ts`,
+      source: lines(
+        "export const row = { settings: JSON.stringify({ theme: 'dark' }) };",
+      ),
+      fires: ["verdikt-persistence/no-raw-json-in-persistence"],
+      silent: [],
+    },
+    {
+      guards: "a mapper reads a JSON column by hand",
+      path: `${mappers}/lint-fixture-json/lint-fixture-json.mapper.ts`,
+      source: lines("export const settings = JSON.parse('{}');"),
+      fires: ["verdikt-persistence/no-raw-json-in-persistence"],
+      silent: [],
+    },
+    {
+      guards: "a repository implements no port",
+      path: `${database}/lint-fixture/lint-fixture.repository.ts`,
+      source: lines("export class LintFixtureRepository {}"),
+      fires: ["verdikt-persistence/repository-implements-port"],
+      silent: [],
+    },
+    {
+      guards: "a repository port skips the base repository contract",
+      path: `${database}/lint-fixture-port/lint-fixture-port.repository.port.ts`,
+      source: lines(
+        `export const LINT_FIXTURE_PORT_REPOSITORY = Symbol("LINT_FIXTURE_PORT_REPOSITORY");`,
+        "",
+        "export interface LintFixturePortRepositoryPort {",
+        "  getSessionTitle(sessionId: string): Promise<string>;",
+        "}",
+      ),
+      fires: ["verdikt-persistence/repository-port-extends-base"],
+      silent: [],
+    },
+    {
+      guards: "a mapper implements no mapper interface",
+      path: `${mappers}/lint-fixture/lint-fixture.mapper.ts`,
+      source: lines(
+        "export class LintFixtureMapper {",
+        "  public toDomain(row: { id: string }): string {",
+        "    return row.id;",
+        "  }",
+        "}",
+      ),
+      fires: ["verdikt-persistence/mapper-implements-mapper-interface"],
+      silent: [],
+    },
+    {
+      guards:
+        "a mapper answers with a bare type instead of its own response DTO",
+      path: `${mappers}/lint-fixture-dto/lint-fixture-dto.mapper.ts`,
+      source: lines(
+        ENTITY_BASE,
+        mapperInterfaceImport("Mapper"),
+        "",
+        "type LintFixtureArtefactRow = { id: string; name: string };",
+        "",
+        "class LintFixtureArtefact extends Entity<{ name: string }> {}",
+        "",
+        "export class LintFixtureDtoMapper implements Mapper<LintFixtureArtefact, LintFixtureArtefactRow, string> {",
+        "  public toDomain(row: LintFixtureArtefactRow): LintFixtureArtefact {",
+        "    return new LintFixtureArtefact({ id: row.id, props: { name: row.name } });",
+        "  }",
+        "",
+        "  public toPersistence(artefact: LintFixtureArtefact): LintFixtureArtefactRow {",
+        `    return { id: artefact.id, name: "artefact" };`,
+        "  }",
+        "",
+        "  public toResponse(artefact: LintFixtureArtefact): string {",
+        "    return artefact.id;",
+        "  }",
+        "}",
+      ),
+      fires: ["verdikt-persistence/mapper-response-dto-matches-mapper"],
+      silent: [],
+    },
+    {
+      guards: "toDomain mutates what it built before returning it",
+      path: `${mappers}/lint-fixture-hydration/lint-fixture-hydration.mapper.ts`,
+      source: lines(
+        mapperInterfaceImport("PersistenceMapper"),
+        "",
+        "type LintFixtureFlowRow = { id: string; paused: boolean };",
+        "",
+        "class LintFixtureFlow {",
+        "  public paused = false;",
+        "",
+        "  public readonly id: string;",
+        "",
+        "  public constructor(id: string) {",
+        "    this.id = id;",
+        "  }",
+        "",
+        "  public pause(): void {",
+        "    this.paused = true;",
+        "  }",
+        "}",
+        "",
+        "export class LintFixtureHydrationMapper implements PersistenceMapper<LintFixtureFlow, LintFixtureFlowRow> {",
+        "  public toDomain(row: LintFixtureFlowRow): LintFixtureFlow {",
+        "    const flow = new LintFixtureFlow(row.id);",
+        "    if (row.paused) {",
+        "      flow.pause();",
+        "    }",
+        "    return flow;",
+        "  }",
+        "",
+        "  public toPersistence(flow: LintFixtureFlow): LintFixtureFlowRow {",
+        "    return { id: flow.id, paused: flow.paused };",
+        "  }",
+        "}",
+      ),
+      fires: ["verdikt-persistence/mapper-to-domain-returns-construction"],
+      silent: [],
+    },
+  ];
+}
+
+export function databaseAccess(home: string): Sample[] {
+  const database = `${home}/database`;
+  return [
+    {
+      guards: "a service opens a transaction outside a repository",
+      path: `${home}/lint-fixture-transaction.service.ts`,
+      source: lines(
+        `import type { Kysely } from "kysely";`,
+        "",
+        "export async function lintFixtureArchive(db: Kysely<object>): Promise<void> {",
+        "  await db.transaction().execute(async () => undefined);",
+        "}",
+      ),
+      fires: ["verdikt-persistence/transaction-only-in-repository"],
+      silent: [],
+    },
+    {
+      guards: "a repository awaits the network while its transaction is open",
+      path: `${database}/lint-fixture-transaction/lint-fixture-transaction.repository.ts`,
+      source: lines(
+        `import type { Kysely } from "kysely";`,
+        "",
+        "export async function lintFixtureSave(db: Kysely<object>): Promise<void> {",
+        "  await db.transaction().execute(async (trx) => {",
+        `    await fetch("http://localhost");`,
+        "    return trx;",
+        "  });",
+        "}",
+      ),
+      fires: ["verdikt-persistence/transaction-calls-only-the-transaction"],
+      silent: [],
+    },
+    {
+      guards: "a repository port takes a transaction",
+      path: `${database}/lint-fixture-handle/lint-fixture-handle.repository.port.ts`,
+      source: lines(
+        `import type { Transaction } from "kysely";`,
+        "",
+        "export type LintFixtureHandle = Transaction<object>;",
+      ),
+      fires: ["verdikt-persistence/port-hides-the-database"],
+      silent: [],
+    },
+    {
+      guards: "a command handler writes through two repositories",
+      path: `${home}/commands/lint-fixture-archive/lint-fixture-archive.command-handler.ts`,
+      source: lines(
+        "interface LintFixtureTaskRepositoryPort { save(task: string): Promise<void> }",
+        "interface LintFixtureBoardRepositoryPort { save(board: string): Promise<void> }",
+        "",
+        "export class LintFixtureArchiveCommandHandler {",
+        "  public constructor(",
+        "    private readonly tasks: LintFixtureTaskRepositoryPort,",
+        "    private readonly boards: LintFixtureBoardRepositoryPort,",
+        "  ) {}",
+        "",
+        "  public async execute(): Promise<void> {",
+        `    await this.tasks.save("task");`,
+        `    await this.boards.save("board");`,
+        "  }",
+        "}",
+      ),
+      fires: ["verdikt-persistence/handler-writes-one-repository"],
+      silent: [],
+    },
+    {
+      guards: "a module reaches DatabaseService and the whole database type",
+      path: `${home}/lint-fixture-database.service.ts`,
+      source: lines(
+        `import type { DatabaseService } from "@repo/core/modules/database/database.service";`,
+        `import type { SqliteDatabase } from "@repo/db/sqlite/sqlite.database";`,
+        "",
+        "export type LintFixtureWholeDatabase = [DatabaseService, SqliteDatabase];",
+      ),
+      fires: [
+        "verdikt-persistence/database-service-stays-in-its-module",
+        "verdikt-persistence/module-imports-only-its-tables",
+      ],
+      silent: [],
+    },
+    {
+      guards: "a module imports the value object of another module",
+      path: `${home}/lint-fixture-shared.service.ts`,
+      source: lines(
+        `import { HealthReportVO } from "@repo/core/modules/health/domain/health-report/health-report.vo";`,
+        "",
+        "export const LintFixtureReport = HealthReportVO;",
+      ),
+      fires: ["verdikt-ddd/shared-value-object-lives-in-libs"],
+      silent: [],
+    },
+  ];
+}

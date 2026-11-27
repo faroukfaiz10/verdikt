@@ -162,7 +162,11 @@ function openedIn(page: Page, name: string): Promise<number> {
       new Promise<number>((resolve) => {
         const link = [
           ...document.querySelectorAll('[aria-label="Documents"] a'),
-        ].find((element) => element.textContent.startsWith(shown));
+        ].find((element) =>
+          [...element.querySelectorAll("span")].some(
+            (span) => span.textContent === shown,
+          ),
+        );
         if (!(link instanceof HTMLElement)) {
           resolve(-1);
           return;
@@ -220,7 +224,9 @@ test(
         ).toBeVisible();
         expect(copiesOnDisk(userData)).toBeLessThan(DOCUMENTS);
 
-        expect(await openedIn(page, "doc-1.md")).toBeLessThan(OPEN_MS);
+        const opened = await openedIn(page, "doc-1.md");
+        expect(opened).toBeGreaterThanOrEqual(0);
+        expect(opened).toBeLessThan(OPEN_MS);
 
         await expect
           .poll(() => copiesOnDisk(userData), {

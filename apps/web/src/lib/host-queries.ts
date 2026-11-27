@@ -16,6 +16,8 @@ import { isMissing } from "~/lib/missing-worktree";
 
 const PRESENCE_OF = "worktreePresenceOf";
 
+const NEWER_RELEASE_STALE_MS = 24 * 60 * 60 * 1000;
+
 type PresenceRead = Query & {
   state: { data: WorktreePresence | undefined };
   meta: Record<typeof PRESENCE_OF, string>;
@@ -122,7 +124,10 @@ export function hostInfoQuery() {
 }
 
 export function newerReleaseQuery() {
-  return orpc.release.newer.queryOptions({ staleTime: Infinity, retry: false });
+  return orpc.release.newer.queryOptions({
+    staleTime: NEWER_RELEASE_STALE_MS,
+    retry: false,
+  });
 }
 
 export function preferencesQuery() {

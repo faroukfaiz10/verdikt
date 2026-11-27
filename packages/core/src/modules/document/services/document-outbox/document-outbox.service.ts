@@ -8,6 +8,7 @@ import type {
   DocumentPageInput,
   DocumentSaveArgs,
   DocumentSent,
+  DocumentUploadKind,
   DocumentUploadScope,
 } from "@repo/core/modules/document/domain/document/document.types";
 import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
@@ -32,9 +33,12 @@ const DOCUMENT_FIELDS = [
 
 type DocumentFields = Omit<Selectable<DocumentTable>, "org_id" | "owner">;
 
-export interface DocumentPageFilter extends DocumentPageInput {
+export interface DocumentKindFilter {
+  kind: DocumentUploadKind;
   watched: readonly string[];
 }
+
+export type DocumentPageFilter = DocumentPageInput & DocumentKindFilter;
 
 function argsOf(row: DocumentFields): DocumentSaveArgs {
   return {
@@ -114,6 +118,15 @@ export class DocumentOutboxService {
     return left !== undefined;
   }
 
+  public async waiting(orgId: string): Promise<number> {
+    const row = await this.db
+      .selectFrom("document_outbox")
+      .select((eb) => eb.fn.countAll<number | string>().as("count"))
+      .where("org_id", "=", orgId)
+      .executeTakeFirstOrThrow();
+    return Number(row.count);
+  }
+
   public async uploadPage({
     kind,
     watched,
@@ -124,13 +137,8 @@ export class DocumentOutboxService {
     if (kind === "displayed" && watched.length === 0) {
       return [];
     }
-    const rows = await this.inScope(scope)
+    const rows = await this.ofKind(this.inScope(scope), { kind, watched })
       .select(DOCUMENT_FIELDS)
-      .$call((query) =>
-        kind === "displayed"
-          ? query.where("document.task_id", "in", watched)
-          : query.where("document.path", "like", extensionPattern(kind)),
-      )
       .$if(after !== null, (query) =>
         query.where((where) =>
           where.or([
@@ -153,8 +161,15 @@ export class DocumentOutboxService {
     return rows.map(argsOf);
   }
 
-  public async uploadCount(scope: DocumentUploadScope): Promise<number> {
-    const row = await this.inScope(scope)
+  public async uploadCount(
+    scope: DocumentUploadScope,
+    filter: DocumentKindFilter | null = null,
+  ): Promise<number> {
+    if (filter?.kind === "displayed" && filter.watched.length === 0) {
+      return 0;
+    }
+    const inScope = this.inScope(scope);
+    const row = await (filter === null ? inScope : this.ofKind(inScope, filter))
       .select((eb) => eb.fn.countAll<number | string>().as("count"))
       .executeTakeFirstOrThrow();
     return Number(row.count);
@@ -211,6 +226,15 @@ export class DocumentOutboxService {
       .where("org_id", "=", orgId)
       .where("document_id", "in", ids)
       .execute();
+  }
+
+  private ofKind(
+    query: ReturnType<DocumentOutboxService["inScope"]>,
+    { kind, watched }: DocumentKindFilter,
+  ) {
+    return kind === "displayed"
+      ? query.where("document.task_id", "in", watched)
+      : query.where("document.path", "like", extensionPattern(kind));
   }
 
   private inScope({ orgId, since }: DocumentUploadScope) {

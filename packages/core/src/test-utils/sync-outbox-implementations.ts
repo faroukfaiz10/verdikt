@@ -5,6 +5,11 @@ import {
 } from "@repo/core/libs/sync/sync-outbox";
 import { CoreCommentModule } from "@repo/core/modules/comment/comment.module";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
+import {
+  DOCUMENT_REPOSITORY,
+  type DocumentRepositoryPort,
+} from "@repo/core/modules/document/database/document/document.repository.port";
+import { DocumentService } from "@repo/core/modules/document/document.service";
 import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import { TaskService } from "@repo/core/modules/task/task.service";
 import {
@@ -40,6 +45,7 @@ interface WriteContext {
   outbox: SyncOutbox;
   index: number;
   writer: SyncWriter;
+  signal: AbortSignal;
 }
 
 type Writer = (context: WriteContext) => Promise<string>;
@@ -57,26 +63,47 @@ function outboxesOf(bed: DocumentBed): readonly SyncOutbox[] {
   return [
     ...bed.module.get(TaskService).syncOutboxes(),
     ...bed.module.get(CommentService).syncOutboxes(),
+    ...bed.module.get(DocumentService).syncOutboxes(),
   ];
 }
 
-async function bootWith(
-  name: SyncMutationName,
-  write: Writer,
-): Promise<SyncOutboxBed> {
+type Choose = (outboxes: readonly SyncOutbox[]) => SyncOutbox;
+
+function named(name: SyncMutationName): Choose {
+  return (outboxes) => syncOutboxNamed(outboxes, name);
+}
+
+function documentAt(index: number): Choose {
+  return (outboxes) => {
+    const outbox = outboxes.filter(({ name }) => name === "document.save")[
+      index
+    ];
+    if (outbox === undefined) {
+      throw new Error(`no document outbox at ${String(index)}`);
+    }
+    return outbox;
+  };
+}
+
+async function bootWith(choose: Choose, write: Writer): Promise<SyncOutboxBed> {
   const bed = await bootDocuments({
     imports: [...soloServerModules(), CoreCommentModule],
   });
+  const watching = new AbortController();
   let writer = SOLO_WRITER;
-  const outbox = syncOutboxNamed(outboxesOf(bed), name);
+  const outbox = choose(outboxesOf(bed));
   return {
     outbox,
     attach: async (attached) => {
       writer = attached;
       await bed.module.get(PreferenceService).attachOrganisation(attached);
     },
-    write: (index) => write({ bed, outbox, index, writer }),
-    close: () => bed.module.close(),
+    write: (index) =>
+      write({ bed, outbox, index, writer, signal: watching.signal }),
+    close: async () => {
+      watching.abort();
+      await bed.module.close();
+    },
   };
 }
 
@@ -118,6 +145,57 @@ async function resolveTheirs({
   return threadId;
 }
 
+interface ScannedDocument {
+  taskId: string;
+  name: string;
+}
+
+async function scannedDocument(
+  bed: DocumentBed,
+  { taskId, name }: ScannedDocument,
+): Promise<string | null> {
+  const rows = await bed.module
+    .get<symbol, DocumentRepositoryPort>(DOCUMENT_REPOSITORY)
+    .findByTask(taskId);
+  return rows.find(({ path }) => path.endsWith(`/${name}`))?.id ?? null;
+}
+
+function settled(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+function documentWriter(extra: string | null, watched: boolean): Writer {
+  return async ({ bed, index, writer, signal }) => {
+    const taskId = documentTaskId(index);
+    await bed.createTask({ index, title: `Document ${String(index)}` });
+    await settled();
+    if (extra !== null) {
+      bed.disk.writeFile({
+        path: `${bed.taskFolderOf(`document-${String(index)}`)}/${extra}`,
+        content: `<p>Document ${String(index)}</p>`,
+      });
+    }
+    const scanned = { taskId, name: extra ?? "task.md" };
+    await bed.documents.scan(taskId);
+    if ((await scannedDocument(bed, scanned)) === null) {
+      await bed.documents.inventory({ orgId: writer.orgId, since: null });
+    }
+    const id = await scannedDocument(bed, scanned);
+    if (id === null) {
+      throw new Error(`no document was scanned for ${taskId}`);
+    }
+    if (watched) {
+      const watching = bed.documents.watchList(
+        { taskId, after: 0 },
+        { signal },
+      );
+      await watching[Symbol.asyncIterator]().next();
+    }
+    bed.clock.advance(1000);
+    return id;
+  };
+}
+
 export const SYNC_OUTBOX_IMPLEMENTATIONS: SyncOutboxImplementation[] = [
   {
     name: "the task outbox",
@@ -125,7 +203,7 @@ export const SYNC_OUTBOX_IMPLEMENTATIONS: SyncOutboxImplementation[] = [
     writableWhenClosed: true,
     uploads: true,
     restamps: true,
-    boot: () => bootWith("task.save", writeTask),
+    boot: () => bootWith(named("task.save"), writeTask),
   },
   {
     name: "the comment thread outbox",
@@ -133,7 +211,7 @@ export const SYNC_OUTBOX_IMPLEMENTATIONS: SyncOutboxImplementation[] = [
     writableWhenClosed: true,
     uploads: true,
     restamps: true,
-    boot: () => bootWith("commentThread.save", writeThread),
+    boot: () => bootWith(named("commentThread.save"), writeThread),
   },
   {
     name: "the comment outbox",
@@ -141,7 +219,7 @@ export const SYNC_OUTBOX_IMPLEMENTATIONS: SyncOutboxImplementation[] = [
     writableWhenClosed: true,
     uploads: true,
     restamps: true,
-    boot: () => bootWith("comment.save", writeComment),
+    boot: () => bootWith(named("comment.save"), writeComment),
   },
   {
     name: "the resolution outbox",
@@ -149,6 +227,30 @@ export const SYNC_OUTBOX_IMPLEMENTATIONS: SyncOutboxImplementation[] = [
     writableWhenClosed: false,
     uploads: false,
     restamps: false,
-    boot: () => bootWith("commentThread.resolve", resolveTheirs),
+    boot: () => bootWith(named("commentThread.resolve"), resolveTheirs),
+  },
+  {
+    name: "the document outbox, with the displayed documents",
+    queues: true,
+    writableWhenClosed: true,
+    uploads: true,
+    restamps: true,
+    boot: () => bootWith(documentAt(0), documentWriter(null, true)),
+  },
+  {
+    name: "the Markdown documents",
+    queues: false,
+    writableWhenClosed: true,
+    uploads: true,
+    restamps: false,
+    boot: () => bootWith(documentAt(1), documentWriter(null, false)),
+  },
+  {
+    name: "the HTML documents",
+    queues: false,
+    writableWhenClosed: true,
+    uploads: true,
+    restamps: false,
+    boot: () => bootWith(documentAt(2), documentWriter("page.html", false)),
   },
 ];

@@ -7,7 +7,6 @@ import { CommentService } from "@repo/core/modules/comment/comment.service";
 import {
   type DocumentSaveArgs,
   DocumentService,
-  type DocumentUploadKind,
 } from "@repo/core/modules/document/document.service";
 import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
 import type {
@@ -23,8 +22,6 @@ import type {
 import { TaskService } from "@repo/core/modules/task/task.service";
 
 export const RESTAMP_PAGE_SIZE = 500;
-
-export const DOCUMENT_PAGE_SIZE = 20;
 
 export interface SyncTotalsInput {
   orgId: string;
@@ -53,25 +50,12 @@ function outboxLane(outbox: SyncOutbox): Lane {
   };
 }
 
-interface DocumentLaneInput {
-  documents: DocumentService;
-  carry: SyncDocumentCarryService;
-  kind: DocumentUploadKind;
-}
-
-function documentLane({ documents, carry, kind }: DocumentLaneInput): Lane {
+function documentLane(
+  outbox: SyncOutbox,
+  carry: SyncDocumentCarryService,
+): Lane {
   return {
-    name: "document.save",
-    page: (input) =>
-      documents.uploadPage({
-        ...input,
-        kind,
-        limit: Math.min(input.limit, DOCUMENT_PAGE_SIZE),
-      }),
-    outboxPage: (orgId, limit) =>
-      documents.outboxPage(orgId, Math.min(limit, DOCUMENT_PAGE_SIZE)),
-    acknowledge: (orgId, sent) => documents.acknowledge(orgId, sent),
-    drop: (orgId, ids) => documents.drop(orgId, ids),
+    ...outboxLane(outbox),
     carry: (identity, rows) =>
       carry.carry({ identity, rows: rows.filter(isDocumentSave) }),
   };
@@ -89,6 +73,7 @@ async function restampAll(
 export class SyncLanesService {
   private readonly lanes: Record<SyncUploadPhase, Lane>;
   private readonly commentOutboxes: readonly SyncOutbox[];
+  private readonly documentQueue: SyncOutbox;
 
   public constructor(
     private readonly tasks: TaskService,
@@ -97,6 +82,15 @@ export class SyncLanesService {
     carry: SyncDocumentCarryService,
   ) {
     this.commentOutboxes = comments.syncOutboxes();
+    const [displayed, markdown, html] = documents.syncOutboxes();
+    if (
+      displayed === undefined ||
+      markdown === undefined ||
+      html === undefined
+    ) {
+      throw new Error("the document module hands out three outboxes");
+    }
+    this.documentQueue = displayed;
     this.lanes = {
       tasks: {
         name: "task.save",
@@ -115,9 +109,9 @@ export class SyncLanesService {
       resolutions: outboxLane(
         syncOutboxNamed(this.commentOutboxes, "commentThread.resolve"),
       ),
-      displayed: documentLane({ documents, carry, kind: "displayed" }),
-      markdown: documentLane({ documents, carry, kind: "markdown" }),
-      html: documentLane({ documents, carry, kind: "html" }),
+      displayed: documentLane(displayed, carry),
+      markdown: documentLane(markdown, carry),
+      html: documentLane(html, carry),
     };
   }
 
@@ -130,7 +124,7 @@ export class SyncLanesService {
     for (const outbox of this.commentOutboxes) {
       await outbox.open(orgId);
     }
-    await this.documents.openOutbox(orgId);
+    await this.documentQueue.open(orgId);
   }
 
   public async close(): Promise<void> {
@@ -138,7 +132,7 @@ export class SyncLanesService {
     for (const outbox of this.commentOutboxes) {
       await outbox.close();
     }
-    await this.documents.closeOutbox();
+    await this.documentQueue.close();
   }
 
   public async restampAll(identity: WriteIdentity): Promise<void> {
@@ -146,7 +140,7 @@ export class SyncLanesService {
     for (const outbox of this.commentOutboxes) {
       await restampAll((limit) => outbox.restamp(identity, limit));
     }
-    await restampAll((limit) => this.documents.restamp(identity, limit));
+    await restampAll((limit) => this.documentQueue.restamp(identity, limit));
   }
 
   public async totals(input: SyncTotalsInput): Promise<SyncUploadTotals> {

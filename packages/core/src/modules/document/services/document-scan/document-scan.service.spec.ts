@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 
+import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
 import {
   DOCUMENT_REPOSITORY,
   type DocumentRepositoryPort,
 } from "@repo/core/modules/document/database/document/document.repository.port";
+import type { DocumentSaveArgs } from "@repo/core/modules/document/document.service";
 import { PreferenceService } from "@repo/core/modules/preference/preference.service";
 import {
   bootDocuments,
@@ -50,8 +52,16 @@ describe("DocumentScanService", () => {
     );
   }
 
+  function outbox(index: number): SyncOutbox<DocumentSaveArgs> {
+    const found = bed.documents.syncOutboxes()[index];
+    if (found === undefined) {
+      throw new Error(`no document outbox at ${String(index)}`);
+    }
+    return found;
+  }
+
   function queued() {
-    return bed.documents.outboxPage(ORG_ID, 100);
+    return outbox(0).outboxPage(ORG_ID, 100);
   }
 
   function contentReads(): number {
@@ -64,7 +74,7 @@ describe("DocumentScanService", () => {
     await bed.module
       .get(PreferenceService)
       .attachOrganisation({ orgId: ORG_ID, owner: OWNER });
-    await bed.documents.openOutbox(ORG_ID);
+    await outbox(0).open(ORG_ID);
   }
 
   beforeEach(async () => {
@@ -226,10 +236,9 @@ describe("DocumentScanService", () => {
     expect(total).toBe(2);
     expect(await queued()).toEqual([]);
     expect(
-      await bed.documents.uploadPage({
+      await outbox(1).uploadPage({
         orgId: ORG_ID,
         since: null,
-        kind: "markdown",
         after: null,
         limit: 20,
       }),

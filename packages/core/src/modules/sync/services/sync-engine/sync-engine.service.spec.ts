@@ -186,6 +186,14 @@ describe("SyncEngineService", () => {
     return syncOutboxNamed(comments.syncOutboxes(), name);
   }
 
+  function documentQueue(): SyncOutbox {
+    const [queue] = bed.documents.syncOutboxes();
+    if (queue === undefined) {
+      throw new Error("the document module hands out no outbox");
+    }
+    return queue;
+  }
+
   async function connect(): Promise<void> {
     await server.connect({
       server: "https://verdikt.northwind.dev",
@@ -822,9 +830,9 @@ describe("SyncEngineService", () => {
       expect(sent).toEqual([
         createHash("sha256").update("# Plan, rewritten").digest("hex"),
       ]);
-      await expect(bed.documents.outboxPage(member.orgId, 10)).resolves.toEqual(
-        [],
-      );
+      await expect(
+        documentQueue().outboxPage(member.orgId, 10),
+      ).resolves.toEqual([]);
     });
 
     it("leaves out a document whose content the server refuses, counts it as sent, and tries it again once its file changes", async () => {
@@ -880,9 +888,9 @@ describe("SyncEngineService", () => {
 
       expect(refused).toHaveLength(2);
       expect(rowsOf(applied, "document.save")).toEqual([refused[0]]);
-      await expect(bed.documents.outboxPage(member.orgId, 10)).resolves.toEqual(
-        [],
-      );
+      await expect(
+        documentQueue().outboxPage(member.orgId, 10),
+      ).resolves.toEqual([]);
     });
 
     it("drops a task too large for any push from the first upload, says so in the log, and goes on", async () => {

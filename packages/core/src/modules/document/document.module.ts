@@ -24,6 +24,7 @@ import { DocumentOutboxService } from "@repo/core/modules/document/services/docu
 import { DocumentScanService } from "@repo/core/modules/document/services/document-scan/document-scan.service";
 import { DocumentSessionService } from "@repo/core/modules/document/services/document-session/document-session.service";
 import { DocumentSourceService } from "@repo/core/modules/document/services/document-source/document-source.service";
+import { DocumentSyncOutboxesService } from "@repo/core/modules/document/services/document-sync-outboxes/document-sync-outboxes.service";
 import { DocumentTurnService } from "@repo/core/modules/document/services/document-turn/document-turn.service";
 import { DocumentWatchService } from "@repo/core/modules/document/services/document-watch/document-watch.service";
 import { FileContentService } from "@repo/core/modules/document/services/file-content/file-content.service";
@@ -53,6 +54,7 @@ import { CoreWorktreeModule } from "@repo/core/modules/worktree/worktree.module"
     DocumentOutboxService,
     DocumentSourceService,
     DocumentScanService,
+    DocumentSyncOutboxesService,
     DocumentListService,
     TaskFolderSignalService,
     DocumentWatchService,

@@ -11,7 +11,12 @@ export function TerminalPreloadContainer() {
   useEffect(
     () =>
       whenIdle(() => {
-        void loadTerminal().catch(() => null);
+        void loadTerminal().catch((error: unknown) => {
+          console.info(
+            "Verdikt could not load its terminal ahead of time.",
+            error,
+          );
+        });
       }),
     [],
   );

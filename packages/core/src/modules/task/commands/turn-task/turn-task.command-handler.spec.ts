@@ -32,55 +32,6 @@ describe("TurnTaskCommandHandler", () => {
     return tasks.find((task) => task.id === taskId)?.state;
   }
 
-  describe("over the made-up tasks of VERDIKT_FAKE_TASKS", () => {
-    beforeEach(async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "3" } });
-    });
-
-    it("lists every made-up task on, and turns one off then on in memory", async () => {
-      const { tasks } = await bed.queries.execute(new ListTasksQuery());
-      expect(tasks.map((task) => task.state)).toEqual(["on", "on", "on"]);
-      const [, second] = tasks;
-      if (second === undefined) throw new Error("no task");
-
-      await bed.commands.execute(
-        new TurnTaskCommand({ taskId: second.id, state: "off" }),
-      );
-      await expect(stateOf(second.id)).resolves.toBe("off");
-      await expect(stateOf(tasks[0]?.id ?? "")).resolves.toBe("on");
-
-      await bed.commands.execute(
-        new TurnTaskCommand({ taskId: second.id, state: "on" }),
-      );
-      await expect(stateOf(second.id)).resolves.toBe("on");
-    });
-
-    it("announces nothing, since a made-up task has no worktree", async () => {
-      const seen: TaskStateChangedEvent[] = [];
-      bed.events.pipe(ofType(TaskStateChangedEvent)).subscribe((event) => {
-        seen.push(event);
-      });
-      const { tasks } = await bed.queries.execute(new ListTasksQuery());
-
-      await bed.commands.execute(
-        new TurnTaskCommand({ taskId: tasks[0]?.id ?? "", state: "off" }),
-      );
-
-      expect(seen).toEqual([]);
-    });
-
-    it("refuses a task the catalog does not know", async () => {
-      await expect(
-        bed.commands.execute(
-          new TurnTaskCommand({
-            taskId: "00000000-0000-4000-8000-0000000000ff",
-            state: "off",
-          }),
-        ),
-      ).rejects.toBeInstanceOf(ArgumentInvalidException);
-    });
-  });
-
   describe("over the task table", () => {
     const ID = "0190a3c2-7b1e-7c00-8000-000000000001";
 

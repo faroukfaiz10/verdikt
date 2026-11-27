@@ -45,36 +45,6 @@ describe("PinTaskCommandHandler", () => {
     );
   }
 
-  describe("over the made-up tasks of VERDIKT_FAKE_TASKS", () => {
-    beforeEach(async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "6" } });
-    });
-
-    it("pins a task in memory, and keeps the order of the list", async () => {
-      const { tasks } = await bed.queries.execute(new ListTasksQuery());
-      const task = tasks.find((candidate) => !candidate.pinned);
-      if (task === undefined) throw new Error("no task");
-
-      await bed.commands.execute(new PinTaskCommand({ taskId: task.id }));
-
-      const after = await bed.queries.execute(new ListTasksQuery());
-      expect(after.tasks.map(({ id }) => id)).toEqual(
-        tasks.map(({ id }) => id),
-      );
-      expect(after.tasks.find(({ id }) => id === task.id)?.pinned).toBe(true);
-    });
-
-    it("refuses a task the catalog does not know", async () => {
-      await expect(
-        bed.commands.execute(
-          new PinTaskCommand({
-            taskId: "00000000-0000-4000-8000-0000000000ff",
-          }),
-        ),
-      ).rejects.toBeInstanceOf(ArgumentInvalidException);
-    });
-  });
-
   describe("over the task table", () => {
     const IDS = [
       "0190a3c2-7b1e-7c00-8000-000000000001",

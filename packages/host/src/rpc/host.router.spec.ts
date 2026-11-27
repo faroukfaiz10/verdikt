@@ -28,6 +28,7 @@ import { SystemService } from "@repo/core/modules/system/system.service";
 import { TeamService } from "@repo/core/modules/team/team.service";
 import { TERMINAL_PROGRAMS } from "@repo/core/modules/terminal/terminal.config";
 import { TerminalService } from "@repo/core/modules/terminal/terminal.service";
+import { fakeTaskCreationOf } from "@repo/core/test-utils/task-creation-testing";
 import { HostModule } from "@repo/host/host.module";
 import { type HostContext, hostRouter } from "@repo/host/rpc/host.router";
 import { HostRpcServer } from "@repo/host/rpc/rpc.server";
@@ -55,6 +56,13 @@ const CONNECT = {
   password: "correct-horse",
 };
 const TERMINAL_LIMIT = 64;
+const ROOT = "/code/platform";
+const TASK_IDS = [
+  "0190a3c2-7b1e-7c00-8000-000000000001",
+  "0190a3c2-7b1e-7c00-8000-000000000002",
+  "0190a3c2-7b1e-7c00-8000-000000000003",
+  "0190a3c2-7b1e-7c00-8000-000000000004",
+] as const;
 
 class OffCatalogueException extends ExceptionBase {
   public readonly code = "OFF.CATALOGUE";
@@ -125,7 +133,7 @@ describe("host router over a message port", () => {
   }
 
   beforeEach(async () => {
-    await start({ VERDIKT_FAKE_TASKS: "60" });
+    await start({});
   });
 
   afterEach(async () => {
@@ -295,25 +303,47 @@ describe("host router over a message port", () => {
   });
 
   describe("the tasks", () => {
-    it("lists the made-up tasks of the mockup, pinned ones included, with their sessions", async () => {
+    const [PINNED] = TASK_IDS;
+
+    beforeEach(async () => {
+      const fakes = fakeTaskCreationOf(app);
+      fakes.git.addRepository({ root: ROOT, userName: "Ada Lovelace" });
+      fakes.picker.answer(ROOT);
+      const repo = await client.repo.add();
+      for (const id of TASK_IDS) {
+        await client.task.create({
+          id,
+          prompt: `Task ${id.slice(-1)}`,
+          repoId: repo?.id ?? "",
+          session: {
+            id: `${id.slice(0, 19)}9${id.slice(20)}`,
+            model: "opus",
+            effort: "high",
+            permissionMode: "own",
+            fastMode: false,
+          },
+        });
+      }
+      await client.task.pin({ taskId: PINNED });
+    });
+
+    it("lists the created tasks, the newest first, pinned ones included, each with its repo and its session", async () => {
       const { tasks } = await client.task.list();
 
-      expect(tasks).toHaveLength(60);
-      expect(tasks.filter((task) => task.pinned)).toHaveLength(3);
-      expect(tasks[0]).toEqual({
-        id: expect.any(String),
-        title: "Rate limiting on the public API",
-        pinned: true,
-        sessions: [
-          expect.objectContaining({ status: "working", state: "on" }),
-          expect.objectContaining({ status: "unread", state: "on" }),
-          expect.objectContaining({ status: "idle", state: "on" }),
-        ],
-        repoName: null,
-        branch: null,
-        worktree: null,
-        state: "on",
-      });
+      expect(tasks.map((task) => [task.id, task.pinned])).toEqual([
+        [TASK_IDS[3], false],
+        [TASK_IDS[2], false],
+        [TASK_IDS[1], false],
+        [PINNED, true],
+      ]);
+      expect(tasks.at(-1)).toEqual(
+        expect.objectContaining({
+          title: "Task 1",
+          repoName: "platform",
+          state: "on",
+          sessions: [expect.objectContaining({ status: "idle", state: "on" })],
+        }),
+      );
     });
 
     it("moves a task before another, and lists it there afterwards", async () => {
@@ -351,7 +381,7 @@ describe("host router over a message port", () => {
       expect(await client.task.list()).toEqual({ tasks });
     });
 
-    it("renames a made-up task, and lists it with its new title", async () => {
+    it("renames a task, and lists it with its new title", async () => {
       const [first] = unpinnedIds(await client.task.list());
       if (first === undefined) throw new Error("too few tasks");
 
@@ -386,7 +416,7 @@ describe("host router over a message port", () => {
       expect(await client.task.list()).toEqual(before);
     });
 
-    it("turns a made-up task off, and lists it off", async () => {
+    it("turns a task off, and lists it off", async () => {
       const [first] = unpinnedIds(await client.task.list());
       if (first === undefined) throw new Error("too few tasks");
 
@@ -422,7 +452,7 @@ describe("host router over a message port", () => {
       expect(await client.task.list()).toEqual(before);
     });
 
-    it("pins a made-up task, then unpins it, and lists it in the same place each time", async () => {
+    it("pins a task, then unpins it, and lists it in the same place each time", async () => {
       const before = await client.task.list();
       const [first] = unpinnedIds(before);
       if (first === undefined) throw new Error("too few tasks");
@@ -459,14 +489,6 @@ describe("host router over a message port", () => {
         CORE_EXCEPTION_CODES.ARGUMENT_INVALID,
       );
       expect(await client.task.list()).toEqual(before);
-    });
-
-    it("lists no document for a made-up task", async () => {
-      const [first] = unpinnedIds(await client.task.list());
-
-      await expect(
-        client.document.list({ taskId: first ?? "" }),
-      ).resolves.toEqual({ documents: [], offers: [] });
     });
   });
 

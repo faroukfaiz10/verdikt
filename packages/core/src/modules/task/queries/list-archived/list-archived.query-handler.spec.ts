@@ -20,7 +20,6 @@ const NEWER = "0190a3c2-7b1e-7c00-8000-000000000003";
 const SECOND_OF_LIVE = "0190a3c2-7b1e-7c00-9000-0000000000a1";
 const SECOND_OF_NEWER = "0190a3c2-7b1e-7c00-9000-0000000000a3";
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 describe("ListArchivedQueryHandler", () => {
   let bed: TaskCreationBed;
@@ -133,68 +132,6 @@ describe("ListArchivedQueryHandler", () => {
       await expect(
         bed.queries.execute(new ListArchivedQuery()),
       ).resolves.toEqual({ tasks: [], sessions: [] });
-    });
-  });
-
-  describe("when VERDIKT_FAKE_TASKS is set", () => {
-    it("lists the archives of the mockup, dated from now, then no made-up task while there are few live ones", async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "4" } });
-      const now = bed.clock.now().getTime();
-
-      const { tasks, sessions } = await bed.queries.execute(
-        new ListArchivedQuery(),
-      );
-
-      expect(
-        tasks.map((task) => [
-          task.title,
-          task.repoName,
-          task.sessionCount,
-          task.documentCount,
-          (now - task.archivedAt.getTime()) / DAY_MS,
-        ]),
-      ).toEqual([
-        ["Rate card export", "platform", 2, 4, 3],
-        ["Fix login redirect loop", "widget", 1, 3, 7],
-        ["Docs search with Algolia", "docs", 3, 5, 14],
-        ["Webhook signature rotation", "platform", 2, 3, 21],
-        ["Widget onboarding tour", "widget", 1, 2, 30],
-      ]);
-      expect(
-        sessions.map((session) => [
-          session.title,
-          session.taskTitle,
-          session.repoName,
-          (now - session.archivedAt.getTime()) / DAY_MS,
-        ]),
-      ).toEqual([
-        [
-          "Benchmark against staging",
-          "Rate limiting on the public API",
-          "platform",
-          1,
-        ],
-        ["Try a CSS-only toggle", "Widget dark mode", "widget", 5],
-      ]);
-    });
-
-    it("lists as many archived tasks as live ones, the mockup ones first, then older made-up ones", async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "5000" } });
-
-      const { tasks } = await bed.queries.execute(new ListArchivedQuery());
-
-      expect(tasks).toHaveLength(5000);
-      expect(tasks[4]?.title).toBe("Widget onboarding tour");
-      expect(tasks[5]?.title).toMatch(/\(archived 1\)$/);
-      expect(tasks.at(-1)?.title).toMatch(/\(archived 4995\)$/);
-      expect(
-        tasks.every(
-          (task, index) =>
-            index === 0 ||
-            task.archivedAt.getTime() <=
-              (tasks[index - 1]?.archivedAt.getTime() ?? 0),
-        ),
-      ).toBe(true);
     });
   });
 });

@@ -141,22 +141,6 @@ describe("archiving a task over the host router", () => {
     });
   });
 
-  it("takes a made-up task out of the live list", async () => {
-    await start({ VERDIKT_FAKE_TASKS: "4" });
-    const before = await client.task.list();
-    const taskId = before.tasks[0]?.id ?? "";
-
-    await client.task.archive({ taskId });
-
-    await expect(client.task.archiveSettled({ taskId })).resolves.toEqual({
-      outcome: "done",
-    });
-    const after = await client.task.list();
-    expect(after.tasks.map((task) => task.id)).toEqual(
-      before.tasks.slice(1).map((task) => task.id),
-    );
-  });
-
   it("lists the uncommitted files of a ready worktree, with their status and counts", async () => {
     await start({});
     await createTask(TASK, "Fix the login");
@@ -236,11 +220,10 @@ describe("archiving a task over the host router", () => {
   });
 
   it("answers none for a task without a worktree", async () => {
-    await start({ VERDIKT_FAKE_TASKS: "1" });
-    const { tasks } = await client.task.list();
+    await start({});
 
     await expect(
-      client.task.uncommitted({ taskId: tasks[0]?.id ?? "" }),
+      client.task.uncommitted({ taskId: UNKNOWN_TASK }),
     ).resolves.toEqual({ uncommitted: { kind: "none" } });
   });
 });

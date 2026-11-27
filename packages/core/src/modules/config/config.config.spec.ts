@@ -61,18 +61,6 @@ describe("validateCoreEnvironment", () => {
     ).toThrow(/VERDIKT_FIRST_LAUNCH/);
   });
 
-  it("reads how many fake tasks the catalog makes, a whole number from zero, and none when unset", () => {
-    expect(validateCoreEnvironment({}, []).VERDIKT_FAKE_TASKS).toBeUndefined();
-    expect(
-      validateCoreEnvironment({ VERDIKT_FAKE_TASKS: "5000" }, [])
-        .VERDIKT_FAKE_TASKS,
-    ).toBe(5000);
-    expect(
-      validateCoreEnvironment({ VERDIKT_FAKE_TASKS: "0" }, [])
-        .VERDIKT_FAKE_TASKS,
-    ).toBe(0);
-  });
-
   it("reads how many fake team cards the catalog makes, none when unset", () => {
     expect(validateCoreEnvironment({}, []).VERDIKT_FAKE_TEAM).toBeUndefined();
     expect(
@@ -82,12 +70,6 @@ describe("validateCoreEnvironment", () => {
     expect(() =>
       validateCoreEnvironment({ VERDIKT_FAKE_TEAM: "-1" }, []),
     ).toThrow(/VERDIKT_FAKE_TEAM/);
-  });
-
-  it.each(["-1", "2.5", "many"])("rejects %s fake tasks", (count) => {
-    expect(() =>
-      validateCoreEnvironment({ VERDIKT_FAKE_TASKS: count }, []),
-    ).toThrow(/VERDIKT_FAKE_TASKS/);
   });
 
   it("reads the login shell only when told to", () => {

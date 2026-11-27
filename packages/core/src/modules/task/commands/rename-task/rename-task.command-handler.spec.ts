@@ -21,39 +21,6 @@ describe("RenameTaskCommandHandler", () => {
     return tasks.find((task) => task.id === taskId)?.title;
   }
 
-  describe("over the made-up tasks of VERDIKT_FAKE_TASKS", () => {
-    beforeEach(async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "3" } });
-    });
-
-    it("renames a task in memory, as it is given", async () => {
-      const { tasks } = await bed.queries.execute(new ListTasksQuery());
-      const [, second] = tasks;
-      if (second === undefined) throw new Error("no task");
-
-      await bed.commands.execute(
-        new RenameTaskCommand({ taskId: second.id, title: "Widget theme" }),
-      );
-
-      await expect(titleOf(second.id)).resolves.toBe("Widget theme");
-      const after = await bed.queries.execute(new ListTasksQuery());
-      expect(after.tasks.map((task) => task.id)).toEqual(
-        tasks.map((task) => task.id),
-      );
-    });
-
-    it("refuses a task the catalog does not know", async () => {
-      await expect(
-        bed.commands.execute(
-          new RenameTaskCommand({
-            taskId: "00000000-0000-4000-8000-0000000000ff",
-            title: "Widget theme",
-          }),
-        ),
-      ).rejects.toBeInstanceOf(ArgumentInvalidException);
-    });
-  });
-
   describe("over the task table", () => {
     const ID = "0190a3c2-7b1e-7c00-8000-000000000001";
 

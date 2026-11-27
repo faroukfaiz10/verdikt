@@ -73,7 +73,6 @@ const coreEnvironmentSchema = z.object({
   VERDIKT_DB_PATH: variable(z.string().optional()),
   VERDIKT_HOST_ADAPTERS: variable(z.enum(["native", "fake"]).default("native")),
   VERDIKT_SHELL_ENV: variable(z.enum(["read", "skip"]).default("skip")),
-  VERDIKT_FAKE_TASKS: variable(z.coerce.number().int().min(0).optional()),
   VERDIKT_FAKE_TEAM: variable(z.coerce.number().int().min(0).optional()),
   VERDIKT_FIRST_LAUNCH: variable(z.enum(["ask", "skip"]).default("ask")),
   VERDIKT_OPEN_BIN: variable(

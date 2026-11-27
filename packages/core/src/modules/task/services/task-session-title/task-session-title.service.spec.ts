@@ -207,29 +207,4 @@ describe("TaskSessionTitleService", () => {
       });
     });
   });
-
-  describe("over the made-up tasks of VERDIKT_FAKE_TASKS", () => {
-    beforeEach(async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "3" } });
-    });
-
-    it("gives a made-up task the short title while it keeps the title it is told of", async () => {
-      const { tasks } = await bed.queries.execute(new ListTasksQuery());
-      const [first] = tasks;
-      if (first === undefined) throw new Error("no task");
-
-      bed.events.publish(
-        new SessionTitledEvent(
-          first.id,
-          first.sessions[0]?.id ?? "",
-          first.title,
-          "Short",
-        ),
-      );
-
-      await vi.waitFor(async () => {
-        await expect(titleOf(first.id)).resolves.toBe("Short");
-      });
-    });
-  });
 });

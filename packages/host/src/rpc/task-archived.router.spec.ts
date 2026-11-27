@@ -123,23 +123,4 @@ describe("the archives over the host router", () => {
     const { tasks } = await client.task.list();
     expect(tasks.map((task) => task.id)).toEqual([TASK]);
   });
-
-  it("answers the archives of the mockup when the tasks are made up", async () => {
-    await start({ VERDIKT_FAKE_TASKS: "4" });
-
-    const { tasks, sessions } = await client.task.archived();
-
-    expect(tasks.map((task) => task.title)).toEqual([
-      "Rate card export",
-      "Fix login redirect loop",
-      "Docs search with Algolia",
-      "Webhook signature rotation",
-      "Widget onboarding tour",
-    ]);
-    expect(sessions.map((session) => session.taskTitle)).toEqual([
-      "Rate limiting on the public API",
-      "Widget dark mode",
-    ]);
-    expect(tasks[0]?.archivedAt).toMatch(/^\d{4}-\d\d-\d\dT.*Z$/);
-  });
 });

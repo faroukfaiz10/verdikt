@@ -308,7 +308,7 @@ it("heads the view with the repo and the title, and shows the repo and the branc
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("shows a made-up task with its title alone, and nothing to copy", async () => {
+it("shows a task with no repo and no worktree by its title alone, and nothing to copy", async () => {
   openView({
     tasks: [task(null, { repoName: null, branch: null })],
   });
@@ -640,7 +640,7 @@ it("asks for no document while the worktree is not ready", async () => {
   expect(host.documents).not.toHaveBeenCalled();
 });
 
-it("shows no document for a made-up task, without asking the host", async () => {
+it("shows no document for a task with no worktree, without asking the host", async () => {
   openView({
     tasks: [task(null, { repoName: null, branch: null })],
   });
@@ -784,7 +784,7 @@ it("says a ready task is on, and offers to turn it off", async () => {
 it.each([
   ["is being created", { status: "creating", path: null, failure: null }],
   ["failed", { status: "failed", path: null, failure: "base-missing" }],
-  ["does not exist, for a made-up task", null],
+  ["does not exist", null],
 ] as const)(
   "offers nothing to turn while the worktree %s",
   async (_case, worktree) => {

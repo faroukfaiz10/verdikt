@@ -1,10 +1,14 @@
 import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
-import type { Task } from "@repo/core/modules/task/adapters/task-catalog/task-catalog.port";
 import { TaskOrderDomainService } from "@repo/core/modules/task/domain/services/task-order/task-order.domain-service";
 import { describe, expect, it } from "vitest";
 
+interface Task {
+  id: string;
+  pinned: boolean;
+}
+
 function task(id: string, pinned: boolean): Task {
-  return { id, title: id, pinned, sessions: [], state: "on" };
+  return { id, pinned };
 }
 
 const TASKS: readonly Task[] = [

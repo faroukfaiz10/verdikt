@@ -61,13 +61,6 @@ describe("CoreConfigService", () => {
     ).toBe("/tmp/fake-open");
   });
 
-  it("reads how many fake tasks to make, and null when the real tasks apply", () => {
-    expect(new CoreConfigService({}).getFakeTaskCount()).toBeNull();
-    expect(
-      new CoreConfigService({ VERDIKT_FAKE_TASKS: 5000 }).getFakeTaskCount(),
-    ).toBe(5000);
-  });
-
   it("reads how many fake cards the team catalog makes, none when unset", () => {
     expect(new CoreConfigService({}).getFakeTeamCount()).toBeNull();
     expect(

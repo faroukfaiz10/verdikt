@@ -73,10 +73,6 @@ export class CoreConfigService extends ConfigService<CoreEnvironmentVariables> {
     return this.get("VERDIKT_OPEN_BIN", { infer: true }) ?? "/usr/bin/open";
   }
 
-  public getFakeTaskCount(): number | null {
-    return this.get("VERDIKT_FAKE_TASKS", { infer: true }) ?? null;
-  }
-
   public getFakeTeamCount(): number | null {
     return this.get("VERDIKT_FAKE_TEAM", { infer: true }) ?? null;
   }

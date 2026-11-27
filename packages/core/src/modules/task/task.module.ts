@@ -1,12 +1,10 @@
 import { Module } from "@nestjs/common";
 import { EventBus } from "@nestjs/cqrs";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
-import { CoreConfigService } from "@repo/core/modules/config/config.service";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
 import { CorePreferenceModule } from "@repo/core/modules/preference/preference.module";
 import { CoreSessionModule } from "@repo/core/modules/session/session.module";
 import { SessionService } from "@repo/core/modules/session/session.service";
-import { InMemoryTaskCatalogAdapter } from "@repo/core/modules/task/adapters/task-catalog/in-memory-task-catalog.adapter";
 import { CreateTaskCommandHandler } from "@repo/core/modules/task/commands/create-task/create-task.command-handler";
 import { MoveTaskCommandHandler } from "@repo/core/modules/task/commands/move-task/move-task.command-handler";
 import { PinTaskCommandHandler } from "@repo/core/modules/task/commands/pin-task/pin-task.command-handler";
@@ -23,7 +21,6 @@ import { TaskOrderDomainService } from "@repo/core/modules/task/domain/services/
 import { ListArchivedQueryHandler } from "@repo/core/modules/task/queries/list-archived/list-archived.query-handler";
 import { ListTasksQueryHandler } from "@repo/core/modules/task/queries/list-tasks/list-tasks.query-handler";
 import { TaskCreationService } from "@repo/core/modules/task/services/task-creation/task-creation.service";
-import { CatalogTaskListService } from "@repo/core/modules/task/services/task-list/catalog-task-list.service";
 import { StoredTaskListService } from "@repo/core/modules/task/services/task-list/stored-task-list.service";
 import {
   TASK_LIST,
@@ -44,31 +41,22 @@ import { WorktreeService } from "@repo/core/modules/worktree/worktree.service";
     {
       provide: TASK_LIST,
       useFactory: (
-        config: CoreConfigService,
         tasks: TaskRepositoryPort,
         worktrees: WorktreeService,
         sessions: SessionService,
         taskOrder: TaskOrderDomainService,
         clock: ClockService,
         events: EventBus,
-      ): TaskListPort => {
-        const fakeTaskCount = config.getFakeTaskCount();
-        return fakeTaskCount === null
-          ? new StoredTaskListService(
-              tasks,
-              worktrees,
-              sessions,
-              taskOrder,
-              clock,
-              events,
-            )
-          : new CatalogTaskListService(
-              new InMemoryTaskCatalogAdapter(fakeTaskCount, clock.now()),
-              taskOrder,
-            );
-      },
+      ): TaskListPort =>
+        new StoredTaskListService(
+          tasks,
+          worktrees,
+          sessions,
+          taskOrder,
+          clock,
+          events,
+        ),
       inject: [
-        CoreConfigService,
         TASK_REPOSITORY,
         WorktreeService,
         SessionService,

@@ -23,58 +23,7 @@ describe("ListTasksQueryHandler", () => {
     await bed.module.close();
   });
 
-  describe("when VERDIKT_FAKE_TASKS is set", () => {
-    it("lists as many made-up tasks as the environment asks for, in their manual order, with no repo or worktree", async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "4" } });
-
-      const { tasks } = await bed.queries.execute(new ListTasksQuery());
-
-      expect(tasks.map((task) => task.title)).toEqual([
-        "Rate limiting on the public API",
-        "Fix the double charge on billing webhooks",
-        "Widget dark mode",
-        "Migrate cron jobs to the queue",
-      ]);
-      expect(tasks[0]).toEqual(
-        expect.objectContaining({
-          repoName: null,
-          branch: null,
-          worktree: null,
-          state: "on",
-        }),
-      );
-      expect(tasks[0]?.sessions[0]).toEqual({
-        id: expect.any(String),
-        title: "Implement the middleware",
-        status: "working",
-        markedUnread: false,
-        state: "on",
-        lastActiveAt: expect.any(Date),
-        conversationMissing: false,
-      });
-    });
-
-    it("lists a moved task at its new place", async () => {
-      bed = await bootTaskCreation({ env: { VERDIKT_FAKE_TASKS: "4" } });
-      const before = await bed.queries.execute(new ListTasksQuery());
-      const [, second, , fourth] = before.tasks;
-      if (second === undefined || fourth === undefined) throw new Error("few");
-
-      await bed.commands.execute(
-        new MoveTaskCommand({ taskId: fourth.id, beforeTaskId: second.id }),
-      );
-
-      const after = await bed.queries.execute(new ListTasksQuery());
-      expect(after.tasks.map((task) => task.id)).toEqual([
-        before.tasks[0]?.id,
-        fourth.id,
-        second.id,
-        before.tasks[2]?.id,
-      ]);
-    });
-  });
-
-  describe("when VERDIKT_FAKE_TASKS is not set", () => {
+  describe("over the task table", () => {
     it("lists no task before the first one is created", async () => {
       bed = await bootTaskCreation();
 

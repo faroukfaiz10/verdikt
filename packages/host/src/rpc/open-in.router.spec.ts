@@ -47,7 +47,6 @@ beforeEach(async () => {
       env: {
         VERDIKT_APP_VERSION: "9.9.9",
         VERDIKT_HOST_ADAPTERS: "fake",
-        VERDIKT_FAKE_TASKS: "60",
       },
       run: null,
       cipher: SILENT_KEYCHAIN,
@@ -209,8 +208,7 @@ describe("opening a task or a file", () => {
   });
 
   it("says the worktree is not ready for a task that has none", async () => {
-    const { tasks } = await client.task.list();
-    const taskId = tasks[0]?.id ?? "";
+    const taskId = TASK_ID;
 
     const [opened] = await safe(
       client.openIn.openTask({ taskId, itemId: "finder" }),

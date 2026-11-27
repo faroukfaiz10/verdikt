@@ -1,3 +1,49 @@
-node_modules/
+# Dependencies (no trailing slash, so symlinked node_modules are covered too)
+node_modules
+.pnpm-store/
 *.tgz
+
+# Build output and caches
+dist
+out
+build
+# Except the macOS entitlements used to package the desktop app: source, not output
+!apps/desktop/build/
+release
+coverage
+.turbo/
+**/.vite/
+*.tsbuildinfo
+
+# Local secrets; *.env.example files stay tracked
+.env
+.env.*
+!*.env.example
+
+# Ports picked for this worktree by scripts/dev/worktree.mts
+.worktree.local.json
+
+# Document blobs the dev server keeps (scripts/dev/dev-server.mts)
+apps/server/.blobs/
+
+# Scratch space (screenshots, throwaway files)
+tmp/
+
+# Runs of pnpm --filter desktop bench; references and release measures stay tracked
+apps/desktop/bench/results/
+
+# Vitest JSON reports
+.vitest/
+
+# Playwright results
+test-results/
+playwright-report/
+
+# macOS
 .DS_Store
+
+# Worktrees Claude Code creates for its sessions
+.claude/worktrees/
+
+# Identifiers of your own that pnpm lint:personal-info checks besides what it detects
+.personal-info.local

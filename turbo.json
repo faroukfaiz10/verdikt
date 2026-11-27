@@ -1,0 +1,166 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "env": ["VITE_*"],
+      "outputs": ["dist/**", "out/**"]
+    },
+    "desktop#build": {
+      "dependsOn": ["^build", "web#build"],
+      "inputs": ["$TURBO_DEFAULT$", "../web/dist/**"],
+      "outputs": ["dist/**"]
+    },
+    "desktop#notices": {
+      "dependsOn": ["build"],
+      "cache": false
+    },
+    "dev": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "VERDIKT_WEB_PORT",
+        "VERDIKT_WEB_URL",
+        "VERDIKT_USER_DATA_DIR",
+        "VERDIKT_E2E_EXECUTABLE",
+        "E2E_PORT"
+      ]
+    },
+    "desktop#dev": {
+      "dependsOn": ["^build", "web#build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "VERDIKT_WEB_PORT",
+        "VERDIKT_WEB_URL",
+        "VERDIKT_USER_DATA_DIR",
+        "VERDIKT_E2E_EXECUTABLE",
+        "E2E_PORT"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../packages/typescript-config/**",
+        "../../scripts/test-env/**"
+      ]
+    },
+    "@repo/oxlint-plugins#typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "../packages/typescript-config/**"]
+    },
+    "//#typecheck:root": {
+      "inputs": [
+        "tsconfig.json",
+        "package.json",
+        "packages/typescript-config/**",
+        "scripts/**",
+        "apps/desktop/scripts/**"
+      ],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "env": ["VERDIKT_TEST_DATABASE"],
+      "passThroughEnv": ["TESTCONTAINERS_*"]
+    },
+    "server#test": {
+      "dependsOn": ["^build", "build"],
+      "env": ["VERDIKT_TEST_DATABASE"],
+      "passThroughEnv": ["TESTCONTAINERS_*", "VERDIKT_SERVER_BOOT_BUDGET_MS"]
+    },
+    "test:e2e": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": [
+        "VERDIKT_WEB_PORT",
+        "VERDIKT_WEB_URL",
+        "VERDIKT_USER_DATA_DIR",
+        "VERDIKT_TEST_REAL_AGENT",
+        "E2E_PORT"
+      ]
+    },
+    "desktop#test:e2e": {
+      "dependsOn": ["build", "server#build"],
+      "cache": false,
+      "passThroughEnv": [
+        "VERDIKT_WEB_PORT",
+        "VERDIKT_WEB_URL",
+        "VERDIKT_USER_DATA_DIR",
+        "VERDIKT_TEST_REAL_AGENT",
+        "VERDIKT_HOST_BOOT_BUDGET_MS",
+        "E2E_PORT",
+        "DOCKER_HOST",
+        "TESTCONTAINERS_*"
+      ]
+    },
+    "lint": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../config/oxlint/**",
+        "../../oxlint-plugins/**",
+        "../../packages/typescript-config/**",
+        "../../scripts/test-env/**"
+      ]
+    },
+    "@repo/sdk#lint": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../config/oxlint/**",
+        "../../oxlint-plugins/**",
+        "../core/src/modules/**",
+        "../../packages/typescript-config/**",
+        "../../scripts/test-env/**"
+      ]
+    },
+    "@repo/oxlint-plugins#lint": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../config/oxlint/**",
+        "../packages/typescript-config/**"
+      ]
+    },
+    "//#lint:root": {
+      "inputs": [
+        "config/oxlint/**",
+        "oxlint-plugins/**",
+        "tsconfig.json",
+        "package.json",
+        "packages/typescript-config/**",
+        "scripts/**",
+        "apps/desktop/scripts/**"
+      ],
+      "outputs": []
+    },
+    "//#format:check": {
+      "outputs": []
+    },
+    "//#lint:knip": {
+      "outputs": []
+    },
+    "desktop#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../packages/typescript-config/**",
+        "../../scripts/test-env/**",
+        "../../scripts/dev/supervise.mts"
+      ]
+    },
+    "desktop#lint": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../config/oxlint/**",
+        "../../oxlint-plugins/**",
+        "../../packages/typescript-config/**",
+        "../../scripts/test-env/**",
+        "../../scripts/dev/supervise.mts"
+      ]
+    }
+  }
+}

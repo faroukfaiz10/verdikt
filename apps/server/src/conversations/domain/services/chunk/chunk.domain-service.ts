@@ -1,0 +1,130 @@
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
+
+import { Injectable } from "@nestjs/common";
+import {
+  CONVERSATION_CHUNK_LARGEST_BYTES,
+  CONVERSATION_COPY_LARGEST_BYTES,
+} from "@repo/server-contract/conversations.contract";
+
+const unzip = promisify(gunzip);
+
+interface CopyNames {
+  organizationId: string;
+  owner: string;
+  taskId: string;
+  sessionId: string;
+  conversationId: string;
+}
+
+export interface CopyHead extends CopyNames {
+  chunks: number;
+  rawBytes: number;
+}
+
+export interface ChunkClaim extends CopyNames {
+  seq: number;
+  start: number;
+  rawSize: number;
+  hash: string;
+}
+
+export interface HeldChunk {
+  start: number;
+  hash: string;
+}
+
+export interface SentChunk {
+  gzipped: Uint8Array;
+  hash: string;
+}
+
+export type ChunkRead = { rawSize: number } | "too-large" | "hash-mismatch";
+
+export type ChunkVerdict =
+  | "create"
+  | "append"
+  | "already"
+  | "conflict"
+  | "too-large";
+
+export interface ChunkJudged {
+  head: CopyHead | null;
+  claim: ChunkClaim;
+  held: HeldChunk | null;
+}
+
+export interface ChunkRoom {
+  kept: number;
+  storedSize: number;
+  cap: number;
+}
+
+@Injectable()
+export class ChunkDomainService {
+  public async read({ gzipped, hash }: SentChunk): Promise<ChunkRead> {
+    let raw: Uint8Array;
+    try {
+      raw = new Uint8Array(
+        await unzip(gzipped, {
+          maxOutputLength: CONVERSATION_CHUNK_LARGEST_BYTES,
+        }),
+      );
+    } catch (error) {
+      return this.isTooLarge(error) ? "too-large" : "hash-mismatch";
+    }
+    return createHash("sha256").update(raw).digest("hex") === hash
+      ? { rawSize: raw.length }
+      : "hash-mismatch";
+  }
+
+  public judge({ head, claim, held }: ChunkJudged): ChunkVerdict {
+    if (head === null) {
+      if (claim.seq !== 0 || claim.start !== 0) {
+        return "conflict";
+      }
+      return this.fits(0, claim) ? "create" : "too-large";
+    }
+    if (!this.sameNames(head, claim)) {
+      return "conflict";
+    }
+    if (claim.seq < head.chunks) {
+      return held !== null &&
+        held.start === claim.start &&
+        held.hash === claim.hash
+        ? "already"
+        : "conflict";
+    }
+    if (claim.seq !== head.chunks || claim.start !== head.rawBytes) {
+      return "conflict";
+    }
+    return this.fits(head.rawBytes, claim) ? "append" : "too-large";
+  }
+
+  public hasRoom({ kept, storedSize, cap }: ChunkRoom): boolean {
+    return kept + storedSize <= cap;
+  }
+
+  private isTooLarge(error: unknown): boolean {
+    return (
+      error instanceof RangeError &&
+      "code" in error &&
+      error.code === "ERR_BUFFER_TOO_LARGE"
+    );
+  }
+
+  private sameNames(head: CopyNames, claim: CopyNames): boolean {
+    return (
+      head.organizationId === claim.organizationId &&
+      head.owner === claim.owner &&
+      head.taskId === claim.taskId &&
+      head.sessionId === claim.sessionId &&
+      head.conversationId === claim.conversationId
+    );
+  }
+
+  private fits(rawBytes: number, claim: ChunkClaim): boolean {
+    return rawBytes + claim.rawSize <= CONVERSATION_COPY_LARGEST_BYTES;
+  }
+}

@@ -1,0 +1,68 @@
+import {
+  SYNC_REFUSAL_CODES,
+  type SyncRefusalCode,
+} from "@repo/server-contract/errors";
+import { SYNC_MUTATION_NAMES } from "@repo/server-contract/sync.contract";
+
+import {
+  type CommentSaveMutation,
+  CommentSaveReader,
+} from "~/sync/domain/mutation/comment-save.mutation";
+import {
+  type CommentThreadResolveMutation,
+  CommentThreadResolveReader,
+} from "~/sync/domain/mutation/comment-thread-resolve.mutation";
+import {
+  type CommentThreadSaveMutation,
+  CommentThreadSaveReader,
+} from "~/sync/domain/mutation/comment-thread-save.mutation";
+import {
+  type DocumentSaveMutation,
+  DocumentSaveReader,
+} from "~/sync/domain/mutation/document-save.mutation";
+import {
+  type TaskSaveMutation,
+  TaskSaveReader,
+} from "~/sync/domain/mutation/task-save.mutation";
+
+export type Mutation =
+  | TaskSaveMutation
+  | CommentThreadSaveMutation
+  | CommentThreadResolveMutation
+  | CommentSaveMutation
+  | DocumentSaveMutation;
+
+export type MutationReading =
+  | { mutation: Mutation; refusal: null }
+  | { mutation: null; refusal: SyncRefusalCode };
+
+interface MutationReader {
+  read(args: unknown): Mutation | null;
+}
+
+export class MutationRegistry {
+  readonly #readers: ReadonlyMap<string, MutationReader> = new Map<
+    string,
+    MutationReader
+  >([
+    [SYNC_MUTATION_NAMES.TASK_SAVE, new TaskSaveReader()],
+    [SYNC_MUTATION_NAMES.COMMENT_THREAD_SAVE, new CommentThreadSaveReader()],
+    [
+      SYNC_MUTATION_NAMES.COMMENT_THREAD_RESOLVE,
+      new CommentThreadResolveReader(),
+    ],
+    [SYNC_MUTATION_NAMES.COMMENT_SAVE, new CommentSaveReader()],
+    [SYNC_MUTATION_NAMES.DOCUMENT_SAVE, new DocumentSaveReader()],
+  ]);
+
+  public read(name: string, args: unknown): MutationReading {
+    const reader = this.#readers.get(name) ?? null;
+    if (reader === null) {
+      return { mutation: null, refusal: SYNC_REFUSAL_CODES.UNKNOWN_MUTATION };
+    }
+    const mutation = reader.read(args);
+    return mutation === null
+      ? { mutation: null, refusal: SYNC_REFUSAL_CODES.INVALID_ARGUMENTS }
+      : { mutation, refusal: null };
+  }
+}

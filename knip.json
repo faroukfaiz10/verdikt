@@ -5,7 +5,14 @@
     "duplicates": "off"
   },
   "ignoreIssues": {
-    "packages/server-contract/scripts/openapi-document.ts": ["exports"]
+    "packages/server-contract/scripts/openapi-document.ts": ["exports"],
+    "apps/server/src/sync/adapters/change-feed/postgres-change-feed.adapter.ts": [
+      "exports"
+    ],
+    "apps/server/src/conversations/database/conversation-copy.repository.ts": [
+      "types"
+    ],
+    "apps/server/src/conversations/database/conversations.tables.ts": ["types"]
   },
   "workspaces": {
     ".": {
@@ -22,6 +29,13 @@
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]
+    },
+    "apps/server": {
+      "ignoreDependencies": [
+        "@orpc/client",
+        "@orpc/openapi-client",
+        "@testcontainers/postgresql"
+      ]
     },
     "packages/server-contract": {
       "ignoreDependencies": ["testcontainers"]

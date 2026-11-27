@@ -1,0 +1,121 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/nest.json"],
+  "jsPlugins": [
+    "../../oxlint-plugins/back/core/index.js",
+    "../../oxlint-plugins/back/server/index.js"
+  ],
+  "env": {
+    "builtin": true,
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["apps/server/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["apps/server/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "verdikt-core/imports-only-public-api": "error",
+    "import/no-unassigned-import": ["error", { "allow": ["reflect-metadata"] }],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "@nestjs/core",
+            "importNames": ["NestFactory"],
+            "message": "Only `src/app.factory.ts` uses `NestFactory`, so the logger, shutdown hooks and proxy trust every server instance needs are set up in one place. Call `createApp()` from `~/app.factory` instead."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["better-auth", "better-auth/**"],
+            "message": "Only `src/auth/` imports Better Auth, so the library stays behind `AuthService` and one folder decides which of its routes and options the server exposes. Ask `AuthService` for what you need."
+          }
+        ]
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "property": "listen",
+        "message": "Only `src/main.ts` calls `.listen()`, so the server opens its port in one place, with the host and port read from the config. Everywhere else build the app with `createApp()` from `~/app.factory` and leave listening to `main.ts`."
+      }
+    ],
+    "verdikt-server/controller-declares-one-execute-route": "error",
+    "verdikt-server/controller-injects-only-buses": "error",
+    "verdikt-server/imports-stay-in-bounds": "error",
+    "verdikt-server/route-paths-come-from-routes": "error",
+    "verdikt-server/routes-file-is-a-literal-object": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/app.factory.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["better-auth", "better-auth/**"],
+                "message": "Only `src/auth/` imports Better Auth, so the library stays behind `AuthService` and one folder decides which of its routes and options the server exposes. Ask `AuthService` for what you need."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/auth/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@nestjs/core",
+                "importNames": ["NestFactory"],
+                "message": "Only `src/app.factory.ts` uses `NestFactory`, so the logger, shutdown hooks and proxy trust every server instance needs are set up in one place. Call `createApp()` from `~/app.factory` instead."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.spec.ts", "**/*.e2e-spec.ts", "**/*.integration-spec.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "src/main.ts",
+        "scripts/**",
+        "**/*.spec.ts",
+        "**/*.e2e-spec.ts",
+        "**/*.integration-spec.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}

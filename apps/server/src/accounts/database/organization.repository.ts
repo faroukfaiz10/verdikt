@@ -1,0 +1,33 @@
+import { Inject, Injectable } from "@nestjs/common";
+
+import {
+  ACCOUNTS_DB,
+  type AccountsDb,
+} from "~/accounts/database/accounts.tables";
+
+const ORGANIZATION_ID = "organization-id";
+
+@Injectable()
+export class OrganizationRepository {
+  public constructor(@Inject(ACCOUNTS_DB) private readonly db: AccountsDb) {}
+
+  public ensureId(candidate: { value: string; at: Date }): Promise<string> {
+    return this.db.transaction().execute(async (trx) => {
+      await trx
+        .insertInto("server_setting")
+        .values({
+          name: ORGANIZATION_ID,
+          value: candidate.value,
+          created_at: candidate.at,
+        })
+        .onConflict((conflict) => conflict.column("name").doNothing())
+        .execute();
+      const kept = await trx
+        .selectFrom("server_setting")
+        .select("value")
+        .where("name", "=", ORGANIZATION_ID)
+        .executeTakeFirstOrThrow();
+      return kept.value;
+    });
+  }
+}

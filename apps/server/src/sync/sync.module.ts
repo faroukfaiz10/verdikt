@@ -1,0 +1,44 @@
+import { Module } from "@nestjs/common";
+import { CoreConfigService } from "@repo/core/modules/config/config.service";
+import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
+import { LoggingService } from "@repo/core/modules/logging/logging.service";
+
+import { AccountsModule } from "~/accounts/accounts.module";
+import { AuthModule } from "~/auth/auth.module";
+import { DocumentsModule } from "~/documents/documents.module";
+import {
+  CHANGE_FEED_LIFECYCLE,
+  CHANGE_FEED_PORT,
+} from "~/sync/adapters/change-feed/change-feed.port";
+import { PostgresChangeFeedAdapter } from "~/sync/adapters/change-feed/postgres-change-feed.adapter";
+import { PushMutationsCommandHandler } from "~/sync/commands/push-mutations/push-mutations.command-handler";
+import { SyncRepository } from "~/sync/database/sync.repository";
+import { SYNC_DB } from "~/sync/database/sync.tables";
+import { PokeGateway } from "~/sync/poke/poke.gateway";
+import { PullChangesQueryHandler } from "~/sync/queries/pull-changes/pull-changes.query-handler";
+import { SyncService } from "~/sync/sync.service";
+
+@Module({
+  imports: [AccountsModule, AuthModule, DocumentsModule],
+  providers: [
+    CoreDatabaseModule.provideTables(SYNC_DB),
+    SyncRepository,
+    PushMutationsCommandHandler,
+    PullChangesQueryHandler,
+    {
+      provide: PostgresChangeFeedAdapter,
+      useFactory: (config: CoreConfigService, logger: LoggingService) =>
+        new PostgresChangeFeedAdapter(
+          { connectionString: config.getDatabaseUrl() },
+          logger,
+        ),
+      inject: [CoreConfigService, LoggingService],
+    },
+    { provide: CHANGE_FEED_PORT, useExisting: PostgresChangeFeedAdapter },
+    { provide: CHANGE_FEED_LIFECYCLE, useExisting: PostgresChangeFeedAdapter },
+    PokeGateway,
+    SyncService,
+  ],
+  exports: [SyncService],
+})
+export class SyncModule {}

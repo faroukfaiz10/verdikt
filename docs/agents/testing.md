@@ -44,6 +44,8 @@ The end-to-end budgets follow the same rule: a desktop spec named `*-budget.spec
 
 `apps/desktop/playwright.config.ts` names the core journeys in its `core` project; a spec joins it when it covers a journey a release cannot ship without. A failed test is retried twice in the CI and reported as flaky, never on your machine. Each run writes to a folder of its own under `test-results/`, and a failed desktop test carries a screenshot of the window, `main.log`, `host.log` and, when it started one, the server's output. `scripts/dev/playwright-test.mts` refuses to run on a build older than its sources, so a run never tests yesterday's code; through turbo, the build comes first and the check is skipped.
 
+A desktop spec that needs tasks, sessions or archives starts the app on them with the `seed` option of `withApp` (`apps/desktop/e2e/launch-app.ts`): before the launch it copies a database the real migrations made once per worker and writes the rows into it (`apps/desktop/e2e/seed-tasks.ts`), so the app reads them through its real services, and 5000 tasks cost a file copy and one transaction. `mockupTasks(count)` (`apps/desktop/e2e/mockup-tasks.ts`) gives the tasks of the mockup. A seeded task has a ready worktree on an empty folder and its sessions are off, as after a relaunch, so it reads off; a session that works is a real one, played by the fake agent (`startHookedSession` in `apps/desktop/e2e/session-status-screen.ts`).
+
 A behaviour test that fails because the machine is loaded is repaired, by waiting on a state instead of a delay, or removed: it is never kept as it is (ADR-0115).
 
 ## The CI

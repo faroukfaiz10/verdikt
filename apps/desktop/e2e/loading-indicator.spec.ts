@@ -2,9 +2,10 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { watchHostCalls } from "./host-calls.js";
 import { TIMING_TAG, withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
-const ARCHIVES = { VERDIKT_FAKE_TASKS: "5" };
+const ARCHIVES = mockupTasks(5);
 const ARCHIVED_READ = "task.archived";
 const REVEAL_DELAY_MS = 300;
 const SLOW_ANSWER_MS = 1500;
@@ -85,7 +86,7 @@ test("a slow read shows the loading indicator only once it has waited 300 ms", a
         ),
       ).toBeGreaterThanOrEqual(REVEAL_DELAY_MS);
     },
-    { env: ARCHIVES },
+    { seed: ARCHIVES },
   );
 });
 
@@ -109,7 +110,7 @@ test(
           Math.max(0, ...seen.map((each) => each.sinceMountMs)),
         ).toBeLessThan(REVEAL_DELAY_MS);
       },
-      { env: ARCHIVES },
+      { seed: ARCHIVES },
     );
   },
 );

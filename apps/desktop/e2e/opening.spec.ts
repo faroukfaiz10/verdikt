@@ -7,6 +7,7 @@ import {
 
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import {
   openNewTask,
   pressWithCommand,
@@ -17,7 +18,7 @@ import { sidebarTaskRow } from "./sidebar-screen.js";
 
 const APP_URL = "verdikt-app://app/";
 const NEW_TASK_SEEN = "__verdiktNewTaskSeen";
-const FAKE_TASKS = { VERDIKT_FAKE_TASKS: "60" };
+const MOCKUP_TASKS = mockupTasks(60);
 const PINNED_FIRST_VIEW = `${APP_URL}tasks/00000000-0000-4000-8000-000000000000`;
 const GONE = "0190a4c0-0000-7000-8000-0000000000ff";
 
@@ -114,6 +115,6 @@ test("with tasks, the app opens on the first task of the sidebar when the task l
 
       await expect(page).toHaveURL(PINNED_FIRST_VIEW);
     },
-    { env: FAKE_TASKS },
+    { seed: MOCKUP_TASKS },
   );
 });

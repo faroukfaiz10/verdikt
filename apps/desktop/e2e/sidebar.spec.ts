@@ -10,9 +10,18 @@ import {
 import { expectNoAccessibilityViolations } from "@repo/e2e/accessibility";
 
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
+import type { ScriptRepo } from "./script-tasks.js";
 import { APP_URL } from "./server-screen.js";
+import { sessionRow } from "./session-screen.js";
+import {
+  glyphOf,
+  startHookedSession,
+  typeHook,
+} from "./session-status-screen.js";
+import { onOrOff } from "./sidebar-screen.js";
 
-const FAKE_TASKS = { VERDIKT_FAKE_TASKS: "60" };
+const MOCKUP_TASKS = mockupTasks(60);
 
 const PINNED_FIRST = "Rate limiting on the public API";
 const TASKS_FIRST = "Fix the double charge on billing webhooks";
@@ -22,11 +31,25 @@ const PINNED_FIRST_SESSION =
   /\/tasks\/00000000-0000-4000-8000-000000000000\/sessions\/[^/]+$/u;
 const PINNED_FIRST_NEW_SESSION =
   /\/tasks\/00000000-0000-4000-8000-000000000000\/new-session$/u;
+const WORKING_TITLE = "Fix the login";
+const SECTION_HEAD = 10;
 
-function withFakeTasks(
+const scratch: ScriptRepo[] = [];
+
+test.afterEach(() => {
+  for (const made of scratch.splice(0)) made.remove();
+});
+
+function off(title: string): string {
+  return `${title}, off`;
+}
+
+function withMockupTasks(
   use: (app: ElectronApplication) => Promise<void>,
 ): Promise<void> {
-  return withApp(test.info().outputPath("user-data"), use, { env: FAKE_TASKS });
+  return withApp(test.info().outputPath("user-data"), use, {
+    seed: MOCKUP_TASKS,
+  });
 }
 
 async function openApp(app: ElectronApplication): Promise<Page> {
@@ -41,7 +64,7 @@ function tree(page: Page): Locator {
 }
 
 function item(page: Page, name: string): Locator {
-  return tree(page).getByRole("treeitem", { name, exact: true });
+  return tree(page).getByRole("treeitem", { name: onOrOff(name) });
 }
 
 function chevron(row: Locator): Locator {
@@ -79,18 +102,18 @@ async function sectionOrder(page: Page): Promise<string[]> {
 }
 
 test("opens on the first task of a tree of pinned tasks then the others, each row placed in its set", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
 
     await expect(tree(page).getByText("Pinned", { exact: true })).toBeVisible();
     await expect(tree(page).getByText("Tasks", { exact: true })).toBeVisible();
     const order = await sectionOrder(page);
     expect(order.slice(0, 5)).toEqual([
-      `1/3 ${PINNED_FIRST}`,
-      "2/3 Widget dark mode",
-      "3/3 Embed snippet loads twice on SPA pages",
-      `1/57 ${TASKS_FIRST}`,
-      "2/57 Migrate cron jobs to the queue",
+      `1/3 ${off(PINNED_FIRST)}`,
+      `2/3 ${off("Widget dark mode")}`,
+      `3/3 ${off("Embed snippet loads twice on SPA pages")}`,
+      `1/57 ${off(TASKS_FIRST)}`,
+      `2/57 ${off("Migrate cron jobs to the queue")}`,
     ]);
     await expect(item(page, PINNED_FIRST)).toHaveAttribute(
       "aria-expanded",
@@ -100,7 +123,7 @@ test("opens on the first task of a tree of pinned tasks then the others, each ro
       "aria-selected",
       "true",
     );
-    expect(await activeRow(page)).toBe(PINNED_FIRST);
+    expect(await activeRow(page)).toBe(off(PINNED_FIRST));
     await expect(
       page.getByRole("heading", { level: 1, name: PINNED_FIRST }),
     ).toBeVisible();
@@ -108,7 +131,7 @@ test("opens on the first task of a tree of pinned tasks then the others, each ro
 });
 
 test("a click opens, selects and expands a task, a click opens a session, and the chevron only folds: the selection leaves the session for its task, the session stays open", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const task = item(page, PINNED_FIRST);
 
@@ -141,12 +164,12 @@ test("a click opens, selects and expands a task, a click opens a session, and th
     await expect(page).toHaveURL(PINNED_FIRST_SESSION);
     await expect(session).toHaveAttribute("aria-selected", "true");
     await expect(task).toHaveAttribute("aria-selected", "false");
-    expect(await activeRow(page)).toBe("Implement the middleware");
+    expect(await activeRow(page)).toBe(off("Implement the middleware"));
 
     await chevron(task).click();
     await expect(task).toHaveAttribute("aria-expanded", "false");
     await expect(task).toHaveAttribute("aria-selected", "true");
-    expect(await activeRow(page)).toBe(PINNED_FIRST);
+    expect(await activeRow(page)).toBe(off(PINNED_FIRST));
     await expect(page).toHaveURL(PINNED_FIRST_SESSION);
 
     await chevron(task).click();
@@ -159,13 +182,13 @@ test("a click opens, selects and expands a task, a click opens a session, and th
 });
 
 test("the arrows move the selection without opening a task, Enter opens it, and the arrows unfold a task and fold it back from a session", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     await tree(page).focus();
-    await expect.poll(() => activeRow(page)).toBe(PINNED_FIRST);
+    await expect.poll(() => activeRow(page)).toBe(off(PINNED_FIRST));
 
     await page.keyboard.press("ArrowDown");
-    await expect.poll(() => activeRow(page)).toBe("Widget dark mode");
+    await expect.poll(() => activeRow(page)).toBe(off("Widget dark mode"));
     await expect(page).toHaveURL(PINNED_FIRST_VIEW);
     await expect(item(page, PINNED_FIRST)).toHaveAttribute(
       "aria-expanded",
@@ -174,7 +197,7 @@ test("the arrows move the selection without opening a task, Enter opens it, and 
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(WIDGET_VIEW);
     await page.keyboard.press("ArrowUp");
-    await expect.poll(() => activeRow(page)).toBe(PINNED_FIRST);
+    await expect.poll(() => activeRow(page)).toBe(off(PINNED_FIRST));
     await expect(page).toHaveURL(WIDGET_VIEW);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(PINNED_FIRST_VIEW);
@@ -186,11 +209,13 @@ test("the arrows move the selection without opening a task, Enter opens it, and 
       "true",
     );
     await page.keyboard.press("ArrowDown");
-    await expect.poll(() => activeRow(page)).toBe("Implement the middleware");
+    await expect
+      .poll(() => activeRow(page))
+      .toBe(off("Implement the middleware"));
     await expect(page).toHaveURL(PINNED_FIRST_VIEW);
 
     await page.keyboard.press("ArrowLeft");
-    await expect.poll(() => activeRow(page)).toBe(PINNED_FIRST);
+    await expect.poll(() => activeRow(page)).toBe(off(PINNED_FIRST));
     await expect(item(page, PINNED_FIRST)).toHaveAttribute(
       "aria-expanded",
       "false",
@@ -200,7 +225,7 @@ test("the arrows move the selection without opening a task, Enter opens it, and 
 });
 
 test("an unread session is in semibold and a task that needs the user has its named dot", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const task = item(page, PINNED_FIRST);
     const needsYou = task.getByRole("img", { name: "Needs you" });
@@ -232,21 +257,17 @@ test("an unread session is in semibold and a task that needs the user has its na
         "Implement the middleware",
       ),
     ).toHaveCSS("font-weight", "400");
-    await expect(
-      item(page, "Implement the middleware").getByRole("img", {
-        name: "Working",
-      }),
-    ).toBeVisible();
   });
 });
 
 test("the Working glyph waves its dots, and under reduced motion stops them and beats slowly", async () => {
-  await withFakeTasks(async (app) => {
-    const page = await openApp(app);
-    await item(page, PINNED_FIRST).click();
-    const glyph = item(page, "Implement the middleware")
-      .getByRole("img", { name: "Working" })
-      .locator("svg");
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    scratch.push(await startHookedSession(app, page, WORKING_TITLE));
+    await typeHook(page, "UserPromptSubmit", { prompt: WORKING_TITLE });
+    const working = glyphOf(sessionRow(page, WORKING_TITLE));
+    await expect(working).toHaveAccessibleName("Working");
+    const glyph = working.locator("svg");
     const dot = glyph.locator("circle").first();
 
     await expect(dot).toHaveCSS("animation-name", "glyph-wave");
@@ -261,7 +282,7 @@ test("the Working glyph waves its dots, and under reduced motion stops them and 
 });
 
 test("a task dragged before another of its section stays there after a reload, and not into the other section", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const moved = "Console i18n cleanup";
 
@@ -271,30 +292,30 @@ test("a task dragged before another of its section stays there after a reload, a
     await expect
       .poll(async () => (await sectionOrder(page)).slice(3, 6))
       .toEqual([
-        `1/57 ${moved}`,
-        `2/57 ${TASKS_FIRST}`,
-        "3/57 Migrate cron jobs to the queue",
+        `1/57 ${off(moved)}`,
+        `2/57 ${off(TASKS_FIRST)}`,
+        `3/57 ${off("Migrate cron jobs to the queue")}`,
       ]);
 
     await page.reload();
     await expect(tree(page)).toBeVisible();
     await expect
       .poll(async () => (await sectionOrder(page)).slice(3, 4))
-      .toEqual([`1/57 ${moved}`]);
+      .toEqual([`1/57 ${off(moved)}`]);
 
-    const before = await sectionOrder(page);
+    const before = (await sectionOrder(page)).slice(0, SECTION_HEAD);
     await item(page, moved).dragTo(item(page, "Widget dark mode"), {
       targetPosition: { x: 40, y: 4 },
     });
     await item(page, TASKS_FIRST).dragTo(item(page, PINNED_FIRST), {
       targetPosition: { x: 40, y: 4 },
     });
-    expect(await sectionOrder(page)).toEqual(before);
+    expect((await sectionOrder(page)).slice(0, SECTION_HEAD)).toEqual(before);
   });
 });
 
 test("solo mode leaves Board and Copy link out of the page", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     await item(page, PINNED_FIRST).click();
 
@@ -308,7 +329,7 @@ test("solo mode leaves Board and Copy link out of the page", async () => {
 });
 
 test("solo mode renders not found at the Board's addresses", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
 
     for (const address of ["board", `board/tasks/${randomUUID()}`]) {
@@ -321,7 +342,7 @@ test("solo mode renders not found at the Board's addresses", async () => {
 
 for (const theme of ["light", "dark"] as const) {
   test(`the sidebar meets WCAG 2.2 AA in the ${theme} theme, tree folded then expanded`, async () => {
-    await withFakeTasks(async (app) => {
+    await withMockupTasks(async (app) => {
       const page = await openApp(app);
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveClass(

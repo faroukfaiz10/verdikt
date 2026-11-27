@@ -7,15 +7,26 @@ import {
 } from "@playwright/test";
 
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import { heading } from "./new-task-screen.js";
 import { countCallbacks, rest } from "./rest-budget.js";
+import type { ScriptRepo } from "./script-tasks.js";
+import { startHookedSession, typeHook } from "./session-status-screen.js";
+import { onOrOff, sidebarTaskRow } from "./sidebar-screen.js";
 
-const MANY_TASKS = { VERDIKT_FAKE_TASKS: "5000" };
-const MOCKUP_TASKS = { VERDIKT_FAKE_TASKS: "60" };
+const MANY_TASKS = mockupTasks(5000);
+const MOCKUP_TASKS = mockupTasks(60);
 const ROW_HEIGHT = 28;
 const OVERSCAN = 8;
 const LAST_TASK = "Remove the legacy v1 endpoints (84)";
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
+const WORKING_TITLE = "Fix the login";
+
+const scratch: ScriptRepo[] = [];
+
+test.afterEach(() => {
+  for (const made of scratch.splice(0)) made.remove();
+});
 
 function tree(page: Page): Locator {
   return page.getByRole("tree", { name: "Tasks" });
@@ -77,13 +88,13 @@ test("a sidebar of 5000 tasks mounts only the rows it shows, and scrolls to the 
 
       expect(longTasks).toBe(0);
       await expect(
-        tree(page).getByRole("treeitem", { name: LAST_TASK, exact: true }),
+        tree(page).getByRole("treeitem", { name: onOrOff(LAST_TASK) }),
       ).toBeVisible();
       expect(
         await tree(page).getByRole("treeitem").count(),
       ).toBeLessThanOrEqual(bound);
     },
-    { env: MANY_TASKS },
+    { seed: MANY_TASKS },
   );
 });
 
@@ -93,9 +104,14 @@ test("at rest nothing runs but the Working glyph of an open task", async () => {
     test.info().outputPath("user-data"),
     async (app) => {
       const page = await openApp(app);
+      scratch.push(await startHookedSession(app, page, WORKING_TITLE));
+      await typeHook(page, "UserPromptSubmit", { prompt: WORKING_TITLE });
       await page.addInitScript(countCallbacks);
       await page.reload();
       await expect(tree(page)).toBeVisible();
+      const working = sidebarTaskRow(page, WORKING_TITLE);
+      await working.locator("[data-chevron]").click();
+      await expect(working).toHaveAttribute("aria-expanded", "false");
       await page.getByRole("link", { name: "New task" }).click();
       await expect(heading(page)).toBeVisible();
       await page.mouse.move(0, 0);
@@ -115,14 +131,9 @@ test("at rest nothing runs but the Working glyph of an open task", async () => {
         glyphAnimations: 0,
       });
 
-      await tree(page)
-        .getByRole("treeitem", { name: "Rate limiting on the public API" })
-        .click();
+      await working.click();
       await expect(
-        page.getByRole("heading", {
-          level: 1,
-          name: "Rate limiting on the public API",
-        }),
+        page.getByRole("heading", { level: 1, name: WORKING_TITLE }),
       ).toBeVisible();
       await expect(
         tree(page).getByRole("img", { name: "Working" }),
@@ -134,6 +145,6 @@ test("at rest nothing runs but the Working glyph of an open task", async () => {
       expect(open.animations).toBeGreaterThan(0);
       expect(open.glyphAnimations).toBe(open.animations);
     },
-    { env: MOCKUP_TASKS },
+    { seed: MOCKUP_TASKS },
   );
 });

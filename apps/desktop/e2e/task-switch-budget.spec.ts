@@ -6,8 +6,9 @@ import {
 } from "@playwright/test";
 
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 
-const MOCKUP_TASKS = { VERDIKT_FAKE_TASKS: "60" };
+const MOCKUP_TASKS = mockupTasks(60);
 const FIRST = "Rate limiting on the public API";
 const SECOND = "Widget dark mode";
 const SWITCHES = 20;
@@ -104,6 +105,6 @@ test("switching from one task to another shows the other one's task view within 
       );
       expect(percentile(latencies, 0.99)).toBeLessThan(SWITCH_P99_MS);
     },
-    { env: MOCKUP_TASKS },
+    { seed: MOCKUP_TASKS },
   );
 });

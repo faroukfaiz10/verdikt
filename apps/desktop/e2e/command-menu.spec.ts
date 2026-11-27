@@ -18,6 +18,7 @@ import { fakeShellEnv, installFakeClaude } from "./fake-claude.js";
 import { installFakeOpen, putFirst } from "./fake-open.js";
 import { withApp } from "./launch-app.js";
 import { keepMachineClipboard } from "./machine-clipboard.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import { heading } from "./new-task-screen.js";
 import { writeTaskDocument } from "./reader-screen.js";
 
@@ -283,6 +284,6 @@ test("⌘K goes to the Archived page, and finds an archived session, greyed out,
         page.getByRole("textbox", { name: "Search archived" }),
       ).toHaveValue("Benchmark against staging");
     },
-    { env: { VERDIKT_FAKE_TASKS: "60" } },
+    { seed: mockupTasks(60) },
   );
 });

@@ -11,6 +11,7 @@ import {
 import { prepareTestHome } from "../../../scripts/test-env/isolated-env.mts";
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import type { ScriptRepo } from "./script-tasks.js";
 import { sessionRow, sessionTerminal } from "./session-screen.js";
 import {
@@ -18,9 +19,9 @@ import {
   markUnreadItem,
   startHookedSession,
 } from "./session-status-screen.js";
-import { sidebarTaskRow } from "./sidebar-screen.js";
+import { onOrOff, sidebarTaskRow } from "./sidebar-screen.js";
 
-const FAKE_TASKS = { VERDIKT_FAKE_TASKS: "60" };
+const MOCKUP_TASKS = mockupTasks(60);
 
 const PINNED_FIRST = "Rate limiting on the public API";
 const TASKS_FIRST = "Fix the double charge on billing webhooks";
@@ -29,6 +30,15 @@ const PINNED_FIRST_VIEW = /\/tasks\/00000000-0000-4000-8000-000000000000$/u;
 const TASKS_FIRST_VIEW = /\/tasks\/00000000-0000-4000-8000-000000000001$/u;
 const PINNED_TITLE = "Keep this task pinned";
 const SESSION_TITLE = "Fix the login";
+const TURNED_TITLE = "Turn this task off and on";
+const LEFT_ON_MENU = [
+  "Turn on",
+  "Turn off",
+  "Pin",
+  "Rename",
+  "Mark as unreadU",
+  "Archive",
+];
 
 const scratch: ScriptRepo[] = [];
 
@@ -37,10 +47,12 @@ test.afterEach(() => {
   cleanCreatedTasks();
 });
 
-function withFakeTasks(
+function withMockupTasks(
   use: (app: ElectronApplication) => Promise<void>,
 ): Promise<void> {
-  return withApp(test.info().outputPath("user-data"), use, { env: FAKE_TASKS });
+  return withApp(test.info().outputPath("user-data"), use, {
+    seed: MOCKUP_TASKS,
+  });
 }
 
 async function openApp(app: ElectronApplication): Promise<Page> {
@@ -55,7 +67,11 @@ function tree(page: Page): Locator {
 }
 
 function item(page: Page, name: string): Locator {
-  return tree(page).getByRole("treeitem", { level: 1, name, exact: true });
+  return tree(page).getByRole("treeitem", { level: 1, name: onOrOff(name) });
+}
+
+function offName(title: string): string {
+  return `${title}, off`;
 }
 
 function rowMenu(page: Page): Locator {
@@ -101,24 +117,18 @@ async function activeRow(page: Page): Promise<string | null> {
 
 async function expectSelectionKept(page: Page): Promise<void> {
   await expect(page).toHaveURL(PINNED_FIRST_VIEW);
-  expect(await activeRow(page)).toBe(PINNED_FIRST);
+  expect(await activeRow(page)).toBe(offName(PINNED_FIRST));
 }
 
 test("a right click opens a task's menu at the pointer, without selecting the row or leaving the page", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const row = item(page, TASKS_FIRST);
 
     await row.click({ button: "right", position: { x: 60, y: 10 } });
 
     await expect(rowMenu(page)).toBeVisible();
-    await expectMenuItems(page, [
-      "Turn off",
-      "Pin",
-      "Rename",
-      "Mark as unreadU",
-      "Archive",
-    ]);
+    await expectMenuItems(page, LEFT_ON_MENU);
     await expect(row).toHaveAttribute("data-menu", "true");
     await expect(row).toHaveAttribute("aria-selected", "false");
     await expectSelectionKept(page);
@@ -136,7 +146,7 @@ test("a right click opens a task's menu at the pointer, without selecting the ro
 });
 
 test("a row's menu writes its entries at the size of the rows, not larger", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const row = item(page, TASKS_FIRST);
 
@@ -148,7 +158,7 @@ test("a row's menu writes its entries at the size of the rows, not larger", asyn
 });
 
 test("a Control click opens the menu too, without selecting the row", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const row = item(page, TASKS_FIRST);
 
@@ -161,7 +171,7 @@ test("a Control click opens the menu too, without selecting the row", async () =
 });
 
 test("a right click on another row moves the menu there, and Escape closes it with nothing changed", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     await item(page, TASKS_FIRST).click({ button: "right" });
     await expect(rowMenu(page)).toBeVisible();
@@ -179,7 +189,7 @@ test("a right click on another row moves the menu there, and Escape closes it wi
 });
 
 test("no menu opens on a section label", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
 
     await tree(page).getByText("Pinned", { exact: true }).click({
@@ -191,17 +201,29 @@ test("no menu opens on a section label", async () => {
 });
 
 test("Turn off and Turn on from the menu dim the task and bring it back, where the user is", async () => {
-  await withFakeTasks(async (app) => {
-    const page = await openApp(app);
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await createTask(app, page, TURNED_TITLE);
+    const url = page.url();
+    const on = tree(page).getByRole("treeitem", {
+      level: 1,
+      name: TURNED_TITLE,
+      exact: true,
+    });
+    await expect(on).toBeVisible();
 
-    await item(page, CRON).click({ button: "right" });
+    await on.click({ button: "right" });
     await menuItem(page, "Turn off").click();
 
-    const off = item(page, `${CRON}, off`);
-    await expect(off).toHaveAttribute("data-off", "true");
-    await expectSelectionKept(page);
+    const turnedOff = tree(page).getByRole("treeitem", {
+      level: 1,
+      name: offName(TURNED_TITLE),
+      exact: true,
+    });
+    await expect(turnedOff).toHaveAttribute("data-off", "true");
+    expect(page.url()).toBe(url);
 
-    await off.click({ button: "right" });
+    await turnedOff.click({ button: "right" });
     await expectMenuItems(page, [
       "Turn on",
       "Pin",
@@ -211,13 +233,13 @@ test("Turn off and Turn on from the menu dim the task and bring it back, where t
     ]);
     await menuItem(page, "Turn on").click();
 
-    await expect(item(page, CRON)).not.toHaveAttribute("data-off");
-    await expectSelectionKept(page);
+    await expect(on).not.toHaveAttribute("data-off");
+    expect(page.url()).toBe(url);
   });
 });
 
 test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to Tasks, and ⌘1–9 follow", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
 
     await item(page, TASKS_FIRST).click({ button: "right" });
@@ -226,11 +248,11 @@ test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to
     await expect
       .poll(async () => (await sectionOrder(page)).slice(0, 5))
       .toEqual([
-        `1/4 ${PINNED_FIRST}`,
-        `2/4 ${TASKS_FIRST}`,
-        "3/4 Widget dark mode",
-        "4/4 Embed snippet loads twice on SPA pages",
-        `1/56 ${CRON}`,
+        `1/4 ${offName(PINNED_FIRST)}`,
+        `2/4 ${offName(TASKS_FIRST)}`,
+        `3/4 ${offName("Widget dark mode")}`,
+        `4/4 ${offName("Embed snippet loads twice on SPA pages")}`,
+        `1/56 ${offName(CRON)}`,
       ]);
     await expectSelectionKept(page);
     await pressCommandDigit(app, "2");
@@ -238,6 +260,7 @@ test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to
 
     await item(page, PINNED_FIRST).click({ button: "right" });
     await expectMenuItems(page, [
+      "Turn on",
       "Turn off",
       "Unpin",
       "Rename",
@@ -249,11 +272,11 @@ test("Pin moves a task to Pinned where its place puts it, Unpin gives it back to
     await expect
       .poll(async () => (await sectionOrder(page)).slice(0, 5))
       .toEqual([
-        `1/3 ${TASKS_FIRST}`,
-        "2/3 Widget dark mode",
-        "3/3 Embed snippet loads twice on SPA pages",
-        `1/57 ${PINNED_FIRST}`,
-        `2/57 ${CRON}`,
+        `1/3 ${offName(TASKS_FIRST)}`,
+        `2/3 ${offName("Widget dark mode")}`,
+        `3/3 ${offName("Embed snippet loads twice on SPA pages")}`,
+        `1/57 ${offName(PINNED_FIRST)}`,
+        `2/57 ${offName(CRON)}`,
       ]);
     await pressCommandDigit(app, "4");
     await expect(page).toHaveURL(PINNED_FIRST_VIEW);
@@ -312,7 +335,7 @@ test("a pinned task is still pinned after a relaunch of the app", async () => {
 });
 
 test("Rename opens a task's field in its row, and the new title stays after a reload", async () => {
-  await withFakeTasks(async (app) => {
+  await withMockupTasks(async (app) => {
     const page = await openApp(app);
     const field = page.getByRole("textbox", { name: "Task title" });
 

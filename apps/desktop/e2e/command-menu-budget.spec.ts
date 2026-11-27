@@ -8,6 +8,7 @@ import {
 
 import { answeredAtLoad, hostCalls, watchHostCalls } from "./host-calls.js";
 import { TIMING_TAG, withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 
 type KeyEvent = {
   type: "keyDown" | "char" | "keyUp";
@@ -23,10 +24,11 @@ type Keystroke = {
   shownAfterFrame: string;
 };
 
-const MANY_TASKS = { VERDIKT_FAKE_TASKS: "5000" };
+const MANY_TASKS = mockupTasks(5000);
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
 const QUERY = "rate limt";
 const FIRST_TASK = "Rate limiting on the public API";
+const FIRST_TASK_REPO = "platform";
 const FIRST_TASK_OPTION = "task:00000000-0000-4000-8000-000000000000";
 const TASKS_SHOWN = 5;
 const SESSIONS_SHOWN = 4;
@@ -219,7 +221,9 @@ test("⌘K over 5000 tasks opens with no host call, searches with one call for t
     async (app) => {
       const page = await watchHostCalls(app);
       await expect(page).toHaveURL(TASK_VIEW);
-      await expect.poll(() => answeredAtLoad(page, ["task.list"])).toBe(true);
+      await expect
+        .poll(() => answeredAtLoad(page, ["task.list", "skill.list"]))
+        .toBe(true);
       expect(
         await page.evaluate(() =>
           PerformanceObserver.supportedEntryTypes.includes("longtask"),
@@ -255,9 +259,9 @@ test("⌘K over 5000 tasks opens with no host call, searches with one call for t
       ).toEqual(["task.archived"]);
       const first = commandMenu(page).getByRole("option").first();
       await expect(first).toHaveAttribute("data-value", FIRST_TASK_OPTION);
-      await expect(first).toHaveText(FIRST_TASK);
+      await expect(first).toHaveText(`${FIRST_TASK}${FIRST_TASK_REPO}`);
     },
-    { env: MANY_TASKS },
+    { seed: MANY_TASKS },
   );
 });
 
@@ -301,7 +305,7 @@ test(
           ),
         ).toEqual([]);
       },
-      { env: MANY_TASKS },
+      { seed: MANY_TASKS },
     );
   },
 );

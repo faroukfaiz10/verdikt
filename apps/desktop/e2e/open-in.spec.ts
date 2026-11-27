@@ -12,6 +12,7 @@ import { expectNoAccessibilityViolations } from "@repo/e2e/accessibility";
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { installArgumentProbe, installFakeOpen } from "./fake-open.js";
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import { fakeClaude, heading } from "./new-task-screen.js";
 
 const APP_URL = "verdikt-app://app/";
@@ -517,7 +518,7 @@ test("a custom command of the header's menu runs in the user's shell with the wo
   );
 });
 
-test("the header's Open in menu says the worktree is not ready for a task that has none", async () => {
+test("the header's Open in menu says the worktree is not ready for a task whose worktree failed", async () => {
   const fake = installFakeOpen(test.info().outputPath("fake-open"));
   await withApp(
     test.info().outputPath("user-data"),
@@ -532,6 +533,11 @@ test("the header's Open in menu says the worktree is not ready for a task that h
       ).toBeVisible();
       expect(fake.calls()).toEqual([]);
     },
-    { env: { VERDIKT_FAKE_TASKS: "60", ...fake.env } },
+    {
+      env: fake.env,
+      seed: mockupTasks(60).map((task, index) =>
+        index === 0 ? { ...task, worktree: "failed" as const } : task,
+      ),
+    },
   );
 });

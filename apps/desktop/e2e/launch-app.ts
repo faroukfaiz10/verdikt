@@ -1,13 +1,16 @@
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
   _electron as electron,
   type ElectronApplication,
+  expect,
+  test,
 } from "@playwright/test";
 
 import {
@@ -18,6 +21,7 @@ import { attachAppEvidence } from "./failure-evidence.js";
 import { fakeClaudeEnv, installFakeClaude } from "./fake-claude.js";
 import { killProcessGroup, recordLaunch } from "./launched-processes.js";
 import { annotateMachineLoad } from "./machine-load.js";
+import { SEED_DATABASE, type SeedTaskInput, seedTasks } from "./seed-tasks.js";
 
 export const appDir = fileURLToPath(new URL("..", import.meta.url));
 
@@ -45,6 +49,7 @@ export type LaunchOptions = {
   args?: string[];
   followSystemTheme?: boolean;
   home?: TestHome;
+  seed?: readonly SeedTaskInput[];
 };
 
 function appEnv(
@@ -120,11 +125,52 @@ async function closeConfirmingQuit(app: ElectronApplication): Promise<void> {
   await Promise.race([app.close().catch(() => null), sleep(CLOSE_TIMEOUT_MS)]);
 }
 
+let migrated: Promise<string> | null = null;
+
+async function migrateOnce(): Promise<string> {
+  const userData = join(
+    test.info().project.outputDir,
+    `migrated-${String(process.pid)}`,
+  );
+  await withApp(userData, async (app) => {
+    const page = await app.firstWindow();
+    await expect(
+      page.getByRole("heading", { name: "What are we working on?" }),
+    ).toBeVisible();
+  });
+  const database = new DatabaseSync(join(userData, SEED_DATABASE));
+  try {
+    database.exec("pragma wal_checkpoint(truncate)");
+  } finally {
+    database.close();
+  }
+  return join(userData, SEED_DATABASE);
+}
+
+async function seedBeforeLaunch(
+  userData: string,
+  seed: readonly SeedTaskInput[],
+): Promise<void> {
+  if (!existsSync(join(userData, SEED_DATABASE))) {
+    migrated ??= migrateOnce().catch((error: unknown) => {
+      migrated = null;
+      throw error;
+    });
+    const database = await migrated;
+    mkdirSync(userData, { recursive: true });
+    copyFileSync(database, join(userData, SEED_DATABASE));
+  }
+  seedTasks(userData, seed);
+}
+
 export async function withApp<T>(
   userData: string,
   use: (app: ElectronApplication) => Promise<T>,
   options: LaunchOptions = {},
 ): Promise<T> {
+  if (options.seed !== undefined) {
+    await seedBeforeLaunch(userData, options.seed);
+  }
   annotateMachineLoad();
   const testHome = options.home ?? prepareTestHome();
   const app = await launchApp(userData, testHome, options);

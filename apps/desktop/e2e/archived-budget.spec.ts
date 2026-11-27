@@ -2,8 +2,9 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { answeredAtLoad, hostCalls, watchHostCalls } from "./host-calls.js";
 import { TIMING_TAG, withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 
-const MANY_ARCHIVES = { VERDIKT_FAKE_TASKS: "5000" };
+const MANY_ARCHIVES = mockupTasks(5000);
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
 const ROW_HEIGHT = 44;
 const OVERSCAN = 8;
@@ -92,7 +93,7 @@ test(
           ),
         ).toHaveLength(1);
       },
-      { env: MANY_ARCHIVES },
+      { seed: MANY_ARCHIVES },
     );
   },
 );

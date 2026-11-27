@@ -24,6 +24,7 @@ import {
   sendKeys,
 } from "./key-events.js";
 import { withApp } from "./launch-app.js";
+import { mockupTaskId, mockupTasks } from "./mockup-tasks.js";
 import { heading } from "./new-task-screen.js";
 import type { ScriptRepo } from "./script-tasks.js";
 import { sessionRow } from "./session-screen.js";
@@ -196,10 +197,10 @@ test("the tooltip of a panel button shows its shortcut", async () => {
 const APP_URL = "verdikt-app://app/";
 const OPEN_IN_EDITOR: Modifier[] = ["meta"];
 const OPEN_IN_FINDER: Modifier[] = ["meta", "shift"];
-const FAKE_TASKS = { VERDIKT_FAKE_TASKS: "5" };
+const MOCKUP_TASKS = mockupTasks(5);
 
-function fakeTask(index: number): string {
-  return `${APP_URL}tasks/00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`;
+function mockupTask(index: number): string {
+  return `${APP_URL}tasks/${mockupTaskId(index)}`;
 }
 
 function fakeOpen(): FakeOpen {
@@ -336,29 +337,29 @@ test("⌘1 to ⌘9 go to the task at that place in the sidebar, pinned ones firs
     test.info().outputPath("user-data"),
     async (app) => {
       const page = await app.firstWindow();
-      await expect(page).toHaveURL(fakeTask(0));
+      await expect(page).toHaveURL(mockupTask(0));
 
       await sendKeys(app, chord("2", ["meta"]));
-      await expect(page).toHaveURL(fakeTask(2));
+      await expect(page).toHaveURL(mockupTask(2));
 
       await sendKeys(app, chord("9", ["meta"]));
       await page.waitForTimeout(300);
-      await expect(page).toHaveURL(fakeTask(2));
+      await expect(page).toHaveURL(mockupTask(2));
 
       await sendKeys(app, chord("3", ["meta"]));
-      await expect(page).toHaveURL(fakeTask(1));
+      await expect(page).toHaveURL(mockupTask(1));
 
       await sendKeys(app, chord("[", ["meta"]));
-      await expect(page).toHaveURL(fakeTask(2));
+      await expect(page).toHaveURL(mockupTask(2));
       await sendKeys(app, chord("]", ["meta"]));
-      await expect(page).toHaveURL(fakeTask(1));
+      await expect(page).toHaveURL(mockupTask(1));
 
       await sendKeys(app, chord(",", ["meta"]));
       await expect(page).toHaveURL(/settings\//u);
       await sendKeys(app, chord("1", ["meta"]));
-      await expect(page).toHaveURL(fakeTask(0));
+      await expect(page).toHaveURL(mockupTask(0));
     },
-    { env: FAKE_TASKS },
+    { seed: MOCKUP_TASKS },
   );
 });
 

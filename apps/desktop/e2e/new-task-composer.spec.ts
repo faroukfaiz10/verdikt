@@ -13,6 +13,7 @@ import { boxOf, dragFileOver } from "./file-drop.js";
 import { createGitRepo } from "./git-repo.js";
 import { answeredAtLoad, hostCalls, watchHostCalls } from "./host-calls.js";
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import {
   addRepository,
   fakeClaude,
@@ -193,7 +194,7 @@ test("⌘N shows New task from a task with no host call on its path while the re
         added.map(() => "skill.list"),
       );
     },
-    { env: { ...env, CLAUDE_CONFIG_DIR: config, VERDIKT_FAKE_TASKS: "60" } },
+    { env: { ...env, CLAUDE_CONFIG_DIR: config }, seed: mockupTasks(60) },
   );
 });
 

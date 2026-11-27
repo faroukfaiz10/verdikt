@@ -1,9 +1,10 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import { APP_URL } from "./server-screen.js";
 
-const MOCKUP_ARCHIVES = { VERDIKT_FAKE_TASKS: "5" };
+const MOCKUP_ARCHIVES = mockupTasks(5);
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
 const ARCHIVED_TASKS = [
   "Rate card export",
@@ -89,6 +90,6 @@ test("the Archived page lists the archives, searches them by name, and keeps the
       await expect(searchField(page)).toHaveValue("rate");
       await expect(rows(page)).toHaveCount(2);
     },
-    { env: MOCKUP_ARCHIVES },
+    { seed: MOCKUP_ARCHIVES },
   );
 });

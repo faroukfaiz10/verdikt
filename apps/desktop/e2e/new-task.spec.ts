@@ -6,6 +6,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createGitRepo, git, installSlowGit } from "./git-repo.js";
 import { answeredAtLoad, hostCalls, watchHostCalls } from "./host-calls.js";
 import { TIMING_TAG, withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import {
   addRepository,
   fakeClaude,
@@ -26,7 +27,7 @@ const SLUG = "fix-the-login-form";
 const SLOW_ADD_SECONDS = 3;
 const TASK_URL = /#?\/tasks\/([0-9a-f-]{36})\/sessions\/[0-9a-f-]{36}$/u;
 const PATH_WITHOUT_CLAUDE = "/usr/bin:/bin:/usr/sbin:/sbin";
-const FAKE_TASKS = { VERDIKT_FAKE_TASKS: "60" };
+const MOCKUP_TASKS = mockupTasks(60);
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
 
 test.afterEach(removeScratch);
@@ -148,7 +149,7 @@ test("⌘N shows New task from a task, with its four menus, with no host call on
 
       expect(await hostCalls(page)).toEqual(before);
     },
-    { env: { ...fakeClaude(), ...FAKE_TASKS } },
+    { env: fakeClaude(), seed: MOCKUP_TASKS },
   );
 });
 
@@ -265,7 +266,7 @@ test("⌘N does nothing while Claude Code is missing", async () => {
       await expect(heading(page)).toHaveCount(0);
       expect(page.url()).not.toContain("new-task");
     },
-    { env: { PATH: PATH_WITHOUT_CLAUDE, ...FAKE_TASKS } },
+    { env: { PATH: PATH_WITHOUT_CLAUDE }, seed: MOCKUP_TASKS },
   );
 });
 
@@ -444,6 +445,6 @@ test("Esc goes back from New task to the task looked at last, except while the p
       await expect(heading(page)).toHaveCount(0);
       await expect(page).toHaveURL(looked);
     },
-    { env: { ...fakeClaude(), ...FAKE_TASKS } },
+    { env: fakeClaude(), seed: MOCKUP_TASKS },
   );
 });

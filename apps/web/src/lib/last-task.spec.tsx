@@ -204,3 +204,14 @@ it("lands from the task list already read, without waiting for the host to answe
   await expect(openApp(queryClient)).resolves.toBe(`/tasks/${SECOND}`);
   expect(host.list).toHaveBeenCalledTimes(2);
 });
+
+it("waits for the host when the task list already read is out of date, so it never lands on a task archived since", async () => {
+  const queryClient = newQueryClient();
+  host.list.mockResolvedValueOnce({ tasks: [task(FIRST), task(SECOND)] });
+  await queryClient.query(taskListQuery());
+  await queryClient.invalidateQueries({ queryKey: taskListQuery().queryKey });
+  host.list.mockResolvedValue({ tasks: [task(FIRST)] });
+  rememberLastPlace({ taskId: SECOND, sessionId: null });
+
+  await expect(openApp(queryClient)).resolves.toBe(`/tasks/${FIRST}`);
+});

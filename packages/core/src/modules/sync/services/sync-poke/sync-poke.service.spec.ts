@@ -237,6 +237,21 @@ describe("SyncPokeService", () => {
     expect(counted).toEqual([1, 1, 2, 3]);
   });
 
+  it("never moves the next check earlier when a Retry-After names a shorter wait than the series", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.closed("refused", 1_000);
+    const counted = [checks];
+
+    for (const wait of [1_999, 1]) {
+      vi.advanceTimersByTime(wait);
+      counted.push(checks);
+    }
+
+    expect(counted).toEqual([1, 1, 2]);
+  });
+
   it("waits two minutes at most, whatever a Retry-After names", () => {
     open();
     sockets.last.closed("lost", null);

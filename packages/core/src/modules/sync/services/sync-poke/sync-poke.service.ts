@@ -18,6 +18,7 @@ const RETRY_AFTER_CEILING_MS = 120_000;
 interface Retrying {
   attempts: number;
   timer: NodeJS.Timeout | null;
+  dueAt: number;
 }
 
 interface Watched {
@@ -127,7 +128,7 @@ export class SyncPokeService {
     }
     this.recovering = true;
     if (why === "lost") {
-      this.retrying = { attempts: 0, timer: null };
+      this.retrying = { attempts: 0, timer: null, dueAt: 0 };
     }
     this.attempt();
   }
@@ -157,6 +158,7 @@ export class SyncPokeService {
     if (retrying.timer !== null) {
       clearTimeout(retrying.timer);
     }
+    retrying.dueAt = Date.now() + delay;
     retrying.timer = setTimeout(() => {
       retrying.timer = null;
       this.retry(retrying);
@@ -169,7 +171,11 @@ export class SyncPokeService {
     if (retrying?.timer == null) {
       return;
     }
-    this.schedule(retrying, Math.min(retryAfterMs, RETRY_AFTER_CEILING_MS));
+    const due = Math.max(0, retrying.dueAt - Date.now());
+    this.schedule(
+      retrying,
+      Math.max(due, Math.min(retryAfterMs, RETRY_AFTER_CEILING_MS)),
+    );
   }
 
   private retry(retrying: Retrying): void {

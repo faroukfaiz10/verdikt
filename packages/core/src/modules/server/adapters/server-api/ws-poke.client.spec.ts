@@ -5,9 +5,10 @@ import type { Duplex } from "node:stream";
 import type {
   PokeClosure,
   PokeListener,
+  PokeWatch,
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
 import { WsPokeClient } from "@repo/core/modules/server/adapters/server-api/ws-poke.client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
 
 const TOKEN = "s3cr3t-session-token";
@@ -47,6 +48,25 @@ async function until(found: () => boolean): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+async function untilByIo(found: () => boolean): Promise<void> {
+  const deadline = performance.now() + WAIT_MS;
+  while (!found()) {
+    if (performance.now() > deadline) {
+      throw new Error("the condition never held");
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+async function ping(socket: WebSocket): Promise<void> {
+  let ponged = false;
+  socket.once("pong", () => {
+    ponged = true;
+  });
+  socket.ping();
+  await untilByIo(() => ponged);
 }
 
 function refuse(status: number): Upgrade {
@@ -96,6 +116,7 @@ describe("WsPokeClient", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     for (const socket of accepted) {
       socket.terminate();
     }
@@ -109,6 +130,18 @@ describe("WsPokeClient", () => {
       key,
       heard,
     );
+  }
+
+  async function openSilently(
+    heard: Heard,
+  ): Promise<{ socket: WebSocket; watched: PokeWatch }> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const watched = watch(heard);
+    await untilByIo(() => accepted.length === 1);
+    const socket = accepted[0] as WebSocket;
+    socket.send(JSON.stringify({ seq: 1 }));
+    await untilByIo(() => heard.seqs.length === 1);
+    return { socket, watched };
   }
 
   it("opens the poke path with the session token and relays each sequence", async () => {
@@ -199,6 +232,67 @@ describe("WsPokeClient", () => {
         fields: { err: expect.any(TypeError) as unknown },
       },
     ]);
+  });
+
+  describe("when the server falls silent", () => {
+    const SILENCE_LIMIT_MS = 75_000;
+
+    it("says lost when the server sends nothing for 75 seconds", async () => {
+      const heard = new Heard();
+      await openSilently(heard);
+
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS - 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(heard.closings).toEqual([]);
+
+      vi.advanceTimersByTime(1);
+      await untilByIo(() => heard.closings.length === 1);
+      expect(heard.closings).toEqual(["lost"]);
+    });
+
+    it("waits 75 seconds again from each ping", async () => {
+      const heard = new Heard();
+      const { socket } = await openSilently(heard);
+
+      vi.advanceTimersByTime(60_000);
+      await ping(socket);
+      vi.advanceTimersByTime(60_000);
+      await ping(socket);
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS - 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(heard.closings).toEqual([]);
+
+      vi.advanceTimersByTime(1);
+      await untilByIo(() => heard.closings.length === 1);
+      expect(heard.closings).toEqual(["lost"]);
+    });
+
+    it("waits 75 seconds again from each poke", async () => {
+      const heard = new Heard();
+      const { socket } = await openSilently(heard);
+
+      vi.advanceTimersByTime(60_000);
+      socket.send(JSON.stringify({ seq: 2 }));
+      await untilByIo(() => heard.seqs.length === 2);
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS - 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(heard.closings).toEqual([]);
+
+      vi.advanceTimersByTime(1);
+      await untilByIo(() => heard.closings.length === 1);
+      expect(heard.closings).toEqual(["lost"]);
+    });
+
+    it("says nothing once the caller closed the watch, however long it waits", async () => {
+      const heard = new Heard();
+      const { watched } = await openSilently(heard);
+      watched.close();
+
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS * 2);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(vi.getTimerCount()).toBe(0);
+      expect(heard.closings).toEqual([]);
+    });
   });
 
   it("says nothing more once the caller closed the watch", async () => {

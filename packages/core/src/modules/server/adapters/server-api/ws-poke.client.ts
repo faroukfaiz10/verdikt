@@ -39,6 +39,7 @@ function textOf(data: RawData): string {
 
 class PokeConnection implements PokeWatch {
   private socket: WebSocket | null = null;
+  private silence: NodeJS.Timeout | null = null;
   private opened = false;
   private ended = false;
 
@@ -57,11 +58,17 @@ class PokeConnection implements PokeWatch {
     });
     socket.on("open", () => {
       this.opened = true;
+      this.hear(modules);
+    });
+    socket.on("ping", () => {
+      this.hear(modules);
     });
     socket.on("message", (data: RawData) => {
+      this.hear(modules);
       this.receive(textOf(data), modules);
     });
     socket.on("close", (code: number) => {
+      this.quiet();
       this.closedWith(code, modules);
     });
     socket.on("error", () => null);
@@ -69,6 +76,7 @@ class PokeConnection implements PokeWatch {
 
   public close(): void {
     this.ended = true;
+    this.quiet();
     this.socket?.terminate();
   }
 
@@ -78,6 +86,24 @@ class PokeConnection implements PokeWatch {
     }
     this.ended = true;
     this.listener.closed(why);
+  }
+
+  private hear(modules: PokeModules): void {
+    this.quiet();
+    if (this.ended) {
+      return;
+    }
+    this.silence = setTimeout(() => {
+      this.silence = null;
+      this.socket?.terminate();
+    }, modules.poke.POKE_SILENCE_LIMIT_MS);
+  }
+
+  private quiet(): void {
+    if (this.silence !== null) {
+      clearTimeout(this.silence);
+      this.silence = null;
+    }
   }
 
   private receive(text: string, modules: PokeModules): void {

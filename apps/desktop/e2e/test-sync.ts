@@ -1,0 +1,41 @@
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { HOST_ENV } from "@repo/host/host-protocol";
+
+type Sent = { sent: number; total: number };
+
+export type TestSyncScript = {
+  upload: { tasks: Sent; documents: Sent } | null;
+  waiting: number;
+  lastSyncedAt: string | null;
+};
+
+export const NOTHING_TO_SEND: TestSyncScript = {
+  upload: null,
+  waiting: 0,
+  lastSyncedAt: null,
+};
+
+export function uploadAt(tasks: Sent, documents: Sent): TestSyncScript {
+  return { ...NOTHING_TO_SEND, upload: { tasks, documents } };
+}
+
+export class TestSync {
+  public readonly env: Record<string, string>;
+  private readonly file: string;
+  private writes = 0;
+
+  public constructor(directory: string) {
+    mkdirSync(directory, { recursive: true });
+    this.file = join(directory, "test-sync.json");
+    this.env = { [HOST_ENV.testSync]: this.file };
+  }
+
+  public write(script: TestSyncScript): void {
+    this.writes += 1;
+    const temporary = `${this.file}.${String(this.writes)}.tmp`;
+    writeFileSync(temporary, JSON.stringify(script));
+    renameSync(temporary, this.file);
+  }
+}

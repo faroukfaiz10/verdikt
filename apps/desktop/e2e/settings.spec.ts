@@ -1,0 +1,294 @@
+import { mkdirSync } from "node:fs";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+import { expectNoAccessibilityViolations } from "@repo/e2e/accessibility";
+
+import { cleanCreatedTasks, goBackTo, openTaskShell } from "./created-task.js";
+import { fakeShellEnv, installFakeClaude } from "./fake-claude.js";
+import { withApp } from "./launch-app.js";
+import { expectTerminalText, terminalScreen } from "./terminal-screen.js";
+
+type KeyEvent = {
+  type: "keyDown" | "char" | "keyUp";
+  keyCode: string;
+  modifiers: "meta"[];
+};
+
+const APP_URL = "verdikt-app://app/";
+const NEW_TASK = "What are we working on?";
+
+test.afterEach(() => {
+  cleanCreatedTasks();
+});
+
+const SECTIONS = [
+  { name: "Appearance", path: "appearance" },
+  { name: "Default editor", path: "editor" },
+  { name: "Shortcuts", path: "shortcuts" },
+  { name: "Scripts", path: "scripts" },
+  { name: "Claude Code", path: "claude-code" },
+  { name: "Text given to agents", path: "agents" },
+  { name: "Organization", path: "organization" },
+  { name: "About", path: "about" },
+] as const;
+
+function sendKeys(app: ElectronApplication, events: KeyEvent[]) {
+  return app.evaluate(({ BrowserWindow }, sent) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    for (const event of sent) {
+      contents?.sendInputEvent(event);
+    }
+  }, events);
+}
+
+function typed(text: string): KeyEvent[] {
+  return [...text].flatMap((keyCode) => [
+    { type: "keyDown" as const, keyCode, modifiers: [] },
+    { type: "char" as const, keyCode, modifiers: [] },
+    { type: "keyUp" as const, keyCode, modifiers: [] },
+  ]);
+}
+
+const ENTER: KeyEvent[] = [
+  { type: "keyDown", keyCode: "Enter", modifiers: [] },
+  { type: "char", keyCode: "\r", modifiers: [] },
+  { type: "keyUp", keyCode: "Enter", modifiers: [] },
+];
+
+function openSettingsKeys(app: ElectronApplication) {
+  return sendKeys(app, [
+    { type: "keyDown", keyCode: ",", modifiers: ["meta"] },
+    { type: "keyUp", keyCode: ",", modifiers: ["meta"] },
+  ]);
+}
+
+async function openApp(app: ElectronApplication): Promise<Page> {
+  const page = await app.firstWindow();
+  await expect(heading(page)).toHaveText(NEW_TASK);
+  return page;
+}
+
+function heading(page: Page) {
+  return page.getByRole("heading", { level: 1 });
+}
+
+async function openSettings(
+  app: ElectronApplication,
+  page: Page,
+  section: string,
+): Promise<void> {
+  await openSettingsKeys(app);
+  await expect(page).toHaveURL(`${APP_URL}settings/${section}`);
+}
+
+function fakeShell(): Record<string, string> {
+  const directory = test.info().outputPath("fake-claude");
+  mkdirSync(directory, { recursive: true });
+  return fakeShellEnv(
+    installFakeClaude(directory, test.info().outputPath("agents.ndjson")),
+    "echo",
+  );
+}
+
+test("⌘, opens Settings on Organization, which offers Connect in solo", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await openApp(app);
+
+    await openSettings(app, page, "organization");
+
+    await expect(heading(page)).toHaveText("Organization");
+    await expect(page.getByRole("button", { name: "Connect" })).toBeEnabled();
+    await expect(
+      page.getByRole("complementary", { name: "Sidebar" }),
+    ).toHaveCount(0);
+    await page.getByLabel("Server").fill("https://verdikt.example.com");
+    await page.getByRole("button", { name: "Connect" }).click();
+    await expect(page).toHaveURL(`${APP_URL}settings/organization`);
+  });
+});
+
+test("each section has its link and its address, and ⌘, reopens the last one visited", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await openApp(app);
+    await openSettings(app, page, "organization");
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    await expect(
+      nav
+        .getByRole("group", { name: "Agents" })
+        .getByRole("link", { name: "Scripts" }),
+    ).toBeVisible();
+
+    for (const { name, path } of SECTIONS) {
+      await nav.getByRole("link", { name }).click();
+      await expect(page).toHaveURL(`${APP_URL}settings/${path}`);
+      await expect(heading(page)).toHaveText(name);
+      await expect(nav.getByRole("link", { name })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    }
+    await openSettingsKeys(app);
+    await expect(page).toHaveURL(`${APP_URL}settings/about`);
+
+    await page.getByRole("link", { name: "Back to app" }).click();
+    await expect(page).toHaveURL(`${APP_URL}new-task`);
+    await expect(heading(page)).toHaveText(NEW_TASK);
+
+    await openSettings(app, page, "about");
+    await nav.getByRole("link", { name: "Shortcuts" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(`${APP_URL}new-task`);
+    await openSettings(app, page, "shortcuts");
+  });
+});
+
+test("the effort picked in Settings is the one New task proposes, and an effort picked in New task changes that launch only", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await openApp(app);
+    await openSettings(app, page, "organization");
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    await nav.getByRole("link", { name: "Claude Code" }).click();
+    await expect(
+      page.getByRole("radio", { name: "High", exact: true }),
+    ).toBeChecked();
+
+    await page.getByRole("radio", { name: "Extra high", exact: true }).click();
+    await expect(
+      page.getByRole("radio", { name: "Extra high", exact: true }),
+    ).toBeChecked();
+    await page.getByRole("link", { name: "Back to app" }).click();
+
+    const effort = page.getByRole("button", { name: /^Effort: /u });
+    await expect(effort).toHaveAccessibleName("Effort: Extra high");
+    await effort.click();
+    await expect(page.getByRole("menuitemradio")).toHaveText([
+      "Low",
+      "Medium",
+      "High",
+      "Extra highDefault",
+      "Max",
+    ]);
+    await page.getByRole("menuitemradio", { name: "Low", exact: true }).click();
+    await expect(effort).toHaveAccessibleName("Effort: Low");
+
+    await openSettings(app, page, "claude-code");
+    await expect(
+      page.getByRole("radio", { name: "Extra high", exact: true }),
+    ).toBeChecked();
+    await page.getByRole("link", { name: "Back to app" }).click();
+    await expect(effort).toHaveAccessibleName("Effort: Extra high");
+  });
+});
+
+test("Shortcuts lists the sixteen fixed shortcuts, About the version and its channel", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await openApp(app);
+    await openSettings(app, page, "organization");
+    const nav = page.getByRole("navigation", { name: "Settings" });
+
+    await nav.getByRole("link", { name: "Shortcuts" }).click();
+    const shortcuts = page.getByRole("list", { name: "Shortcuts" });
+    await expect(shortcuts.getByRole("listitem")).toHaveCount(16);
+    await expect(shortcuts.getByText("Terminal too")).toHaveCount(6);
+
+    await nav.getByRole("link", { name: "About" }).click();
+    const { version, packaged } = await app.evaluate(
+      ({ app: electronApp }) => ({
+        version: electronApp.getVersion(),
+        packaged: electronApp.isPackaged,
+      }),
+    );
+    const channel = packaged ? "test" : "dev";
+    await expect(
+      page.getByText(`Version ${version} · ${channel} channel`),
+    ).toBeVisible();
+  });
+});
+
+test("⌘, stays with the terminal while it has focus, Esc goes back to the task, and the terminal keeps its output across a visit to Settings", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await openApp(app);
+      const { taskId } = await openTaskShell(app, page);
+      const work = page.url();
+      await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+      await sendKeys(app, [...typed("kept"), ...ENTER]);
+      await expectTerminalText(page, "echo:kept");
+
+      await openSettingsKeys(app);
+      await page.waitForTimeout(300);
+      expect(page.url()).toBe(work);
+      await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+
+      await page
+        .getByRole("navigation", { name: "Main" })
+        .click({ position: { x: 1, y: 4 } });
+      await expect(page.locator(".xterm-helper-textarea")).not.toBeFocused();
+      await expect(async () => {
+        await openSettingsKeys(app);
+        await expect(page).toHaveURL(`${APP_URL}settings/organization`, {
+          timeout: 1000,
+        });
+      }).toPass();
+      await expect(terminalScreen(page)).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}`);
+      await goBackTo(page, work);
+      await expectTerminalText(page, "echo:kept");
+    },
+    { env: fakeShell() },
+  );
+});
+
+test("Settings stays usable 360 px wide, with nothing scrolling sideways", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await openApp(app);
+    await page.setViewportSize({ width: 360, height: 720 });
+    await openSettings(app, page, "organization");
+    const nav = page.getByRole("navigation", { name: "Settings" });
+
+    for (const { name } of SECTIONS) {
+      await nav.getByRole("link", { name }).click();
+      await expect(heading(page)).toHaveText(name);
+      const overflow = await page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll("main")].map(
+          (element) => element.scrollWidth - element.clientWidth,
+        ),
+      );
+      expect(overflow.every((extra) => extra <= 0)).toBe(true);
+    }
+    await nav.getByRole("link", { name: "Organization" }).click();
+    const connect = page.getByRole("button", { name: "Connect" });
+    await connect.scrollIntoViewIfNeeded();
+    await expect(connect).toBeInViewport();
+    await connect.click();
+    await expect(page).toHaveURL(`${APP_URL}settings/organization`);
+  });
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`every section of Settings meets WCAG 2.2 AA in the ${theme} theme`, async () => {
+    await withApp(test.info().outputPath("user-data"), async (app) => {
+      const page = await openApp(app);
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator("html")).toHaveClass(
+        theme === "dark" ? /dark/ : /^(?!.*dark)/,
+      );
+      await openSettings(app, page, "organization");
+      const nav = page.getByRole("navigation", { name: "Settings" });
+
+      for (const { name } of SECTIONS) {
+        await nav.getByRole("link", { name }).click();
+        await expect(heading(page)).toHaveText(name);
+        await expectNoAccessibilityViolations(page, { electron: true });
+      }
+    });
+  });
+}

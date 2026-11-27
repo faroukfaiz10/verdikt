@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -7,18 +7,29 @@ import { parseJsonObject, stringField } from "../lib/json.mts";
 
 const NEEDS = "--needs";
 const NEEDS_BROWSER = "--needs-browser";
+const BUILT_FROM = "--built-from";
+const NOT_SOURCES = new Set([
+  "node_modules",
+  "dist",
+  "out",
+  "release",
+  ".turbo",
+]);
 const LIST = "--list";
 const PACKAGED_EXECUTABLE = "VERDIKT_E2E_EXECUTABLE";
+const RUN_BY_TURBO = "TURBO_HASH";
 
 export type Invocation = {
   needs: string[];
   browsers: string[];
+  sources: string[];
   args: string[];
 };
 
 export function parseInvocation(argv: readonly string[]): Invocation {
   const needs: string[] = [];
   const browsers: string[] = [];
+  const sources: string[] = [];
   let index = 0;
   for (;;) {
     const flag = argv[index];
@@ -26,12 +37,18 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     if (value === undefined) break;
     if (flag === NEEDS) needs.push(value);
     else if (flag === NEEDS_BROWSER) browsers.push(value);
+    else if (flag === BUILT_FROM) sources.push(value);
     else break;
     index += 2;
   }
   const rest = argv.slice(index);
   const [first, ...afterDashes] = rest;
-  return { needs, browsers, args: first === "--" ? afterDashes : rest };
+  return {
+    needs,
+    browsers,
+    sources,
+    args: first === "--" ? afterDashes : rest,
+  };
 }
 
 function packageName(appDir: string): string {
@@ -55,7 +72,53 @@ export function missingBuild(
   const missing = needs.filter((path) => !existsSync(join(appDir, path)));
   if (missing.length === 0) return null;
   const name = packageName(appDir);
-  return `${name}: ${missing.join(", ")} missing, so there is no build to test. Run \`pnpm test:e2e --filter=${name} -- <specs>\` from the root, which builds ${name} first when it changed, or build it before running this script.`;
+  return `${name}: ${missing.join(", ")} missing, so there is no build to test. Run \`pnpm test:e2e:all --filter=${name} -- <specs>\` from the root, which builds ${name} first when it changed, or build it before running this script.`;
+}
+
+export type ChangedFile = { path: string; modifiedMs: number };
+
+export function newestFile(dir: string): ChangedFile | null {
+  if (!existsSync(dir)) return null;
+  let newest: ChangedFile | null = null;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (NOT_SOURCES.has(entry.name)) continue;
+    const path = join(dir, entry.name);
+    const candidate = entry.isDirectory()
+      ? newestFile(path)
+      : { path, modifiedMs: statSync(path).mtimeMs };
+    if (
+      candidate !== null &&
+      (newest === null || candidate.modifiedMs > newest.modifiedMs)
+    ) {
+      newest = candidate;
+    }
+  }
+  return newest;
+}
+
+export function staleBuild(
+  appDir: string,
+  { needs, sources, args }: Invocation,
+  env: NodeJS.ProcessEnv,
+  newest: (dir: string) => ChangedFile | null = newestFile,
+): string | null {
+  if (
+    args.includes(LIST) ||
+    env[PACKAGED_EXECUTABLE] !== undefined ||
+    env[RUN_BY_TURBO] !== undefined
+  ) {
+    return null;
+  }
+  const built = needs.map((path) => statSync(join(appDir, path)).mtimeMs);
+  if (built.length === 0) return null;
+  const builtAt = Math.min(...built);
+  const changed = sources
+    .map((dir) => newest(join(appDir, dir)))
+    .filter((file) => file !== null)
+    .find((file) => file.modifiedMs > builtAt);
+  if (changed === undefined) return null;
+  const name = packageName(appDir);
+  return `${name}: ${changed.path} changed after the build, so the tests would run the old code. Run \`pnpm test:e2e:all --filter=${name} -- <specs>\` from the root, which rebuilds ${name} first, or build it before running this script.`;
 }
 
 export function missingBrowsers(
@@ -91,6 +154,7 @@ if (process.argv[1] === import.meta.filename) {
   const require = createRequire(join(process.cwd(), "package.json"));
   const problem =
     missingBuild(process.cwd(), invocation, process.env) ??
+    staleBuild(process.cwd(), invocation, process.env) ??
     missingBrowsers(process.cwd(), invocation, (browser) => {
       const playwright: unknown = require("@playwright/test");
       return browserExecutable(playwright, browser);

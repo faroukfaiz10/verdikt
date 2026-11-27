@@ -1,0 +1,31 @@
+{
+  "name": "@repo/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./accessibility": "./src/accessibility.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/e2e/.oxlintrc.json packages/e2e"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "^4.14.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "catalog:"
+  },
+  "peerDependencies": {
+    "@playwright/test": "catalog:"
+  }
+}

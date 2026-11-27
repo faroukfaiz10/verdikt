@@ -1,0 +1,243 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
+
+import { boardColumns, memberTask, openBoard } from "./board-screen.js";
+import { cleanCreatedTasks, createTask } from "./created-task.js";
+import { withApp } from "./launch-app.js";
+import { keepMachineClipboard } from "./machine-clipboard.js";
+import { reader, tab, taskPanel, writeTaskDocument } from "./reader-screen.js";
+import {
+  connectTo,
+  type RealServer,
+  useRealPostgres,
+  withRealServer,
+} from "./real-server.js";
+import { comeToTheFront, openApp, openOrganization } from "./server-screen.js";
+import { taskRow } from "./session-status-screen.js";
+import { leaveSettings, OWNER, rowsOf, syncStatus } from "./sync-screen.js";
+
+const MEMBER = { email: "sam@northwind.dev", password: "member-password-1" };
+const TITLE = "Shard the token store";
+const OLDER_TITLE = "Rotate the signing keys";
+const PLAN = ["# The plan", "", "We shard the store by key.", ""].join("\n");
+const OLDER_PLAN = ["# The keys", "", "We rotate them weekly.", ""].join("\n");
+const NEW_PLAN = ["# The plan", "", "We shard the store by tenant.", ""].join(
+  "\n",
+);
+const COPIES = "shared-documents";
+const READ_ONLY = 0o444;
+const TWO_APPS_IN_A_WHILE = 240_000;
+
+useRealPostgres();
+
+test.afterEach(() => {
+  cleanCreatedTasks();
+});
+
+async function connectAs(
+  app: ElectronApplication,
+  page: Page,
+  server: RealServer,
+  account: { email: string; password: string },
+): Promise<void> {
+  await openOrganization(app, page);
+  await connectTo(page, server, account);
+  await leaveSettings(page);
+  await expect(syncStatus(page)).toHaveText("Synced");
+}
+
+async function sharedDocumentOf(
+  server: RealServer,
+  taskId: string,
+  name: string,
+): Promise<void> {
+  await expect
+    .poll(async () =>
+      rowsOf(await server.dump(), "document").some(
+        (row) => row.task_id === taskId && String(row.path).endsWith(name),
+      ),
+    )
+    .toBe(true);
+}
+
+function copyFolderOf(userData: string, taskId: string): string | null {
+  const root = join(userData, COPIES);
+  if (!existsSync(root)) return null;
+  for (const org of readdirSync(root)) {
+    const folder = join(root, org, taskId);
+    if (existsSync(folder)) return folder;
+  }
+  return null;
+}
+
+function copyOf(
+  userData: string,
+  taskId: string,
+  name: string,
+): { text: string; mode: number } | null {
+  const folder = copyFolderOf(userData, taskId);
+  if (folder === null) return null;
+  const file = join(folder, name);
+  if (!existsSync(file)) return null;
+  return {
+    text: readFileSync(file, "utf8"),
+    mode: statSync(file).mode & 0o777,
+  };
+}
+
+function samsCard(page: Page, title: string): Locator {
+  return boardColumns(page).nth(1).getByRole("link").filter({ hasText: title });
+}
+
+async function openTheirPlan(
+  page: Page,
+  title: string,
+  heading: string,
+): Promise<void> {
+  await openBoard(page);
+  await samsCard(page, title).click();
+  await memberTask(page)
+    .getByRole("list", { name: "Documents" })
+    .getByRole("link", { name: /plan\.md/u })
+    .click();
+  await expect(tab(page, "plan.md")).toHaveAttribute("aria-selected", "true");
+  await expect(
+    reader(page, "plan.md").getByRole("heading", { level: 1, name: heading }),
+  ).toBeVisible();
+}
+
+async function copiedPath(
+  app: ElectronApplication,
+  page: Page,
+): Promise<string> {
+  const restore = await keepMachineClipboard(app);
+  try {
+    await taskPanel(page)
+      .getByRole("button", { name: "Copy link or path" })
+      .click();
+    await page.getByRole("menuitem", { name: "Copy path" }).click();
+    await expect(
+      page.locator("[data-sonner-toast]").filter({ hasText: "Path copied" }),
+    ).toBeVisible();
+    return await app.evaluate(({ clipboard }) => clipboard.readText());
+  } finally {
+    await restore();
+  }
+}
+
+async function archive(page: Page, title: string): Promise<void> {
+  await taskRow(page, title).click({ button: "right" });
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Archive" })
+    .click();
+  await page
+    .getByRole("dialog", { name: `Archive task “${title}”?` })
+    .getByRole("button", { name: /^Archive/u })
+    .click();
+  await expect(taskRow(page, title)).toHaveCount(0);
+}
+
+test("on a real server, a colleague's document I open is kept read-only on this Mac under its own name, its path copies to a readable file, goes with its archived task, and still opens with the server down", async () => {
+  test.setTimeout(TWO_APPS_IN_A_WHILE);
+  await withRealServer(async (server) => {
+    const ownerToken = await server.createOwner(OWNER);
+    await server.accept(await server.createInvitation(ownerToken), MEMBER);
+
+    await withApp(test.info().outputPath("sam", "user-data"), async (sam) => {
+      const samPage = await openApp(sam, "light");
+      const older = await createTask(sam, samPage, OLDER_TITLE);
+      writeTaskDocument(older.taskFolder, "plan.md", OLDER_PLAN);
+      const shared = await createTask(sam, samPage, TITLE);
+      writeTaskDocument(shared.taskFolder, "plan.md", PLAN);
+      await connectAs(sam, samPage, server, MEMBER);
+      await sharedDocumentOf(server, older.taskId, "plan.md");
+      await sharedDocumentOf(server, shared.taskId, "plan.md");
+
+      const myData = test.info().outputPath("me", "user-data");
+      await withApp(myData, async (me) => {
+        const page = await openApp(me, "light");
+        await connectAs(me, page, server, OWNER);
+
+        await openTheirPlan(page, TITLE, "The plan");
+        const path = await copiedPath(me, page);
+        expect(path.startsWith(join(myData, COPIES))).toBe(true);
+        expect(readFileSync(path, "utf8")).toBe(PLAN);
+        expect(statSync(path).mode & 0o777).toBe(READ_ONLY);
+        await openTheirPlan(page, OLDER_TITLE, "The keys");
+
+        expect(copyOf(myData, shared.taskId, "plan.md")).toEqual({
+          text: PLAN,
+          mode: READ_ONLY,
+        });
+        expect(copyOf(myData, older.taskId, "plan.md")).toEqual({
+          text: OLDER_PLAN,
+          mode: READ_ONLY,
+        });
+
+        await comeToTheFront(samPage);
+        await archive(samPage, OLDER_TITLE);
+
+        await comeToTheFront(page);
+        await expect
+          .poll(() => copyFolderOf(myData, older.taskId), { timeout: 30_000 })
+          .toBeNull();
+        expect(copyOf(myData, shared.taskId, "plan.md")).toEqual({
+          text: PLAN,
+          mode: READ_ONLY,
+        });
+
+        await server.stop();
+        await expect(syncStatus(page)).toHaveText("Offline");
+        await openTheirPlan(page, TITLE, "The plan");
+      });
+    });
+  });
+});
+
+test("on a real server, a colleague's document is on this Mac before I open it, and its copy follows its owner's edit", async () => {
+  test.setTimeout(TWO_APPS_IN_A_WHILE);
+  await withRealServer(async (server) => {
+    const ownerToken = await server.createOwner(OWNER);
+    await server.accept(await server.createInvitation(ownerToken), MEMBER);
+
+    await withApp(test.info().outputPath("sam", "user-data"), async (sam) => {
+      const samPage = await openApp(sam, "light");
+      const shared = await createTask(sam, samPage, TITLE);
+      writeTaskDocument(shared.taskFolder, "plan.md", PLAN);
+      await connectAs(sam, samPage, server, MEMBER);
+      await sharedDocumentOf(server, shared.taskId, "plan.md");
+
+      const myData = test.info().outputPath("me", "user-data");
+      await withApp(myData, async (me) => {
+        const page = await openApp(me, "light");
+        await connectAs(me, page, server, OWNER);
+
+        await expect
+          .poll(() => copyOf(myData, shared.taskId, "plan.md"), {
+            timeout: 30_000,
+          })
+          .toEqual({ text: PLAN, mode: READ_ONLY });
+
+        await comeToTheFront(samPage);
+        writeTaskDocument(shared.taskFolder, "plan.md", NEW_PLAN);
+
+        await comeToTheFront(page);
+        await expect
+          .poll(() => copyOf(myData, shared.taskId, "plan.md")?.text, {
+            timeout: 30_000,
+          })
+          .toBe(NEW_PLAN);
+        expect(copyOf(myData, shared.taskId, "plan.md")?.mode).toBe(READ_ONLY);
+      });
+    });
+  });
+});

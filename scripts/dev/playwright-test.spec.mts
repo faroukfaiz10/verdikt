@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -8,7 +14,9 @@ import {
   browserExecutable,
   missingBrowsers,
   missingBuild,
+  newestFile,
   parseInvocation,
+  staleBuild,
 } from "./playwright-test.mts";
 
 describe("parseInvocation", () => {
@@ -18,6 +26,7 @@ describe("parseInvocation", () => {
       {
         needs: [],
         browsers: [],
+        sources: [],
         args: ["e2e/deep-link.spec.ts", "-g", "a title"],
       },
     );
@@ -27,11 +36,13 @@ describe("parseInvocation", () => {
     assert.deepEqual(parseInvocation(["e2e/a.spec.ts", "--", "x"]), {
       needs: [],
       browsers: [],
+      sources: [],
       args: ["e2e/a.spec.ts", "--", "x"],
     });
     assert.deepEqual(parseInvocation([]), {
       needs: [],
       browsers: [],
+      sources: [],
       args: [],
     });
   });
@@ -45,12 +56,15 @@ describe("parseInvocation", () => {
         "chromium",
         "--needs",
         "dist/b",
+        "--built-from",
+        "src",
         "--",
         "e2e/a.spec.ts",
       ]),
       {
         needs: ["dist/a", "dist/b"],
         browsers: ["chromium"],
+        sources: ["src"],
         args: ["e2e/a.spec.ts"],
       },
     );
@@ -75,18 +89,23 @@ describe("missingBuild", () => {
   test("names the missing build and the root command that makes it", () => {
     const problem = missingBuild(
       appDir,
-      { needs: ["dist/built", "dist/absent"], browsers: [], args: [] },
+      {
+        needs: ["dist/built", "dist/absent"],
+        browsers: [],
+        sources: [],
+        args: [],
+      },
       {},
     );
     assert.match(problem ?? "", /^app: dist\/absent missing/);
-    assert.match(problem ?? "", /pnpm test:e2e --filter=app -- <specs>/);
+    assert.match(problem ?? "", /pnpm test:e2e:all --filter=app -- <specs>/);
   });
 
   test("lets a run through when the build is there, when it only lists, or when it tests a packaged app", () => {
     assert.equal(
       missingBuild(
         appDir,
-        { needs: ["dist/built"], browsers: [], args: [] },
+        { needs: ["dist/built"], browsers: [], sources: [], args: [] },
         {},
       ),
       null,
@@ -94,7 +113,7 @@ describe("missingBuild", () => {
     assert.equal(
       missingBuild(
         appDir,
-        { needs: ["dist/absent"], browsers: [], args: ["--list"] },
+        { needs: ["dist/absent"], browsers: [], sources: [], args: ["--list"] },
         {},
       ),
       null,
@@ -102,7 +121,7 @@ describe("missingBuild", () => {
     assert.equal(
       missingBuild(
         appDir,
-        { needs: ["dist/absent"], browsers: [], args: [] },
+        { needs: ["dist/absent"], browsers: [], sources: [], args: [] },
         { VERDIKT_E2E_EXECUTABLE: "/Applications/Verdikt Test.app" },
       ),
       null,
@@ -112,7 +131,7 @@ describe("missingBuild", () => {
   test("names a browser Playwright has not installed and the pnpm command that installs it", () => {
     const problem = missingBrowsers(
       appDir,
-      { needs: [], browsers: ["chromium"], args: [] },
+      { needs: [], browsers: ["chromium"], sources: [], args: [] },
       () => join(appDir, "no-browser-here"),
     );
     assert.match(problem ?? "", /^app: Playwright's chromium is not installed/);
@@ -127,7 +146,7 @@ describe("missingBuild", () => {
     assert.equal(
       missingBrowsers(
         appDir,
-        { needs: [], browsers: ["chromium"], args: [] },
+        { needs: [], browsers: ["chromium"], sources: [], args: [] },
         () => installed,
       ),
       null,
@@ -135,11 +154,76 @@ describe("missingBuild", () => {
     assert.equal(
       missingBrowsers(
         appDir,
-        { needs: [], browsers: ["chromium"], args: ["--list"] },
+        { needs: [], browsers: ["chromium"], sources: [], args: ["--list"] },
         () => "",
       ),
       null,
     );
+  });
+});
+
+describe("staleBuild", () => {
+  let appDir = "";
+  const BUILT_AT = new Date("2026-01-02T00:00:00Z");
+  const BEFORE = new Date("2026-01-01T00:00:00Z");
+  const AFTER = new Date("2026-01-03T00:00:00Z");
+
+  function touch(path: string, at: Date): void {
+    writeFileSync(join(appDir, path), "");
+    utimesSync(join(appDir, path), at, at);
+  }
+
+  before(() => {
+    appDir = mkdtempSync(join(tmpdir(), "playwright-stale-"));
+    writeFileSync(
+      join(appDir, "package.json"),
+      JSON.stringify({ name: "app" }),
+    );
+    mkdirSync(join(appDir, "dist"));
+    mkdirSync(join(appDir, "src", "deep"), { recursive: true });
+    mkdirSync(join(appDir, "src", "node_modules"));
+    touch("dist/built", BUILT_AT);
+    touch("src/old.ts", BEFORE);
+    touch("src/node_modules/ignored.js", AFTER);
+  });
+
+  after(() => rmSync(appDir, { recursive: true, force: true }));
+
+  const invocation = {
+    needs: ["dist/built"],
+    browsers: [],
+    sources: ["src"],
+    args: [],
+  };
+
+  test("lets a run through when no source changed after the build, whatever node_modules holds", () => {
+    assert.equal(staleBuild(appDir, invocation, {}), null);
+  });
+
+  test("names the source that changed after the build and the root command that rebuilds it, unless turbo built it first", () => {
+    touch("src/deep/new.ts", AFTER);
+    const problem = staleBuild(appDir, invocation, {});
+    assert.match(
+      problem ?? "",
+      /^app: .*src\/deep\/new\.ts changed after the build/,
+    );
+    assert.match(problem ?? "", /pnpm test:e2e:all --filter=app -- <specs>/);
+    assert.equal(
+      staleBuild(appDir, { ...invocation, args: ["--list"] }, {}),
+      null,
+    );
+    assert.equal(
+      staleBuild(appDir, invocation, {
+        VERDIKT_E2E_EXECUTABLE: "/Applications/Verdikt Test.app",
+      }),
+      null,
+    );
+    assert.equal(staleBuild(appDir, invocation, { TURBO_HASH: "abc" }), null);
+  });
+
+  test("finds the newest file under a folder, and nothing in a folder that is not there", () => {
+    assert.equal(newestFile(join(appDir, "absent")), null);
+    assert.match(newestFile(join(appDir, "src"))?.path ?? "", /new\.ts$/);
   });
 });
 

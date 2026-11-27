@@ -1,0 +1,391 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
+
+import { openDocument } from "./comments-screen.js";
+import {
+  cleanCreatedTasks,
+  createTask,
+  openTaskShell,
+} from "./created-task.js";
+import { fakeShellEnv, installFakeClaude } from "./fake-claude.js";
+import { installFakeOpen, putFirst } from "./fake-open.js";
+import { withApp } from "./launch-app.js";
+import { keepMachineClipboard } from "./machine-clipboard.js";
+import { heading } from "./new-task-screen.js";
+import { writeTaskDocument } from "./reader-screen.js";
+
+type Modifier = "meta" | "shift";
+
+type KeyEvent = {
+  type: "keyDown" | "char" | "keyUp";
+  keyCode: string;
+  modifiers: Modifier[];
+};
+
+const COMMAND_K: KeyEvent[] = [
+  { type: "keyDown", keyCode: "k", modifiers: ["meta"] },
+  { type: "keyUp", keyCode: "k", modifiers: ["meta"] },
+];
+
+const ESCAPE: KeyEvent[] = [
+  { type: "keyDown", keyCode: "Escape", modifiers: [] },
+  { type: "keyUp", keyCode: "Escape", modifiers: [] },
+];
+
+const RATE_LIMITING = "Rate limiting on the public API";
+
+const ONLY_THE_ARCHIVED_BENCHMARK = "benchmark against";
+
+const ACT_ON_ME = "Act on me from the menu";
+
+const APP_URL = "verdikt-app://app/";
+
+const COPY_BRANCH = "Copy branch name";
+
+const ENTER: KeyEvent[] = [
+  { type: "keyDown", keyCode: "Enter", modifiers: [] },
+  { type: "char", keyCode: "\r", modifiers: [] },
+  { type: "keyUp", keyCode: "Enter", modifiers: [] },
+];
+
+test.afterEach(() => {
+  cleanCreatedTasks();
+});
+
+function sendKeys(app: ElectronApplication, events: KeyEvent[]) {
+  return app.evaluate(({ BrowserWindow }, sent) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    for (const event of sent) {
+      contents?.sendInputEvent(event);
+    }
+  }, events);
+}
+
+function typed(text: string): KeyEvent[] {
+  return [...text].flatMap((char) => {
+    const keyCode = char === " " ? "Space" : char;
+    return [
+      { type: "keyDown", keyCode, modifiers: [] },
+      { type: "char", keyCode: char, modifiers: [] },
+      { type: "keyUp", keyCode, modifiers: [] },
+    ];
+  });
+}
+
+function fakeShell(): Record<string, string> {
+  const directory = test.info().outputPath("fake-claude");
+  mkdirSync(directory, { recursive: true });
+  return fakeShellEnv(
+    installFakeClaude(directory, test.info().outputPath("agents.ndjson")),
+    "echo",
+  );
+}
+
+function commandMenu(page: Page): Locator {
+  return page.getByRole("dialog", { name: "Command menu" });
+}
+
+function terminalField(page: Page): Locator {
+  return page.locator(".xterm-helper-textarea");
+}
+
+async function countCommandK(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    Reflect.set(window, "__commandK", 0);
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.metaKey && event.code === "KeyK") {
+          Reflect.set(
+            window,
+            "__commandK",
+            Number(Reflect.get(window, "__commandK")) + 1,
+          );
+        }
+      },
+      { capture: true },
+    );
+  });
+}
+
+function commandKSeen(page: Page): Promise<number> {
+  return page.evaluate(() => Number(Reflect.get(window, "__commandK")));
+}
+
+async function paste(page: Page, text: string): Promise<void> {
+  await page.evaluate((pasted) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", pasted);
+    document.querySelector(".xterm-helper-textarea")?.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, text);
+}
+
+function toast(page: Page, text: string): Locator {
+  return page.locator("[data-sonner-toast]").filter({ hasText: text });
+}
+
+async function choose(
+  app: ElectronApplication,
+  page: Page,
+  query: string,
+): Promise<Locator> {
+  await sendKeys(app, COMMAND_K);
+  await expect(commandMenu(page)).toBeVisible();
+  await expect(page.getByRole("combobox")).toBeFocused();
+  await sendKeys(app, typed(query));
+  await expect(page.getByRole("combobox")).toHaveValue(query);
+  const first = commandMenu(page).getByRole("option").first();
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  return first;
+}
+
+async function widthOf(locator: Locator): Promise<number> {
+  return Math.round(
+    await locator.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).width),
+    ),
+  );
+}
+
+test("⌘K opens the command menu from the terminal, gives the focus back, and opens a page", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await expect(heading(page)).toBeVisible();
+      await openTaskShell(app, page);
+      await expect(terminalField(page)).toBeFocused();
+      await countCommandK(page);
+
+      await sendKeys(app, COMMAND_K);
+      await expect(commandMenu(page)).toBeVisible();
+      await expect(page.getByRole("combobox")).toBeFocused();
+      expect(await commandKSeen(page)).toBe(0);
+      expect(await widthOf(commandMenu(page))).toBe(640);
+
+      await sendKeys(app, ESCAPE);
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(terminalField(page)).toBeFocused();
+
+      await sendKeys(app, COMMAND_K);
+      await expect(commandMenu(page)).toBeVisible();
+      await sendKeys(app, COMMAND_K);
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(terminalField(page)).toBeFocused();
+
+      await sendKeys(app, COMMAND_K);
+      await sendKeys(app, typed("zzgl"));
+      await expect(commandMenu(page).getByRole("status")).toContainText(
+        "No results for “zzgl”",
+      );
+      await sendKeys(app, ESCAPE);
+      await expect(commandMenu(page)).toBeHidden();
+
+      await paste(page, "first\nsecond\n");
+      const pasting = page.getByRole("dialog", {
+        name: "Paste text with control characters?",
+      });
+      await expect(pasting).toBeVisible();
+      expect(await widthOf(pasting)).toBe(520);
+      await sendKeys(app, ESCAPE);
+      await expect(pasting).toBeHidden();
+      await expect(terminalField(page)).toBeFocused();
+
+      await sendKeys(app, COMMAND_K);
+      await sendKeys(app, typed("sett"));
+      await expect(commandMenu(page).getByRole("option").first()).toContainText(
+        "Settings",
+      );
+      await sendKeys(app, ENTER);
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(page).toHaveURL(/\/settings\/[a-z-]+$/u);
+      expect(await commandKSeen(page)).toBe(0);
+    },
+    { env: fakeShell() },
+  );
+});
+
+test("⌘K from the terminal finds a task by a name with one typo, and Enter opens it", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await expect(heading(page)).toBeVisible();
+      const { taskId } = await createTask(app, page, RATE_LIMITING);
+      await openTaskShell(app, page);
+      await expect(terminalField(page)).toBeFocused();
+
+      await sendKeys(app, COMMAND_K);
+      await expect(commandMenu(page)).toBeVisible();
+      await sendKeys(app, typed("rate limt"));
+      await expect(page.getByRole("combobox")).toHaveValue("rate limt");
+      const first = commandMenu(page).getByRole("option").first();
+      await expect(first).toContainText(RATE_LIMITING);
+      await expect(first).toHaveAttribute("aria-selected", "true");
+
+      await sendKeys(app, ENTER);
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(page).toHaveURL(new RegExp(`/tasks/${taskId}$`, "u"));
+    },
+    { env: fakeShell() },
+  );
+});
+
+test("⌘K on a session runs the actions of its task: Open in, Copy branch name, Rename, New session and Turn off", async () => {
+  const fake = installFakeOpen(test.info().outputPath("fake-open"));
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const restore = await keepMachineClipboard(app);
+      try {
+        const page = await app.firstWindow();
+        await expect(heading(page)).toBeVisible();
+        const { taskId, sessionId } = await createTask(app, page, ACT_ON_ME);
+        await putFirst(page, "Terminal");
+        const sessionUrl = `${APP_URL}tasks/${taskId}/sessions/${sessionId}`;
+        await page.goto(sessionUrl);
+        await expect(terminalField(page)).toBeFocused();
+
+        const openIn = await choose(app, page, "open in term");
+        await expect(openIn).toHaveText(/^Open in Terminal/u);
+        await sendKeys(app, ENTER);
+        await expect(commandMenu(page)).toBeHidden();
+        await expect(toast(page, "Opened in Terminal")).toBeVisible();
+        await expect.poll(() => fake.calls().length).toBe(1);
+        expect(fake.calls()[0]?.slice(0, 2)).toEqual([
+          "-b",
+          "com.apple.Terminal",
+        ]);
+        await expect(terminalField(page)).toBeFocused();
+
+        const copy = await choose(app, page, "copy brnch");
+        const branch = (await copy.textContent())?.replace(COPY_BRANCH, "");
+        expect(branch).toBeTruthy();
+        await sendKeys(app, ENTER);
+        await expect(toast(page, "Branch name copied")).toBeVisible();
+        await expect
+          .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+          .toBe(branch);
+        await expect(terminalField(page)).toBeFocused();
+
+        await choose(app, page, "rename");
+        await sendKeys(app, ENTER);
+        await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}`);
+        await expect(
+          page.getByRole("textbox", { name: "Task title" }),
+        ).toBeFocused();
+        await sendKeys(app, ESCAPE);
+        await expect(
+          page.getByRole("heading", { level: 1, name: ACT_ON_ME }),
+        ).toBeVisible();
+
+        await choose(app, page, "new session");
+        await sendKeys(app, ENTER);
+        await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}/new-session`);
+
+        await page.goto(sessionUrl);
+        await expect(terminalField(page)).toBeFocused();
+        await choose(app, page, "turn off");
+        await sendKeys(app, ENTER);
+        await expect(
+          toast(page, "Task turned off. Worktree and branch are kept."),
+        ).toBeVisible();
+      } finally {
+        await restore();
+      }
+    },
+    { env: { ...fake.env, ...fakeShell() } },
+  );
+});
+
+test("⌘K copies the path of the document on screen, and offers no link in solo", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const restore = await keepMachineClipboard(app);
+      try {
+        const page = await app.firstWindow();
+        await expect(heading(page)).toBeVisible();
+        const { taskFolder } = await createTask(app, page, ACT_ON_ME);
+        writeTaskDocument(taskFolder, "plan.md", "# Plan\n\nMine.\n");
+        await openDocument(page, "plan.md");
+
+        await choose(app, page, "copy");
+        const copies = commandMenu(page).getByRole("group", {
+          name: "plan.md",
+        });
+        await expect(copies.getByRole("option")).toHaveText(["Copy path"]);
+        await expect(
+          commandMenu(page).getByRole("option", { name: /Copy link/u }),
+        ).toHaveCount(0);
+        await copies.getByRole("option", { name: "Copy path" }).click();
+        await expect(commandMenu(page)).toBeHidden();
+        await expect(toast(page, "Path copied")).toBeVisible();
+        const copied = await app.evaluate(({ clipboard }) =>
+          clipboard.readText(),
+        );
+        expect(copied.endsWith("/plan.md")).toBe(true);
+        expect(existsSync(copied)).toBe(true);
+        expect(readFileSync(copied, "utf8")).toBe("# Plan\n\nMine.\n");
+      } finally {
+        await restore();
+      }
+    },
+    { env: fakeShell() },
+  );
+});
+
+test("⌘K goes to the Archived page, and finds an archived session, greyed out, that opens the page searched on its name", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/u);
+
+      await sendKeys(app, COMMAND_K);
+      const goTo = commandMenu(page).getByRole("group", { name: "Go to" });
+      await expect(goTo.getByRole("option")).toHaveText([
+        "Archived",
+        /^Settings/u,
+      ]);
+      await expect(
+        commandMenu(page).getByRole("group", { name: "Archived" }),
+      ).toHaveCount(0);
+
+      await sendKeys(app, typed(ONLY_THE_ARCHIVED_BENCHMARK));
+      const archived = commandMenu(page).getByRole("group", {
+        name: "Archived",
+      });
+      const row = archived.getByRole("option").first();
+      await expect(row).toContainText("Benchmark against staging");
+      await expect(row).toContainText(RATE_LIMITING);
+      await expect(row).toContainText("Archived");
+      await expect(row).toHaveAttribute("data-faded", "true");
+      await expect(row).toHaveAttribute("aria-disabled", "false");
+      await expect(row).toHaveAttribute("aria-selected", "true");
+
+      await sendKeys(app, ENTER);
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(page).toHaveURL(
+        /\/archived\?aq=Benchmark(%20|\+)against(%20|\+)staging$/u,
+      );
+      await expect(
+        page.getByRole("textbox", { name: "Search archived" }),
+      ).toHaveValue("Benchmark against staging");
+    },
+    { env: { VERDIKT_FAKE_TASKS: "60" } },
+  );
+});

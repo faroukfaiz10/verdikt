@@ -21,11 +21,6 @@ export const DOCS = [
 ];
 const WORKSPACE_ROOTS = new Set(["apps", "packages"]);
 const BUILT_IN_AGENTS = new Set(["general-purpose"]);
-const ARRIVING_WITH_TESTS = new Set([
-  "apps/desktop/e2e/terminal.spec.ts",
-  "apps/desktop/e2e",
-  "apps/desktop/e2e/fixtures",
-]);
 export const LINT_DOC = "docs/agents/lint.md";
 const PNPM_COMMANDS = new Set([
   "add",
@@ -229,8 +224,7 @@ async function loadWorld(): Promise<{ world: World; pluginFolders: string[] }> {
       agents: new Set(
         globSync(".claude/agents/*.md").map((path) => basename(path, ".md")),
       ),
-      exists: (path) =>
-        existsSync(path) || isIgnored(path) || ARRIVING_WITH_TESTS.has(path),
+      exists: (path) => existsSync(path) || isIgnored(path),
     },
     pluginFolders: indexes.map((index) =>
       dirname(index).replace(/^oxlint-plugins\//, ""),

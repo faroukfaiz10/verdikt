@@ -1,0 +1,415 @@
+import { rmSync } from "node:fs";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+
+import { prepareTestHome } from "../../../scripts/test-env/isolated-env.mts";
+import { withApp } from "./launch-app.js";
+import type { ScriptRepo } from "./script-tasks.js";
+import { sessionRow, sessionTerminal } from "./session-screen.js";
+import {
+  comeBackToTheApp,
+  glyphOf,
+  headerGlyph,
+  leaveTheApp,
+  markUnreadItem,
+  showTaskView,
+  startHookedSession,
+  taskNeedsYou,
+  taskRow,
+  typeBigHook,
+  typeCrash,
+  typeHook,
+} from "./session-status-screen.js";
+import { expectTerminalText } from "./terminal-screen.js";
+
+const TITLE = "Fix the login";
+const BASH = { tool_name: "Bash", tool_input: { command: "rm -rf build" } };
+const EIGHT_MIB = 8 * 1024 * 1024;
+
+const scratch: ScriptRepo[] = [];
+
+test.afterEach(() => {
+  for (const made of scratch.splice(0)) made.remove();
+});
+
+async function startSession(
+  app: ElectronApplication,
+  page: Page,
+): Promise<void> {
+  scratch.push(await startHookedSession(app, page, TITLE));
+}
+
+async function startWorking(page: Page): Promise<void> {
+  await typeHook(page, "UserPromptSubmit", { prompt: TITLE });
+  await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+    "Working",
+  );
+}
+
+async function askPermission(page: Page): Promise<void> {
+  await typeHook(page, "PreToolUse", { ...BASH, tool_use_id: "tool-1" });
+  await typeHook(page, "PermissionRequest", BASH);
+  await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+    "Needs input",
+  );
+}
+
+async function selectTheSessionRow(page: Page): Promise<void> {
+  await showTaskView(page, TITLE);
+  await page.keyboard.press("ArrowDown");
+  await expect(sessionRow(page, TITLE)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+}
+
+async function markUnreadFromTheTaskMenu(page: Page): Promise<void> {
+  await showTaskView(page, TITLE);
+  await taskRow(page, TITLE).click({ button: "right" });
+  await expect(markUnreadItem(page)).toContainText("U");
+  await markUnreadItem(page).click();
+}
+
+async function endReplyUnseen(page: Page): Promise<void> {
+  await startWorking(page);
+  await leaveTheApp(page);
+  await typeHook(page, "Stop");
+  await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName("Unread");
+}
+
+test("a prompt shows Working on the session's row and in the header, and does not make its task bold", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+
+    await startWorking(page);
+
+    await expect(headerGlyph(page)).toHaveAccessibleName("Working");
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+    await expect(taskRow(page, TITLE)).not.toHaveAttribute("data-needs-you");
+  });
+});
+
+test("a permission request shows Needs input and makes the task bold with its dot", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+
+    await askPermission(page);
+
+    await expect(headerGlyph(page)).toHaveAccessibleName("Needs input");
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+    await expect(taskRow(page, TITLE)).toHaveAttribute(
+      "data-needs-you",
+      "true",
+    );
+  });
+});
+
+test("the next tool clears Needs input back to Working, and the task is no longer bold", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+    await askPermission(page);
+
+    await typeHook(page, "PreToolUse", {
+      tool_name: "Read",
+      tool_use_id: "tool-2",
+      tool_input: { file_path: "README.md" },
+    });
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Working",
+    );
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a reply that ends on the session shown leaves it idle", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+
+    await typeHook(page, "Stop");
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+    await expect(headerGlyph(page)).toHaveCount(0);
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a reply that ends while the session is not shown is Unread and makes the task bold, until the session is opened", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+
+    await endReplyUnseen(page);
+    await showTaskView(page, TITLE);
+    await comeBackToTheApp(page);
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+
+    await sessionRow(page, TITLE).click();
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a claude that crashes shows Failed, makes the task bold, says so in the bar and offers Retry, which leaves the session idle", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+
+    await typeCrash(page);
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Failed",
+    );
+    await expect(headerGlyph(page)).toHaveAccessibleName("Failed");
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText(
+      "Claude Code stopped with an error, so this session is off. Its conversation is kept.",
+    );
+    await expect(
+      page.getByRole("link", { name: "Start new conversation" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+
+    await expectTerminalText(page, "fake claude");
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a reply whose end carries an 8 MiB body still ends", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+
+    await typeBigHook(page, { event: "Stop", bytes: EIGHT_MIB });
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+  });
+});
+
+test("an Unread session is still Unread after a relaunch of the app", async () => {
+  const userData = test.info().outputPath("user-data");
+  const testHome = prepareTestHome();
+  try {
+    await withApp(
+      userData,
+      async (app) => {
+        const page = await app.firstWindow();
+        await startSession(app, page);
+        await endReplyUnseen(page);
+        await showTaskView(page, TITLE);
+      },
+      { home: testHome },
+    );
+
+    await withApp(
+      userData,
+      async (app) => {
+        const page = await app.firstWindow();
+        await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+        await taskRow(page, TITLE).click();
+
+        await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+          "Unread",
+        );
+      },
+      { home: testHome },
+    );
+  } finally {
+    rmSync(testHome.home, { recursive: true, force: true });
+  }
+});
+
+test("U on the selected session row marks it Unread and makes its task bold", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await selectTheSessionRow(page);
+    const url = page.url();
+
+    await page.keyboard.press("u");
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+    await expect(sessionRow(page, TITLE)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(page.url()).toBe(url);
+  });
+});
+
+test("Mark as unread on a task's menu marks its current session Unread, without leaving the page", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await showTaskView(page, TITLE);
+    const url = page.url();
+
+    await markUnreadFromTheTaskMenu(page);
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+    expect(page.url()).toBe(url);
+  });
+});
+
+test("the session on screen stays Unread once marked, when the window loses the focus and gets it back, until it is left and opened again", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+
+    await sessionRow(page, TITLE).click({ button: "right" });
+    await markUnreadItem(page).click();
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(headerGlyph(page)).toHaveAccessibleName("Unread");
+
+    await leaveTheApp(page);
+    await comeBackToTheApp(page);
+    await sessionTerminal(page).locator(".xterm").click();
+    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+    await typeHook(page, "UserPromptSubmit", { prompt: TITLE });
+    await askPermission(page);
+    await typeHook(page, "PostToolUse", { ...BASH, tool_use_id: "tool-1" });
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(headerGlyph(page)).toHaveAccessibleName("Unread");
+    await typeHook(page, "Stop");
+
+    await showTaskView(page, TITLE);
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await sessionRow(page, TITLE).click();
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("U on the selected row of a Working session marks it Unread", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+    await selectTheSessionRow(page);
+
+    await page.keyboard.press("u");
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+  });
+});
+
+test("a U typed in the terminal goes to Claude and marks nothing", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+
+    await page.keyboard.press("u");
+    await page.keyboard.press("Enter");
+    await typeHook(page, "SessionEnd");
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a Working session marked Unread shows Unread while it works and after its reply ends on screen, until it is opened again", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+
+    await sessionRow(page, TITLE).click({ button: "right" });
+    await expect(markUnreadItem(page)).toBeEnabled();
+    await markUnreadItem(page).click();
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(headerGlyph(page)).toHaveAccessibleName("Unread");
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+
+    await sessionTerminal(page).locator(".xterm").click();
+    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+    await typeHook(page, "Stop");
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await sessionRow(page, TITLE).click({ button: "right" });
+    await expect(markUnreadItem(page)).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    await showTaskView(page, TITLE);
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await sessionRow(page, TITLE).click();
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
+    await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a session marked Unread is still Unread after a relaunch of the app", async () => {
+  const userData = test.info().outputPath("user-data");
+  const testHome = prepareTestHome();
+  try {
+    await withApp(
+      userData,
+      async (app) => {
+        const page = await app.firstWindow();
+        await startSession(app, page);
+        await markUnreadFromTheTaskMenu(page);
+        await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+      },
+      { home: testHome },
+    );
+
+    await withApp(
+      userData,
+      async (app) => {
+        const page = await app.firstWindow();
+        await expect(taskNeedsYou(page, TITLE)).toBeVisible();
+      },
+      { home: testHome },
+    );
+  } finally {
+    rmSync(testHome.home, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,130 @@
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+import { cleanCreatedTasks, openTaskShell } from "./created-task.js";
+import { fakeShellEnv, installFakeClaude } from "./fake-claude.js";
+import { type FakeOpen, installFakeOpen } from "./fake-open.js";
+import { withApp } from "./launch-app.js";
+import { heading } from "./new-task-screen.js";
+import {
+  clickHoveredLink,
+  hoverLink,
+  linkCard,
+  linkUnderMouse,
+} from "./terminal-links.js";
+import { expectTerminalText } from "./terminal-screen.js";
+
+const NOTHING_OPENED_MS = 500;
+const OPENS_IN = /⌘\s*click\s*opens it in \S/u;
+
+test.afterEach(() => {
+  cleanCreatedTasks();
+});
+
+function startOf(text: string): RegExp {
+  return new RegExp(
+    `^${text.replaceAll(/[.*+?^${}()|[\]\\/]/gu, "\\$&")}`,
+    "u",
+  );
+}
+
+function toast(page: Page, text: string | RegExp): Locator {
+  return page.locator("[data-sonner-toast]").filter({ hasText: text });
+}
+
+async function withTaskShell(
+  use: (
+    page: Page,
+    opened: { worktree: string; fake: FakeOpen },
+  ) => Promise<void>,
+): Promise<void> {
+  const fake = installFakeOpen(test.info().outputPath("fake-open"));
+  const claude = test.info().outputPath("fake-claude");
+  mkdirSync(claude, { recursive: true });
+  const shell = fakeShellEnv(
+    installFakeClaude(claude, test.info().outputPath("agents.ndjson")),
+    "echo",
+  );
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await expect(heading(page)).toBeVisible();
+      const { worktree } = await openTaskShell(app, page);
+      await use(page, { worktree, fake });
+    },
+    { env: { ...fake.env, ...shell } },
+  );
+}
+
+async function printed(page: Page, text: string): Promise<void> {
+  await page.keyboard.type(`plain ${text}`);
+  await page.keyboard.press("Enter");
+  await expectTerminalText(page, text);
+}
+
+function openedFile(fake: FakeOpen, call: number): string {
+  const file = fake.calls()[call]?.at(-1);
+  return file === undefined ? "" : realpathSync(file);
+}
+
+test("opens a path of the worktree the program prints in the default editor on a ⌘-click only, whatever its line suffix", async () => {
+  await withTaskShell(async (page, { worktree, fake }) => {
+    mkdirSync(join(worktree, "src"), { recursive: true });
+    const file = join(worktree, "src", "a.ts");
+    writeFileSync(file, "export const a = 1;\n");
+
+    await printed(page, "src/a.ts:12:5");
+    await hoverLink(page, startOf("src/a.ts:12:5"));
+    await expect(linkCard(page)).toContainText("src/a.ts:12:5");
+    await expect(linkCard(page)).toContainText(OPENS_IN);
+    await clickHoveredLink(page);
+    await page.waitForTimeout(NOTHING_OPENED_MS);
+    expect(fake.calls()).toEqual([]);
+
+    await clickHoveredLink(page, "Meta");
+
+    await expect(toast(page, /Opened a\.ts in \S/u)).toBeVisible();
+    await expect.poll(() => fake.calls().length).toBe(1);
+    expect(openedFile(fake, 0)).toBe(realpathSync(file));
+
+    await printed(page, "src/a.ts(12,5)");
+    await hoverLink(page, startOf("src/a.ts(12,5)"));
+    await expect(linkCard(page)).toContainText("src/a.ts(12,5)");
+    await clickHoveredLink(page, "Meta");
+    await expect.poll(() => fake.calls().length).toBe(2);
+    expect(openedFile(fake, 1)).toBe(realpathSync(file));
+
+    await printed(page, `${worktree}/src/a.ts`);
+    await hoverLink(page, startOf(worktree.slice(0, 12)));
+    await expect(linkCard(page)).toContainText(OPENS_IN);
+    await clickHoveredLink(page, "Meta");
+    await expect.poll(() => fake.calls().length).toBe(3);
+    expect(openedFile(fake, 2)).toBe(realpathSync(file));
+  });
+});
+
+test("says a path the program prints is not in this task when no such file is there, and leaves a path outside the worktree as text", async () => {
+  await withTaskShell(async (page, { fake }) => {
+    await printed(page, "/etc/hosts");
+    await hoverLink(page, startOf("/etc/hosts"));
+    await page.waitForTimeout(NOTHING_OPENED_MS);
+    await expect(linkCard(page)).toBeHidden();
+    await expect(linkUnderMouse(page)).toHaveCount(0);
+    await clickHoveredLink(page, "Meta");
+
+    await printed(page, "src/missing.ts");
+    await hoverLink(page, startOf("src/missing.ts"));
+    await expect(linkCard(page)).toContainText("src/missing.ts");
+    await expect(linkUnderMouse(page)).toHaveCount(1);
+    await clickHoveredLink(page, "Meta");
+
+    await expect(
+      toast(page, "src/missing.ts is not in this task"),
+    ).toBeVisible();
+    await page.waitForTimeout(NOTHING_OPENED_MS);
+    expect(fake.calls()).toEqual([]);
+  });
+});

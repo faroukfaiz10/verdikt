@@ -1,0 +1,151 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { expectNoAccessibilityViolations } from "@repo/e2e/accessibility";
+
+export { fakeClaude } from "./fake-claude.js";
+
+const SESSION_URL = /\/tasks\/([0-9a-f-]{36})\/sessions\/([0-9a-f-]{36})$/u;
+
+export type SubmittedTask = { taskId: string; sessionId: string };
+const scratch: string[] = [];
+
+export function outsideAnyRepo(name: string): string {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "verdikt-e2e-")));
+  scratch.push(folder);
+  return join(folder, name);
+}
+
+export function removeScratch(): void {
+  for (const folder of scratch.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+export function pressWithCommand(
+  app: ElectronApplication,
+  keyCode: "n" | ",",
+): Promise<void> {
+  return app.evaluate(({ BrowserWindow }, key) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    for (const type of ["keyDown", "keyUp"] as const) {
+      contents?.sendInputEvent({ type, keyCode: key, modifiers: ["meta"] });
+    }
+  }, keyCode);
+}
+
+export function pressNewTask(app: ElectronApplication): Promise<void> {
+  return pressWithCommand(app, "n");
+}
+
+function pickFolderWith(
+  app: ElectronApplication,
+  folder: string,
+): Promise<void> {
+  return app.evaluate(({ dialog }, picked) => {
+    Reflect.set(dialog, "showOpenDialog", () =>
+      Promise.resolve({ canceled: false, filePaths: [picked] }),
+    );
+  }, folder);
+}
+
+export function heading(page: Page): Locator {
+  return page.getByRole("heading", { name: "What are we working on?" });
+}
+
+export function prompt(page: Page): Locator {
+  return page.getByRole("textbox", { name: "Prompt" });
+}
+
+export function menuButton(page: Page, label: string): Locator {
+  return page.getByRole("button", { name: new RegExp(`^${label}: `, "u") });
+}
+
+export async function openNewTask(
+  app: ElectronApplication,
+  page: Page,
+): Promise<void> {
+  await expect(page.getByRole("link", { name: "New task" })).toBeVisible();
+  await pressNewTask(app);
+  await expect(heading(page)).toBeVisible();
+}
+
+export async function addRepository(
+  app: ElectronApplication,
+  page: Page,
+  folder: string,
+): Promise<void> {
+  await pickFolderWith(app, folder);
+  const repository = page.getByRole("button", { name: /^Repository: / });
+  await repository.click();
+  await page.getByRole("menuitem", { name: "Add a repository…" }).click();
+  await expect(repository).toBeFocused();
+}
+
+export async function addGitRepository(
+  app: ElectronApplication,
+  page: Page,
+  folder: string,
+): Promise<void> {
+  await addRepository(app, page, folder);
+  await expect(
+    page.getByRole("button", { name: `Repository: ${basename(folder)}` }),
+  ).toBeVisible();
+}
+
+async function expectComposerGone(page: Page): Promise<void> {
+  await expect(prompt(page)).toHaveCount(0);
+}
+
+export async function submitSession(
+  page: Page,
+  text: string,
+): Promise<SubmittedTask> {
+  await prompt(page).fill(text);
+  await page.keyboard.press("Meta+Enter");
+  await expect(page).toHaveURL(SESSION_URL);
+  await expectComposerGone(page);
+  const [, taskId = "", sessionId = ""] = SESSION_URL.exec(page.url()) ?? [];
+  return { taskId, sessionId };
+}
+
+export async function openTaskWork(page: Page, taskId: string): Promise<void> {
+  await page.evaluate((path) => {
+    const state: unknown = window.history.state;
+    const index = Number(Reflect.get(Object(state), "__TSR_index") ?? 0) + 1;
+    const key = Math.random().toString(36).slice(2);
+    window.history.pushState(
+      { __TSR_index: index, key, __TSR_key: key },
+      "",
+      path,
+    );
+    window.dispatchEvent(
+      new PopStateEvent("popstate", { state: window.history.state }),
+    );
+  }, `/tasks/${taskId}/work`);
+  await expect(page).toHaveURL(new RegExp(`/tasks/${taskId}/work$`, "u"));
+}
+
+export async function submitTask(page: Page, text: string): Promise<string> {
+  const { taskId } = await submitSession(page, text);
+  await openTaskWork(page, taskId);
+  return taskId;
+}
+
+export async function scanBothThemes(page: Page): Promise<void> {
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator("html.dark")).toHaveCount(
+      scheme === "dark" ? 1 : 0,
+    );
+    await expectNoAccessibilityViolations(page, { electron: true });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+}

@@ -1,0 +1,308 @@
+import {
+  type ElectronApplication,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+
+import { cleanCreatedTasks, createTask } from "./created-task.js";
+import { PACKAGED_TAG, withApp } from "./launch-app.js";
+import { fakeClaude, heading, scanBothThemes } from "./new-task-screen.js";
+import {
+  foundFiles,
+  openAddFile,
+  reader,
+  searchFiles,
+  tab,
+  taskDocumentRow,
+  taskPanel,
+  writeTaskDocument,
+  writeWorktreeFile,
+} from "./reader-screen.js";
+
+const WINDOW = { width: 1440, height: 900 };
+
+const EDITOR = { name: "Harmless", line: "true {path}" };
+
+const PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
+]);
+
+const ROUTER = Array.from(
+  { length: 40 },
+  (_, index) => `export const line${index + 1} = ${index + 1};`,
+).join("\n");
+
+const PLAN = `# The plan
+
+The limit lives in \`src/api/router.ts:12-30\`, and \`src/api/gone.ts:3\` was removed.
+`;
+
+const GUIDE = "# Guide\n\nHow the worktree is laid out.\n";
+
+test.afterEach(() => {
+  cleanCreatedTasks();
+});
+
+async function sized(page: Page): Promise<void> {
+  await page.setViewportSize(WINDOW);
+}
+
+function search(page: Page): Record<string, string> {
+  return Object.fromEntries(new URL(page.url()).searchParams);
+}
+
+async function pressSettings(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    contents?.sendInputEvent({
+      type: "keyDown",
+      keyCode: ",",
+      modifiers: ["meta"],
+    });
+    contents?.sendInputEvent({
+      type: "keyUp",
+      keyCode: ",",
+      modifiers: ["meta"],
+    });
+  });
+}
+
+async function makeHarmlessEditorTheDefault(
+  app: ElectronApplication,
+  page: Page,
+): Promise<void> {
+  await expect(heading(page)).toBeVisible();
+  await expect(async () => {
+    await pressSettings(app);
+    await expect(page).toHaveURL(/settings\//, { timeout: 1000 });
+  }).toPass();
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("link", { name: "Default editor" })
+    .click();
+  const list = page.getByRole("list", { name: "Open in" });
+  await expect(list.getByRole("listitem").first()).toBeVisible();
+  await page.getByRole("button", { name: "Add a custom command" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(EDITOR.name);
+  await page.getByLabel("Command", { exact: true }).fill(EDITOR.line);
+  await page.getByLabel("Command", { exact: true }).press("Enter");
+  const handle = page.getByRole("button", {
+    name: `Move ${EDITOR.name}`,
+    exact: true,
+  });
+  await expect(handle).toBeVisible();
+  await handle.focus();
+  const moves = list.getByRole("button", { name: /^Move / });
+  const count = await moves.count();
+  for (let step = 0; step < count; step += 1) {
+    await page.keyboard.press("ArrowUp");
+  }
+  await expect(moves.first()).toHaveAccessibleName(`Move ${EDITOR.name}`);
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/settings\//);
+}
+
+test("the + finds a file of the worktree by a fuzzy name with the arrows and Enter, and a .ts opens read only", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await sized(page);
+      const { worktree, taskFolder } = await createTask(
+        app,
+        page,
+        "Find a file",
+      );
+      writeWorktreeFile(worktree, "src/api/rate-limit.ts", ROUTER);
+      writeWorktreeFile(worktree, "src/api/router.ts", ROUTER);
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      await taskDocumentRow(page, "plan.md").getByRole("link").click();
+      await expect(reader(page, "plan.md")).toBeVisible();
+
+      const popover = await openAddFile(page);
+      await searchFiles(popover).fill("rtlim");
+      const found = foundFiles(popover);
+      await expect(found.getByRole("option").first()).toContainText(
+        "rate-limit.ts",
+      );
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowUp");
+      await expect(found.getByRole("option").first()).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await page.keyboard.press("Enter");
+
+      await expect(popover).toBeHidden();
+      await expect(tab(page, "rate-limit.ts")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(reader(page, "rate-limit.ts, source")).toContainText(
+        "export const line1 = 1;",
+      );
+      await expect(
+        taskPanel(page).getByText("In the worktree · Read only"),
+      ).toBeVisible();
+      expect(search(page)).toMatchObject({ doc: "src/api/rate-limit.ts" });
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("a .png goes to the default editor with a toast, and opens no tab", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await sized(page);
+      await makeHarmlessEditorTheDefault(app, page);
+      const { worktree } = await createTask(app, page, "Open a picture");
+      writeWorktreeFile(worktree, "src/ui/logo.png", PNG);
+      await expect(taskPanel(page).getByText(/No documents yet/)).toBeVisible();
+
+      await searchFiles(taskPanel(page)).fill("logo");
+      const option = foundFiles(taskPanel(page)).getByRole("option", {
+        name: /logo\.png/,
+      });
+      await expect(option).toContainText(`Opens in ${EDITOR.name}`);
+      await searchFiles(taskPanel(page)).press("Enter");
+
+      await expect(
+        page
+          .getByRole("region", { name: /Notifications/ })
+          .getByRole("listitem")
+          .filter({ hasText: `Opened logo.png in ${EDITOR.name}` }),
+      ).toBeVisible();
+      expect(search(page)).not.toHaveProperty("doc");
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("a path:12-30 link opens the file in a tab on lines 12 to 30, and a missing path stays code", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await sized(page);
+      const { worktree, taskFolder } = await createTask(
+        app,
+        page,
+        "Follow a link",
+      );
+      writeWorktreeFile(worktree, "src/api/router.ts", ROUTER);
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      await taskDocumentRow(page, "plan.md").getByRole("link").click();
+      const plan = reader(page, "plan.md");
+
+      await plan.getByRole("link", { name: "src/api/router.ts:12-30" }).click();
+
+      await expect(tab(page, "router.ts")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(taskPanel(page).getByText("Lines 12–30")).toBeVisible();
+      expect(search(page)).toMatchObject({
+        doc: "src/api/router.ts",
+        lines: "12-30",
+      });
+      await tab(page, "plan.md").click();
+      await expect(plan.getByText("src/api/gone.ts:3")).toBeVisible();
+      await expect(
+        plan.getByRole("link", { name: "src/api/gone.ts:3" }),
+      ).toHaveCount(0);
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test(
+  "a .md of the worktree found by the search opens rendered, in the worktree, and the search passes axe in both themes",
+  { tag: PACKAGED_TAG },
+  async () => {
+    await withApp(
+      test.info().outputPath("user-data"),
+      async (app) => {
+        const page = await app.firstWindow();
+        await sized(page);
+        const { worktree } = await createTask(app, page, "Read the guide");
+        writeWorktreeFile(worktree, "docs/guide.md", GUIDE);
+        await expect(
+          taskPanel(page).getByText(/No documents yet/),
+        ).toBeVisible();
+        await expect(
+          taskPanel(page).getByText(/Type to search the \d+ files/),
+        ).toBeVisible();
+
+        await searchFiles(taskPanel(page)).fill("gide");
+        await expect(
+          foundFiles(taskPanel(page)).getByRole("option", {
+            name: "guide.md docs",
+            exact: true,
+          }),
+        ).toHaveAttribute("aria-selected", "true");
+        await scanBothThemes(page);
+        await searchFiles(taskPanel(page)).press("Enter");
+
+        await expect(
+          reader(page, "guide.md").getByRole("heading", { name: "Guide" }),
+        ).toBeVisible();
+        await expect(
+          taskPanel(page).getByText("In the worktree", { exact: true }),
+        ).toBeVisible();
+        await openAddFile(page);
+        await scanBothThemes(page);
+      },
+      { env: fakeClaude() },
+    );
+  },
+);
+
+test("the + fits a short list under its button, stops at its cap with the list scrolling inside, and keeps its top while searching", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await sized(page);
+      const { taskFolder } = await createTask(app, page, "Size the files");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      await taskDocumentRow(page, "plan.md").getByRole("link").click();
+      await expect(reader(page, "plan.md")).toBeVisible();
+      const button = taskPanel(page).getByRole("button", {
+        name: "Open a file",
+      });
+
+      const short = await openAddFile(page);
+      const below = (await button.boundingBox())?.y ?? 0;
+      const fitted = await short.boundingBox();
+      expect(fitted?.height).toBeLessThan(300);
+      expect(fitted?.y).toBeGreaterThan(below);
+      await searchFiles(short).fill("no such file anywhere");
+      await expect(short.getByText(/^No file name matches/u)).toBeVisible();
+      expect((await short.boundingBox())?.y).toBe(fitted?.y);
+      await page.keyboard.press("Escape");
+      await expect(short).toBeHidden();
+
+      for (let index = 1; index <= 40; index += 1) {
+        writeTaskDocument(taskFolder, `note-${String(index)}.md`, "# Note\n");
+      }
+      const long = await openAddFile(page);
+      await expect
+        .poll(async () => (await long.boundingBox())?.height)
+        .toBe(440);
+      expect((await long.boundingBox())?.y).toBe(fitted?.y);
+      const scrolls = await long
+        .getByRole("list", { name: "Artifacts" })
+        .evaluate((list) => {
+          const scroller = list.parentElement;
+          return (
+            scroller !== null && scroller.scrollHeight > scroller.clientHeight
+          );
+        });
+      expect(scrolls).toBe(true);
+    },
+    { env: fakeClaude() },
+  );
+});

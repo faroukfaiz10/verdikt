@@ -1,0 +1,669 @@
+import { rmSync } from "node:fs";
+
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+import { prepareTestHome } from "../../../scripts/test-env/isolated-env.mts";
+import {
+  askToDeleteComment,
+  rowsPlacedBelow,
+  selectedText,
+  sizeWindowKeepingDeviceScale,
+} from "./comments-screen.js";
+import { cleanCreatedTasks, createTask } from "./created-task.js";
+import { withApp } from "./launch-app.js";
+import { fakeClaude, openTaskWork } from "./new-task-screen.js";
+import {
+  commentComposer,
+  commentThread,
+  highlightedPassages,
+  openAddFile,
+  reader,
+  scrollReader,
+  selectionBubble,
+  selectPassage,
+  tab,
+  taskDocumentRow,
+  textEnd,
+  writeTaskDocument,
+} from "./reader-screen.js";
+import {
+  startRecordingRenders,
+  stopRecordingRenders,
+  waitForRendersToSettle,
+  windowRecordingRenders,
+} from "./render-budget.js";
+
+const WINDOW = { width: 1440, height: 900 };
+const PLAN = [
+  "# The plan",
+  "",
+  "We throttle every token by key.",
+  "",
+  "The second paragraph keeps going.",
+  "",
+].join("\n");
+const TWICE = [
+  "# Keys",
+  "",
+  "Throttle by the key of the caller.",
+  "",
+  "Rotate the key every month.",
+  "",
+].join("\n");
+
+const LONG = [
+  "# The long plan",
+  "",
+  "We throttle every token by key.",
+  "",
+  ...Array.from({ length: 300 }, (_, index) => [
+    `Paragraph ${index} goes on about limits.`,
+    "",
+  ]).flat(),
+].join("\n");
+
+test.afterEach(() => {
+  cleanCreatedTasks();
+});
+
+async function openDocument(page: Page, name: string): Promise<Locator> {
+  await taskDocumentRow(page, name).getByRole("link").click();
+  const shown = reader(page, name);
+  await expect(shown.locator("[data-block] h1")).toBeVisible();
+  return shown;
+}
+
+async function addDocument(page: Page, name: string): Promise<void> {
+  const popover = await openAddFile(page);
+  await popover
+    .getByRole("list", { name: "Artifacts" })
+    .getByRole("link", { name })
+    .click();
+  await expect(reader(page, name).locator("[data-block] h1")).toBeVisible();
+}
+
+async function bubbleGap(page: Page): Promise<number> {
+  const bubble = await selectionBubble(page).boundingBox();
+  if (bubble === null) return -1;
+  const selectionTop = await page.evaluate(
+    () => document.getSelection()?.getRangeAt(0).getClientRects()[0]?.top ?? 0,
+  );
+  return selectionTop - (bubble.y + bubble.height);
+}
+
+function paragraph(shown: Locator, text: string): Locator {
+  return shown.locator("[data-block]").filter({ hasText: text });
+}
+
+async function comment(
+  page: Page,
+  {
+    scope,
+    from,
+    to,
+    body,
+  }: { scope: Locator; from: string; to: string; body: string },
+): Promise<void> {
+  await selectPassage(page, { scope, from, to });
+  await selectionBubble(page).click();
+  const composer = commentComposer(page);
+  await expect(
+    composer.getByRole("textbox", { name: "Comment" }),
+  ).toBeFocused();
+  await page.keyboard.type(body);
+  await page.keyboard.press("Meta+Enter");
+  await expect(composer).toBeHidden();
+}
+
+test("selecting a passage, Comment and a reply create a highlighted thread, and a selection over two paragraphs keeps the first", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Comment the plan");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      const first = paragraph(shown, "We throttle");
+
+      await selectPassage(page, {
+        scope: first,
+        from: "throttle",
+        to: "token",
+      });
+      await expect(selectionBubble(page)).toBeVisible();
+      await selectionBubble(page).click();
+      const composer = commentComposer(page);
+      await expect(composer).toContainText("throttle every token");
+      await expect(
+        composer.getByRole("textbox", { name: "Comment" }),
+      ).toBeFocused();
+      await page.keyboard.type("Which key?");
+      await page.keyboard.press("Meta+Enter");
+
+      const thread = commentThread(page, "throttle every token");
+      await expect(composer).toBeHidden();
+      await expect(thread).toContainText("Which key?");
+      await thread.getByRole("textbox", { name: "Reply" }).fill("The API key.");
+      await thread.getByRole("textbox", { name: "Reply" }).press("Meta+Enter");
+      await expect(thread).toContainText("The API key.");
+      const counter = first.getByRole("button", {
+        name: "1 comment on this passage",
+      });
+      await expect(counter).toBeVisible();
+      const box = await counter.boundingBox();
+      const end = await textEnd(first);
+      expect(box?.x).toBeGreaterThanOrEqual(end.right - 1);
+      expect(box?.y).toBeLessThan(end.bottom);
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(end.top);
+      await expect
+        .poll(async () =>
+          (await highlightedPassages(page)).some(
+            ({ text, block }) =>
+              text === "throttle every token" && block.includes("We throttle"),
+          ),
+        )
+        .toBe(true);
+
+      await comment(page, {
+        scope: shown,
+        from: "by key",
+        to: "second",
+        body: "Per key or per user?",
+      });
+
+      await expect(commentThread(page, "by key.")).toContainText(
+        "Per key or per user?",
+      );
+      await expect(
+        first.getByRole("button", { name: "2 comments on this passage" }),
+      ).toBeVisible();
+      await expect(
+        paragraph(shown, "The second paragraph").getByRole("button", {
+          name: /on this passage/u,
+        }),
+      ).toHaveCount(0);
+      await expect
+        .poll(async () =>
+          (await highlightedPassages(page))
+            .filter(({ text }) => text !== "throttle every token")
+            .map(({ text, block }) => ({
+              text,
+              first: block.includes("We throttle"),
+            })),
+        )
+        .toEqual([{ text: "by key.", first: true }]);
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("a draft keeps its text when its passage scrolls away and back, and across a switch to another tab", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Draft a comment");
+      writeTaskDocument(taskFolder, "long.md", LONG);
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "long.md");
+      await selectPassage(page, {
+        scope: paragraph(shown, "We throttle"),
+        from: "throttle",
+        to: "token",
+      });
+      await selectionBubble(page).click();
+      const field = commentComposer(page).getByRole("textbox", {
+        name: "Comment",
+      });
+      await expect(field).toBeFocused();
+      await page.keyboard.type("Which key?");
+
+      await scrollReader(shown, "bottom");
+      await expect(commentComposer(page)).toBeHidden();
+      await scrollReader(shown, "top");
+
+      await expect(field).toHaveValue("Which key?");
+
+      await addDocument(page, "plan.md");
+      await expect(commentComposer(page)).toBeHidden();
+      await tab(page, "long.md").click();
+
+      await expect(field).toHaveValue("Which key?");
+      await expect(commentComposer(page)).toContainText("throttle every token");
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("a short quote present twice anchors to the one selected, by its context", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Comment the keys");
+      writeTaskDocument(taskFolder, "keys.md", TWICE);
+      const shown = await openDocument(page, "keys.md");
+
+      await comment(page, {
+        scope: paragraph(shown, "Rotate"),
+        from: "the key",
+        to: "the key",
+        body: "Which one?",
+      });
+      await expect(commentThread(page, "the key")).toContainText("Which one?");
+
+      await page.reload();
+      const again = reader(page, "keys.md");
+      await expect(again.locator("[data-block] h1")).toBeVisible();
+      await expect(
+        paragraph(again, "Rotate").getByRole("button", {
+          name: "1 comment on this passage",
+        }),
+      ).toBeVisible();
+      await expect(
+        paragraph(again, "Throttle").getByRole("button", {
+          name: /on this passage/u,
+        }),
+      ).toHaveCount(0);
+      const passages = await highlightedPassages(page);
+      expect(passages).toHaveLength(1);
+      expect(passages[0]?.text).toBe("the key");
+      expect(passages[0]?.block).toContain("Rotate");
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("typing in the composer re-renders only the composer", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await windowRecordingRenders(app);
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Type a comment");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      await selectPassage(page, {
+        scope: paragraph(shown, "We throttle"),
+        from: "throttle",
+        to: "token",
+      });
+      await selectionBubble(page).click();
+      const composer = commentComposer(page);
+      await expect(
+        composer.getByRole("textbox", { name: "Comment" }),
+      ).toBeFocused();
+      await waitForRendersToSettle(page);
+
+      await startRecordingRenders(page);
+      await page.keyboard.type("Which key do we throttle by?");
+      await expect(
+        composer.getByRole("textbox", { name: "Comment" }),
+      ).toHaveValue("Which key do we throttle by?");
+      const renders = await stopRecordingRenders(page, [composer]);
+
+      expect(renders.count).toBeGreaterThan(0);
+      expect(renders.outside).toEqual([]);
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("with no server, a thread made from a selection survives a relaunch", async () => {
+  const userData = test.info().outputPath("user-data");
+  const testHome = prepareTestHome();
+  try {
+    const taskId = await withApp(
+      userData,
+      async (app) => {
+        const page = await app.firstWindow();
+        await page.setViewportSize(WINDOW);
+        const created = await createTask(app, page, "Keep the comment");
+        writeTaskDocument(created.taskFolder, "plan.md", PLAN);
+        const shown = await openDocument(page, "plan.md");
+        await comment(page, {
+          scope: paragraph(shown, "We throttle"),
+          from: "throttle",
+          to: "token",
+          body: "Which key?",
+        });
+        await expect(commentThread(page, "throttle every token")).toBeVisible();
+        return created.taskId;
+      },
+      { env: fakeClaude(), home: testHome },
+    );
+
+    await withApp(
+      userData,
+      async (app) => {
+        const page = await app.firstWindow();
+        await page.setViewportSize(WINDOW);
+        await expect(
+          page.getByRole("link", { name: "New task" }),
+        ).toBeVisible();
+        await openTaskWork(page, taskId);
+        const shown = await openDocument(page, "plan.md");
+
+        const counter = paragraph(shown, "We throttle").getByRole("button", {
+          name: "1 comment on this passage",
+        });
+        await expect(counter).toBeVisible();
+        await counter.click();
+        await expect(commentThread(page, "throttle every token")).toContainText(
+          "Which key?",
+        );
+        await expect
+          .poll(async () =>
+            (await highlightedPassages(page)).map(({ text }) => text),
+          )
+          .toEqual(["throttle every token"]);
+      },
+      { env: fakeClaude(), home: testHome },
+    );
+  } finally {
+    rmSync(testHome.home, { recursive: true, force: true });
+  }
+});
+
+test("Resolve hides the thread, its highlight and its counter, and Undo brings them back", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Resolve a comment");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      const first = paragraph(shown, "We throttle");
+      await comment(page, {
+        scope: first,
+        from: "throttle",
+        to: "token",
+        body: "Which key?",
+      });
+      const thread = commentThread(page, "throttle every token");
+      const counter = first.getByRole("button", {
+        name: "1 comment on this passage",
+      });
+      await expect(counter).toBeVisible();
+
+      await thread.getByRole("button", { name: "Resolve" }).click();
+
+      await expect(thread).toBeHidden();
+      await expect(counter).toBeHidden();
+      await expect.poll(() => highlightedPassages(page)).toEqual([]);
+      const resolved = page.getByText("Thread resolved");
+      await expect(resolved).toBeVisible();
+
+      await page.getByRole("button", { name: "Undo" }).click();
+
+      await expect(counter).toBeVisible();
+      await expect
+        .poll(async () =>
+          (await highlightedPassages(page)).map(({ text }) => text),
+        )
+        .toEqual(["throttle every token"]);
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("Delete asks for a confirmation, and Cancel or Escape keeps the comment with no notice", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Keep a comment");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      await comment(page, {
+        scope: paragraph(shown, "We throttle"),
+        from: "throttle",
+        to: "token",
+        body: "Which key?",
+      });
+      const thread = commentThread(page, "throttle every token");
+      const actions = thread.getByRole("button", { name: "Comment actions" });
+
+      const dialog = await askToDeleteComment(page, { thread, index: 0 });
+      await expect(dialog).toContainText(
+        "It is the last comment of its thread, so the thread goes too.",
+      );
+      await expect(
+        dialog.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+
+      await expect(dialog).toBeHidden();
+      await expect(actions).toBeFocused();
+      await expect(thread).toContainText("Which key?");
+
+      await askToDeleteComment(page, { thread, index: 0 });
+      await page.keyboard.press("Escape");
+
+      await expect(dialog).toBeHidden();
+      await expect(thread).toContainText("Which key?");
+      await expect(page.getByText("Comment deleted")).toHaveCount(0);
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("Delete in the confirmation, or ⌘↵, deletes the comment, and the last one takes its thread along", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Delete comments");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      const first = paragraph(shown, "We throttle");
+      await comment(page, {
+        scope: first,
+        from: "throttle",
+        to: "token",
+        body: "Which key?",
+      });
+      const thread = commentThread(page, "throttle every token");
+      const reply = thread.getByRole("textbox", { name: "Reply" });
+      await reply.fill("The API key.");
+      await reply.press("Meta+Enter");
+      await expect(thread).toContainText("The API key.");
+
+      const dialog = await askToDeleteComment(page, { thread, index: 1 });
+      await expect(dialog).toContainText("The rest of the thread stays.");
+      await dialog.getByRole("button", { name: /^Delete/u }).click();
+
+      await expect(dialog).toBeHidden();
+      await expect(thread).not.toContainText("The API key.");
+      await expect(thread).toContainText("Which key?");
+      await expect(reply).toBeFocused();
+      await expect(page.getByText("Comment deleted")).toBeVisible();
+
+      await askToDeleteComment(page, { thread, index: 0 });
+      await page.keyboard.press("Meta+Enter");
+
+      await expect(dialog).toBeHidden();
+      await expect(thread).toBeHidden();
+      await expect(
+        first.getByRole("button", { name: /on this passage/u }),
+      ).toHaveCount(0);
+      await expect.poll(() => highlightedPassages(page)).toEqual([]);
+      await expect(shown).toBeFocused();
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("a thread whose passage was rewritten moves, struck, to Outdated at the end of the document", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await page.setViewportSize(WINDOW);
+      const { taskFolder } = await createTask(app, page, "Rewrite the plan");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      await comment(page, {
+        scope: paragraph(shown, "We throttle"),
+        from: "throttle",
+        to: "token",
+        body: "Which key?",
+      });
+      await expect(commentThread(page, "throttle every token")).toBeVisible();
+
+      writeTaskDocument(
+        taskFolder,
+        "plan.md",
+        PLAN.replace("We throttle every token by key.", "We cap each caller."),
+      );
+
+      const outdated = page.getByRole("region", { name: "Outdated comments" });
+      await expect(outdated).toBeVisible();
+      await expect(outdated).toContainText("Outdated");
+      await expect(outdated).toContainText("1");
+      const card = outdated.getByRole("article", {
+        name: 'Comment thread on "throttle every token"',
+      });
+      await expect(card).toContainText("The quoted text changed");
+      await expect(card.getByText("throttle every token")).toHaveCSS(
+        "text-decoration-line",
+        "line-through",
+      );
+      const last = shown.locator("[data-block]").last();
+      const lastBox = await last.boundingBox();
+      const sectionBox = await outdated.boundingBox();
+      expect(sectionBox?.y ?? 0).toBeGreaterThan(lastBox?.y ?? 0);
+      await expect(
+        shown.getByRole("button", { name: /on this passage/u }),
+      ).toHaveCount(0);
+      await expect.poll(() => highlightedPassages(page)).toEqual([]);
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("after a reply, the passages below the open thread move down before the next paint, so a selection made at once gets the passage aimed at", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      const { taskFolder } = await createTask(app, page, "Reply then select");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      await comment(page, {
+        scope: paragraph(shown, "We throttle"),
+        from: "throttle",
+        to: "token",
+        body: "Which key?",
+      });
+      const thread = commentThread(page, "throttle every token");
+      await expect(thread).toContainText("Which key?");
+      await expect
+        .poll(() =>
+          thread.evaluate((card) => card.closest("[data-index]") !== null),
+        )
+        .toBe(true);
+      await thread.evaluate((card) => {
+        const row = card.closest<HTMLElement>("[data-index]");
+        if (row === null) throw new Error("the thread is not in a row");
+        const overlaps: number[] = [];
+        const watch = new ResizeObserver(() => {
+          const next = row.parentElement?.querySelector(
+            `[data-index="${Number(row.dataset.index) + 1}"]`,
+          );
+          if (next === null || next === undefined) return;
+          overlaps.push(
+            row.getBoundingClientRect().bottom -
+              next.getBoundingClientRect().top,
+          );
+        });
+        watch.observe(row);
+        Object.assign(globalThis, { rowOverlaps: overlaps });
+      });
+
+      const reply = thread.getByRole("textbox", { name: "Reply" });
+      await reply.fill("The API key, and the second one.");
+      await reply.press("Meta+Enter");
+      await expect(thread).toContainText("The API key, and the second one.");
+
+      const overlaps = await page.evaluate(
+        () => (globalThis as unknown as { rowOverlaps: number[] }).rowOverlaps,
+      );
+      expect(overlaps.length).toBeGreaterThan(0);
+      expect(Math.max(...overlaps)).toBeLessThanOrEqual(1);
+      await selectPassage(page, {
+        scope: paragraph(shown, "The second paragraph"),
+        from: "second",
+        to: "keeps",
+      });
+      await selectionBubble(page).click();
+      await expect(commentComposer(page)).toContainText(
+        "second paragraph keeps",
+      );
+    },
+    { env: fakeClaude() },
+  );
+});
+
+test("dragging over words below an open thread, right after a reply or from its focused Reply field, quotes exactly those words", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await app.firstWindow();
+      await sizeWindowKeepingDeviceScale(app, WINDOW);
+      const { taskFolder } = await createTask(app, page, "Reply then drag");
+      writeTaskDocument(taskFolder, "plan.md", PLAN);
+      const shown = await openDocument(page, "plan.md");
+      await comment(page, {
+        scope: paragraph(shown, "We throttle"),
+        from: "throttle",
+        to: "token",
+        body: "Which key?",
+      });
+      const thread = commentThread(page, "throttle every token");
+      const reply = thread.getByRole("textbox", { name: "Reply" });
+      const second = paragraph(shown, "The second paragraph");
+
+      await reply.click();
+      await expect(reply).toBeFocused();
+      await rowsPlacedBelow(thread);
+      await selectPassage(page, {
+        scope: second,
+        from: "paragraph",
+        to: "going",
+      });
+
+      await expect.poll(() => selectedText(page)).toBe("paragraph keeps going");
+
+      await reply.click();
+      await page.keyboard.type("The API key.");
+      await page.keyboard.press("Meta+Enter");
+      await expect(reply).toHaveValue("");
+      await expect(
+        thread.locator("p", { hasText: "The API key." }),
+      ).toHaveCount(1);
+      await expect(reply).toBeFocused();
+      await rowsPlacedBelow(thread);
+
+      await selectPassage(page, { scope: second, from: "second", to: "keeps" });
+
+      await expect
+        .poll(() => selectedText(page))
+        .toBe("second paragraph keeps");
+      await expect(selectionBubble(page)).toBeVisible();
+      await expect.poll(() => bubbleGap(page)).toBeGreaterThanOrEqual(0);
+      expect(await bubbleGap(page)).toBeLessThan(16);
+      await selectionBubble(page).click();
+      await expect(commentComposer(page).locator("p")).toHaveText(
+        "second paragraph keeps",
+      );
+    },
+    { env: fakeClaude() },
+  );
+});

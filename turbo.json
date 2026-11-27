@@ -92,6 +92,21 @@
       "cache": false,
       "passThroughEnv": ["VERDIKT_*", "DOCKER_HOST", "TESTCONTAINERS_*"]
     },
+    "web#perf": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": ["VERDIKT_*", "E2E_PORT"]
+    },
+    "desktop#perf": {
+      "dependsOn": ["^build", "build", "server#build"],
+      "cache": false,
+      "passThroughEnv": [
+        "VERDIKT_*",
+        "E2E_PORT",
+        "DOCKER_HOST",
+        "TESTCONTAINERS_*"
+      ]
+    },
     "test:e2e": {
       "dependsOn": ["build"],
       "cache": false,
@@ -103,7 +118,32 @@
         "E2E_PORT"
       ]
     },
+    "test:e2e:all": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": [
+        "VERDIKT_WEB_PORT",
+        "VERDIKT_WEB_URL",
+        "VERDIKT_USER_DATA_DIR",
+        "VERDIKT_TEST_REAL_AGENT",
+        "E2E_PORT"
+      ]
+    },
     "desktop#test:e2e": {
+      "dependsOn": ["build", "server#build"],
+      "cache": false,
+      "passThroughEnv": [
+        "VERDIKT_WEB_PORT",
+        "VERDIKT_WEB_URL",
+        "VERDIKT_USER_DATA_DIR",
+        "VERDIKT_TEST_REAL_AGENT",
+        "VERDIKT_HOST_BOOT_BUDGET_MS",
+        "E2E_PORT",
+        "DOCKER_HOST",
+        "TESTCONTAINERS_*"
+      ]
+    },
+    "desktop#test:e2e:all": {
       "dependsOn": ["build", "server#build"],
       "cache": false,
       "passThroughEnv": [

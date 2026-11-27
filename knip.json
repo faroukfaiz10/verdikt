@@ -4,9 +4,6 @@
   "rules": {
     "duplicates": "off"
   },
-  "ignoreIssues": {
-    "apps/desktop/scripts/lib/json-fields.ts": ["exports"]
-  },
   "workspaces": {
     ".": {
       "entry": [
@@ -17,8 +14,7 @@
       ],
       "oxlint": {
         "config": ["config/oxlint/*.json"]
-      },
-      "ignoreDependencies": ["@playwright/test"]
+      }
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]
@@ -28,16 +24,14 @@
         "electron-builder.config.cjs",
         "e2e/**/*.spec.ts",
         "scripts/*.ts"
-      ],
-      "ignoreDependencies": ["@testcontainers/postgresql", "@types/pg", "pg"]
+      ]
     },
     "packages/host": {
       "entry": ["scripts/*.ts", "test/*.mts"]
     },
     "apps/web": {
       "entry": ["e2e/**/*.spec.ts", "index.html", "src/components/ui/*.tsx!"],
-      "project": ["**/*.{ts,tsx,css}!", "!e2e/**!", "!vitest.setup.ts!"],
-      "ignoreDependencies": ["@playwright/test"]
+      "project": ["**/*.{ts,tsx,css}!", "!e2e/**!", "!vitest.setup.ts!"]
     }
   }
 }

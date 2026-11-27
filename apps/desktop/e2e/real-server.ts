@@ -45,9 +45,11 @@ export type RealServerOptions = {
   awaitReady?: boolean;
 };
 
-const postgres: { container: Promise<StartedPostgreSqlContainer> | null } = {
-  container: null,
-};
+const EXTERNAL_POSTGRES = "VERDIKT_E2E_POSTGRES_URL";
+
+type Postgres = { uri: string; stop: () => Promise<void> };
+
+const postgres: { server: Promise<Postgres> | null } = { server: null };
 
 let databases = 0;
 
@@ -66,31 +68,43 @@ async function startContainer(): Promise<StartedPostgreSqlContainer> {
     return await new PostgreSqlContainer(POSTGRES_IMAGE).start();
   } catch (error) {
     throw new Error(
-      "The e2e specs against a real server start Postgres through Testcontainers, so they need a running Docker daemon.",
+      `The e2e specs against a real server start Postgres through Testcontainers, so they need a running Docker daemon, or ${EXTERNAL_POSTGRES} set to the URL of a Postgres they may create databases on.`,
       { cause: error },
     );
   }
+}
+
+async function startPostgres(): Promise<Postgres> {
+  const external = process.env[EXTERNAL_POSTGRES] ?? "";
+  if (external !== "") return { uri: external, stop: async () => {} };
+  const container = await startContainer();
+  return {
+    uri: container.getConnectionUri(),
+    stop: async () => {
+      await container.stop();
+    },
+  };
 }
 
 export function useRealPostgres(): void {
   test.beforeAll(async () => {
     test.setTimeout(CONTAINER_START_MS);
     assertBuilt();
-    postgres.container = startContainer();
-    await postgres.container;
+    postgres.server = startPostgres();
+    await postgres.server;
   });
   test.afterAll(async () => {
-    const container = postgres.container;
-    postgres.container = null;
-    await (await container)?.stop();
+    const server = postgres.server;
+    postgres.server = null;
+    await (await server)?.stop();
   });
 }
 
-function containerOf(): Promise<StartedPostgreSqlContainer> {
-  if (postgres.container === null) {
+function postgresOf(): Promise<Postgres> {
+  if (postgres.server === null) {
     throw new Error("call useRealPostgres() at the top of the spec file");
   }
-  return postgres.container;
+  return postgres.server;
 }
 
 async function query<Row>(
@@ -108,11 +122,12 @@ async function query<Row>(
 }
 
 async function freshDatabase(): Promise<string> {
-  const container = await containerOf();
+  const { uri } = await postgresOf();
   databases += 1;
   const name = `verdikt_${String(process.pid)}_${String(databases)}`;
-  await query(container.getConnectionUri(), `create database ${name}`);
-  const url = new URL(container.getConnectionUri());
+  await query(uri, `drop database if exists ${name} with (force)`);
+  await query(uri, `create database ${name}`);
+  const url = new URL(uri);
   url.pathname = `/${name}`;
   return url.toString();
 }

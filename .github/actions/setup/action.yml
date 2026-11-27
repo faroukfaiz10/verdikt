@@ -1,0 +1,26 @@
+name: Set up the workspace
+description: >
+  Installs pnpm and the Node.js that package.json pins (packageManager and
+  devEngines.runtime), installs the dependencies from the lockfile with the pnpm
+  store cached, and restores turbo's local cache for this job.
+
+inputs:
+  turbo-cache:
+    description: Name of this job's turbo cache, so that jobs running different tasks keep apart.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install pnpm, Node.js and the dependencies
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+      with:
+        cache: true
+        require-lockfile: true
+
+    - name: Restore turbo's cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .turbo/cache
+        key: turbo-${{ runner.os }}-${{ inputs.turbo-cache }}-${{ github.sha }}
+        restore-keys: turbo-${{ runner.os }}-${{ inputs.turbo-cache }}-

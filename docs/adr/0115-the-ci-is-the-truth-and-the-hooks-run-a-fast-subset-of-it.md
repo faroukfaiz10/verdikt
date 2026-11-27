@@ -12,6 +12,6 @@ A contributor must get the same verdict on their machine as in the CI, without i
 
 **Retries only in the CI.** The CI retries a failed end-to-end test twice and reports it as flaky; a local run never retries, so a flake shows up where it is written.
 
-**The CI runs on macOS.** The end-to-end tests drive the desktop app with the keys and folders of macOS, and the standard macOS runners cost nothing for a public repository. Linux comes with the app's own Linux support.
+**The CI runs on macOS.** The end-to-end tests drive the desktop app with the keys and folders of macOS, and the standard macOS runners cost nothing for a public repository. The tests that need Docker run on Linux, which the macOS runners lack (ADR-0116); the rest of Linux comes with the app's own Linux support.
 
 Rejected: running every end-to-end test before each push, which took 45 minutes and failed on load; a pre-push hook without the unit tests, which let a red test reach the CI; and an agent tool to install the hooks, which a contributor without that tool would not have.

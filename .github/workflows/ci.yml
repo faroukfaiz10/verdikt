@@ -1,0 +1,275 @@
+# The CI is the truth (ADR-0115): it runs the commands a contributor runs, and
+# blocks a pull request through the `ci-ok` job. Every job runs only once the
+# repository is public, or when started by hand (ADR-0116); docs/agents/testing.md
+# says how to turn it on and what it needs.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint and typecheck
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      VERDIKT_PERSONAL_INFO: ${{ secrets.VERDIKT_PERSONAL_INFO }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: lint
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+  unit:
+    name: unit tests
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      VERDIKT_TEST_MAX_WORKERS: "100%"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: unit
+      - run: pnpm test
+
+  integration:
+    name: integration tests
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      server-perf: ${{ steps.server-perf.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: integration
+      - run: pnpm test:integration
+      - run: pnpm test:compose
+      - name: Time the built server's boot (never blocks)
+        id: server-perf
+        continue-on-error: true
+        run: pnpm exec turbo run perf --filter=server
+
+  e2e:
+    name: end-to-end core
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: e2e
+      - uses: ./.github/actions/postgres
+      - name: Restore Playwright's browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm exec playwright install chromium
+      - run: pnpm test:e2e
+      - name: Keep what the failed tests left
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results
+          path: |
+            apps/desktop/test-results/
+            apps/web/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  perf:
+    name: performance and size
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      perf: ${{ steps.perf.outcome }}
+      size: ${{ steps.size.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: perf
+      - uses: ./.github/actions/postgres
+      - name: Restore Playwright's browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm exec playwright install chromium
+      - name: Time budgets, apart from the server's (never blocks)
+        id: perf
+        continue-on-error: true
+        run: pnpm exec turbo run perf --continue --concurrency=1 --filter=!server
+      - name: Measure the web app's initial bundle (never blocks)
+        id: size
+        continue-on-error: true
+        run: |
+          pnpm exec turbo run build --filter=web
+          mkdir -p "$RUNNER_TEMP/size"
+          pnpm --silent --filter web exec size-limit --json > "$RUNNER_TEMP/size/size.json" || true
+          jq -e 'type == "array" and length > 0' "$RUNNER_TEMP/size/size.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.size.outcome == 'success' }}
+        with:
+          name: size
+          path: ${{ runner.temp }}/size/size.json
+          retention-days: 14
+
+  perf-report:
+    name: performance report
+    needs: [integration, perf]
+    if: ${{ always() && (!github.event.repository.private || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: size
+          path: size
+      - name: Read the last figures recorded on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/perf/data.js?ref=gh-pages" > data.js 2> /dev/null; then
+            sed 's/^window.BENCHMARK_DATA = //' data.js | jq '.entries.Verdikt[-1].benches // []' > baseline.json
+          else
+            echo '[]' > baseline.json
+          fi
+      - name: Write the report
+        env:
+          PERF: ${{ needs.perf.outputs.perf }}
+          SIZE: ${{ needs.perf.outputs.size }}
+          SERVER_PERF: ${{ needs.integration.outputs.server-perf }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          verdict() {
+            case "$1" in
+              success) echo "within budget" ;;
+              failure) echo "over budget or failed, see the run" ;;
+              *) echo "not run" ;;
+            esac
+          }
+          mkdir -p report
+          if [ -s size/size.json ]; then
+            jq '[.[] | {name: "\(.name) (gzip)", unit: "bytes", value: .size}]' size/size.json > benchmark.json
+          else
+            echo '[]' > benchmark.json
+          fi
+          {
+            echo '<!-- verdikt-perf -->'
+            echo '### Performance and size'
+            echo
+            echo "Measured on ${HEAD_SHA}, never blocking. [The run]($RUN_URL)."
+            echo
+            if [ "$(jq length benchmark.json)" -gt 0 ]; then
+              echo '| Measure | This change | `main` | Change |'
+              echo '| --- | ---: | ---: | ---: |'
+              jq -r --slurpfile base baseline.json '
+                def kb: "\((. / 10 | round) / 100) kB";
+                .[] as $now
+                | ($base[0] | map(select(.name == $now.name)) | .[0].value) as $main
+                | "| \($now.name) | \($now.value | kb) | \(if $main then ($main | kb) else "–" end) | \(if $main then "\((($now.value - $main) * 1000 / $main | round) / 10) %" else "–" end) |"
+              ' benchmark.json
+            else
+              echo "Size: $(verdict "$SIZE")."
+            fi
+            echo
+            echo '| Time budgets | Verdict |'
+            echo '| --- | --- |'
+            echo "| \`pnpm perf\`, macOS | $(verdict "$PERF") |"
+            echo "| The built server's boot, Linux | $(verdict "$SERVER_PERF") |"
+          } > report/report.md
+          if [ -n "$PR_NUMBER" ]; then echo "$PR_NUMBER" > report/pr-number; fi
+          cp benchmark.json report/benchmark.json
+          cat report/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-report
+          path: report/
+          retention-days: 14
+
+  perf-record:
+    name: record performance on main
+    needs: [perf-report]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: perf-record
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: perf-report
+          path: report
+      - name: Skip an empty record
+        id: figures
+        run: echo "count=$(jq length report/benchmark.json)" >> "$GITHUB_OUTPUT"
+      - name: Add the figures to the history on gh-pages
+        if: ${{ steps.figures.outputs.count != '0' }}
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Verdikt
+          tool: customSmallerIsBetter
+          output-file-path: report/benchmark.json
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: perf
+          github-token: ${{ github.token }}
+          auto-push: true
+          alert-threshold: "120%"
+          comment-on-alert: false
+          fail-on-alert: false
+
+  ci-ok:
+    name: ci-ok
+    needs: [lint, unit, integration, e2e]
+    if: ${{ always() && (!github.event.repository.private || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every blocking job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

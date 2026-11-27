@@ -1,0 +1,24 @@
+name: Start Postgres on the runner
+description: >
+  The macOS runners have no Docker, so the end-to-end specs against a real
+  server cannot start Postgres through Testcontainers there. This starts the
+  Postgres major the server's image uses, from Homebrew, and points
+  VERDIKT_E2E_POSTGRES_URL at it (apps/desktop/e2e/real-server.ts).
+
+runs:
+  using: composite
+  steps:
+    - name: Install and start Postgres 18
+      shell: bash
+      run: |
+        brew install --quiet postgresql@18
+        prefix="$(brew --prefix postgresql@18)"
+        echo "$prefix/bin" >> "$GITHUB_PATH"
+        brew services start postgresql@18
+        for _ in $(seq 1 30); do
+          "$prefix/bin/pg_isready" --host=127.0.0.1 --quiet && break
+          sleep 1
+        done
+        "$prefix/bin/pg_isready" --host=127.0.0.1
+        "$prefix/bin/createuser" --host=127.0.0.1 --superuser verdikt
+        echo "VERDIKT_E2E_POSTGRES_URL=postgres://verdikt@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"

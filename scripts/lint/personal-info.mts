@@ -10,6 +10,7 @@ const MIN_LENGTH = 3;
 const EXTRA_FILE = ".personal-info.local";
 const EXTRA_VARIABLE = "VERDIKT_PERSONAL_INFO";
 const EXTRA_WHAT = "an entry of your personal list";
+const IN_CI = "CI";
 
 export type Identifier = { value: string; what: string };
 export type Hit = { file: string; line: number; what: string };
@@ -119,7 +120,8 @@ function main(named: readonly string[]): void {
         ? []
         : [{ file, text: buffer.toString("utf8") }];
     });
-  const hits = personalHits(files, [...localIdentifiers(), ...personalList()]);
+  const machine = process.env[IN_CI] === "true" ? [] : localIdentifiers();
+  const hits = personalHits(files, [...machine, ...personalList()]);
   console.log(`${NAME}: ${files.length} file(s) checked`);
   for (const { file, line, what } of hits)
     console.error(`${file}:${line}: holds ${what}`);

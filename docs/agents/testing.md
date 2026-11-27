@@ -6,7 +6,8 @@ The CI is the truth. The git hooks run a fast subset of it, and every command th
 | ---------- | ----------- | -------------------------------------------------------------------------------------------------- |
 | pre-commit | each commit | oxfmt, oxlint and `pnpm lint:personal-info` on the staged files                                    |
 | pre-push   | each push   | `pnpm check`: the whole lint, the typecheck and the unit tests, cached by turbo; no Docker, no e2e |
-| CI on a PR | each push   | `pnpm check:ci`                                                                                    |
+| CI on a PR | each push   | what `pnpm check:ci` runs, plus the end-to-end core; performance and size reported, never blocking |
+| CI on main | each push   | the same, and the performance and size figures recorded in a history                               |
 
 ## Commands
 
@@ -44,6 +45,32 @@ The end-to-end budgets follow the same rule: a desktop spec named `*-budget.spec
 `apps/desktop/playwright.config.ts` names the core journeys in its `core` project; a spec joins it when it covers a journey a release cannot ship without. A failed test is retried twice in the CI and reported as flaky, never on your machine. Each run writes to a folder of its own under `test-results/`, and a failed desktop test carries a screenshot of the window, `main.log`, `host.log` and, when it started one, the server's output. `scripts/dev/playwright-test.mts` refuses to run on a build older than its sources, so a run never tests yesterday's code; through turbo, the build comes first and the check is skipped.
 
 A behaviour test that fails because the machine is loaded is repaired, by waiting on a state instead of a delay, or removed: it is never kept as it is (ADR-0115).
+
+## The CI
+
+`.github/workflows/ci.yml` runs on each push to a pull request and to `main`, the same commands as on your machine (ADR-0115, ADR-0116):
+
+| Job                  | Runner | What runs                                                                                                                                        |
+| -------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| lint and typecheck   | macOS  | `pnpm lint`, `pnpm typecheck`                                                                                                                    |
+| unit tests           | macOS  | `pnpm test`, with `VERDIKT_TEST_MAX_WORKERS=100%`                                                                                                |
+| integration tests    | Linux  | `pnpm test:integration`, `pnpm test:compose`, then the built server's boot budget, which never blocks                                            |
+| end-to-end core      | macOS  | `pnpm test:e2e` against a Homebrew Postgres; a failed test is retried twice, and the results of a failed run are kept as an artifact for 14 days |
+| performance and size | macOS  | `pnpm perf` without the server, and size-limit on the web app's initial bundle; never blocks                                                     |
+| performance report   | Linux  | compares the figures with the last ones of `main` and writes the report; on `main`, the figures join the history on the `gh-pages` branch        |
+| ci-ok                | Linux  | passes when every blocking job passed: the one check a pull request must pass                                                                    |
+
+`.github/workflows/perf-comment.yml` posts the report on the pull request, as one comment each push updates. `pr-title.yml` checks that a pull request's title follows the commit format (`scripts/lint/commit-message.mts`), since the squash commit takes it. `pr-policy.yml` closes a pull request from outside the project that does not close an `accepted` issue, and `triage.yml` acts on the `needs-repro`, `wontfix` and `duplicate` labels and on `/assign`.
+
+The macOS runners have no Docker. The end-to-end specs against a real server reach Postgres through `VERDIKT_E2E_POSTGRES_URL` when it is set, and create their databases on that server; unset, they start Postgres through Testcontainers, as on your machine. The tests that need Docker run on the Linux runner.
+
+Every job runs only once the repository is public, or when started by hand from the Actions tab: making the repository public is the one change that turns the CI on. The CI needs, in the repository's settings:
+
+- the secret `VERDIKT_PERSONAL_INFO`, the comma-separated list `pnpm lint:personal-info` checks; in the CI it skips the runner's own identity and checks that list alone;
+- a `gh-pages` branch, for the history of the figures;
+- a ruleset on `main` that requires the `ci-ok` and `pr-title` checks.
+
+Actions are pinned to a commit, with their version in a comment; each job asks for the least the token can do, and a newer run of the same pull request cancels the one before.
 
 ## Unit specs of the web app
 

@@ -1,0 +1,127 @@
+# Issue triage by label: `needs-repro` asks for steps and closes the issue
+# after 14 days without an answer; `wontfix` and `duplicate` explain and close
+# it as not planned. `/assign` on an `accepted` issue assigns whoever wrote it,
+# unless someone already has it.
+name: Triage
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  label:
+    if: >-
+      ${{ github.event_name == 'issues'
+      && !github.event.repository.private
+      && contains(fromJSON('["needs-repro", "wontfix", "duplicate"]'), github.event.label.name) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.issue.number;
+            const notes = {
+              "needs-repro":
+                "Thank you for the report. We could not reproduce it yet: could you add the exact steps, what you expected and what happened, with your Verdikt and macOS versions? Without an answer within 14 days, this issue will be closed; it can be reopened at any time.",
+              wontfix:
+                "Thank you for taking the time to open this. After looking at it, this is not a change Verdikt will make, so the issue is closed as not planned.",
+              duplicate:
+                "Thank you for the report. It is already tracked in another issue, linked above or below, so this one is closed as not planned. Follow that issue for updates.",
+            };
+            const label = context.payload.label.name;
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body: notes[label],
+            });
+            if (label !== "needs-repro") {
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number,
+                state: "closed",
+                state_reason: "not_planned",
+              });
+            }
+
+  assign:
+    if: >-
+      ${{ github.event_name == 'issue_comment'
+      && !github.event.repository.private
+      && !github.event.issue.pull_request
+      && startsWith(github.event.comment.body, '/assign') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            if (context.payload.comment.body.trim() !== "/assign") return;
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const login = context.payload.comment.user.login;
+            const reply = (body) =>
+              github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body,
+              });
+            if (!issue.labels.some((label) => label.name === "accepted")) {
+              await reply(
+                `@${login}, this issue is not \`accepted\` yet, so it cannot be assigned. A maintainer labels it once the change is agreed.`,
+              );
+              return;
+            }
+            const taken = issue.assignees.filter((user) => user.login !== login);
+            if (taken.length > 0) {
+              await reply(
+                `@${login}, this issue is already assigned to ${taken.map((user) => `@${user.login}`).join(", ")}. Pick another \`accepted\` issue, or ask here whether help is welcome.`,
+              );
+              return;
+            }
+            await github.rest.issues.addAssignees({
+              owner,
+              repo,
+              issue_number: issue.number,
+              assignees: [login],
+            });
+
+  stale-repro:
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Run only once the repository is public
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.visibility.outputs.private == 'false' }}
+        uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-issue-labels: needs-repro
+          days-before-issue-stale: 7
+          days-before-issue-close: 7
+          stale-issue-label: stale
+          stale-issue-message: "This issue still needs steps to reproduce it. Without an answer in 7 days, it will be closed; it can be reopened at any time."
+          close-issue-message: "Closed after 14 days without the steps to reproduce it. Reopen it, or open a new one, when you have them."
+          close-issue-reason: not_planned
+          days-before-pr-stale: -1
+          days-before-pr-close: -1

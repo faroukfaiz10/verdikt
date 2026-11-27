@@ -1,0 +1,65 @@
+# A pull request from outside the project closes an issue the maintainers
+# accepted (`Closes #123`), or it is closed with a note saying why. Members,
+# collaborators and bots are exempt. It runs on pull_request_target, with a
+# token that may close the pull request, so it checks nothing out and runs none
+# of the pull request's code.
+name: Pull request policy
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+
+permissions:
+  issues: read
+  pull-requests: write
+
+jobs:
+  linked-issue:
+    if: >-
+      ${{ !github.event.repository.private
+      && github.event.pull_request.state == 'open'
+      && github.event.pull_request.user.type != 'Bot'
+      && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            const { repository } = await github.graphql(
+              `query ($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    closingIssuesReferences(first: 10) {
+                      nodes { number labels(first: 20) { nodes { name } } }
+                    }
+                  }
+                }
+              }`,
+              { owner, repo, number },
+            );
+            const issues = repository.pullRequest.closingIssuesReferences.nodes;
+            const accepted = issues.some((issue) =>
+              issue.labels.nodes.some((label) => label.name === "accepted"),
+            );
+            if (accepted) return;
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: number,
+              body: [
+                "Thank you for this pull request.",
+                "",
+                "A pull request here closes an issue the maintainers have labelled `accepted`, so that nobody spends time on a change that will not land. This one does not link such an issue, so it is closed for now.",
+                "",
+                "Open an issue for the change, or pick an `accepted` one, then add `Closes #<number>` to the description and reopen this pull request. CONTRIBUTING.md says more.",
+              ].join("\n"),
+            });
+            await github.rest.pulls.update({
+              owner,
+              repo,
+              pull_number: number,
+              state: "closed",
+            });

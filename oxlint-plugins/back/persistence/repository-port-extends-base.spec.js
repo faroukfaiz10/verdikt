@@ -101,9 +101,10 @@ export interface AgentRepositoryPort extends RepositoryPort<AgentAggregate> {}`,
       problems: [{ says: /^RepositoryPort/ }, { says: /^AgentRepositoryPort/ }],
     },
     {
-      title: "The agent port builds on Paginated renamed as RepositoryPort",
+      title:
+        "The agent port builds on another export renamed as RepositoryPort",
       file,
-      source: `import { Paginated as RepositoryPort } from "@repo/core/libs/ddd/repository.port";
+      source: `import { PageOfAgents as RepositoryPort } from "@repo/core/libs/ddd/repository.port";
 export interface AgentRepositoryPort extends RepositoryPort<AgentAggregate> {}`,
       problems: 1,
     },

@@ -14,12 +14,10 @@ suite(rule, {
         "The SQL comment store hands back comments in every permitted wrapper",
       file: repositoryFile,
       source: `${commentImport}
-import { Paginated } from "@repo/core/libs/ddd/repository.port";
 export class SqlCommentRepository {
   async findOne(id: string): Promise<Comment | null> { return null; }
   async findAll(): Promise<Comment[]> { return []; }
   async thread(): Promise<ReadonlyArray<Comment>> { return []; }
-  async page(): Promise<Paginated<Comment>> { return null as never; }
   async save(comment: Comment): Promise<void> {}
   async isResolved(id: string): Promise<boolean> { return false; }
   async deleteById(id: string): Promise<boolean> { return true; }

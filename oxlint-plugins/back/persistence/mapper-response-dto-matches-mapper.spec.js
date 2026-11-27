@@ -46,15 +46,6 @@ export class WorktreeMapper implements PersistenceMapper<Worktree, WorktreeRecor
 }`,
     },
     {
-      title:
-        "The worktree branch value mapper answers with a differently named DTO",
-      file,
-      source: `import { MapperVO } from "@repo/core/libs/ddd/mapper.interface";
-export class WorktreeBranchMapper implements MapperVO<WorktreeBranch, BranchView> {
-  toResponse(branch: WorktreeBranch): BranchView { return { name: branch.name }; }
-}`,
-    },
-    {
       title: "A worktree formatter with toResponse implements no interface",
       file,
       source: `export class WorktreeFormatter {

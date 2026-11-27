@@ -25,21 +25,11 @@ export const mapperImplementsMapperInterface = {
       },
       ClassDeclaration(node) {
         if (node.abstract) return;
+        if (listMapperInterfaces(node, bindings).length > 0) return;
         const methods = listPersistenceMethods(node);
-        const interfaces = listMapperInterfaces(node, bindings);
-        const label = labelClass(node);
-        if (interfaces.length === 0) {
-          context.report({
-            node: node.id ?? node,
-            message: `${describeMissingInterface(label, methods)} ${mapperGuidance()}`,
-          });
-          return;
-        }
-        if (methods.length === 0) return;
-        if (!interfaces.every((name) => name === "MapperVO")) return;
         context.report({
           node: node.id ?? node,
-          message: `${label} defines ${quoteMethods(methods)}, yet MapperVO is the only mapper interface it implements, and MapperVO has no toDomain or toPersistence. A class that loads or saves an entity needs Mapper or PersistenceMapper.`,
+          message: `${describeMissingInterface(labelClass(node), methods)} ${mapperGuidance()}`,
         });
       },
     };
@@ -76,7 +66,7 @@ function listMapperInterfaces(classNode, bindings) {
 }
 
 function isMapperInterfaceName(name) {
-  return ["Mapper", "PersistenceMapper", "MapperVO"].includes(name);
+  return ["Mapper", "PersistenceMapper"].includes(name);
 }
 
 function quoteMethods(methods) {
@@ -91,5 +81,5 @@ function describeMissingInterface(label, methods) {
 }
 
 function mapperGuidance() {
-  return "Mapper files hold DDD mappers only, and the compiler can pin the shapes they convert only through an interface from '@repo/core/libs/ddd/mapper.interface': use Mapper<Entity, Record, Response> for an entity exposed through a response DTO, PersistenceMapper<Entity, Record> when no such DTO exists, or MapperVO<ValueObject, Response> for a value object. A class matching none of these is a translator rather than a mapper: give it a name describing its output, or relocate it into an adapters/ folder.";
+  return "Mapper files hold DDD mappers only, and the compiler can pin the shapes they convert only through an interface from '@repo/core/libs/ddd/mapper.interface': use Mapper<Entity, Record, Response> for an entity exposed through a response DTO, or PersistenceMapper<Entity, Record> when no such DTO exists. A class matching none of these is a translator rather than a mapper: give it a name describing its output, or relocate it into an adapters/ folder.";
 }

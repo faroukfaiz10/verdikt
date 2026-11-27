@@ -3,7 +3,6 @@ import { mapperImplementsMapperInterface as rule } from "./mapper-implements-map
 
 const file = "packages/core/src/modules/planning/mappers/task/task.mapper.ts";
 const missing = /implements no mapper interface from the DDD library/;
-const voOnly = /MapperVO is the only mapper interface/;
 
 suite(rule, {
   accepts: [
@@ -15,14 +14,6 @@ export class TaskMapper implements Mapper<Task, TaskRecord, TaskResponseDto> {
   toDomain(record: TaskRecord): Task { return new Task(record); }
   toPersistence(task: Task): TaskRecord { return task.toRecord(); }
   toResponse(task: Task): TaskResponseDto { return new TaskResponseDto(task); }
-}`,
-    },
-    {
-      title: "The task status mapper only presents a value object",
-      file,
-      source: `import { MapperVO } from "@repo/core/libs/ddd/mapper.interface";
-export class TaskStatusMapper implements MapperVO<TaskStatus, TaskStatusDto> {
-  toResponse(status: TaskStatus): TaskStatusDto { return { label: status.label }; }
 }`,
     },
     {
@@ -127,17 +118,13 @@ export class TaskMapper implements Mapper<Task, TaskRecord> {
     },
     {
       title:
-        "The task status mapper loads from records while only being a MapperVO",
+        "The task status mapper implements a value-object mapper the DDD library does not offer",
       file,
       source: `import { MapperVO } from "@repo/core/libs/ddd/mapper.interface";
 export class TaskStatusMapper implements MapperVO<TaskStatus, TaskStatusDto> {
-  toDomain(raw: string): TaskStatus { return new TaskStatus(raw); }
+  toResponse(status: TaskStatus): TaskStatusDto { return { label: status.label }; }
 }`,
-      problems: [
-        {
-          says: /TaskStatusMapper[\s\S]*MapperVO is the only mapper interface/,
-        },
-      ],
+      problems: [{ says: /^TaskStatusMapper implements no mapper interface/ }],
     },
     {
       title: "The task mapper takes Mapper from a planning module",
@@ -149,13 +136,13 @@ export class TaskMapper implements Mapper<Task, TaskRecord, TaskResponseDto> {
       problems: 1,
     },
     {
-      title: "The task status mapper imports MapperVO disguised as Mapper",
+      title: "The task status mapper imports MapperVO renamed as Mapper",
       file,
       source: `import { MapperVO as Mapper } from "@repo/core/libs/ddd/mapper.interface";
 export class TaskStatusMapper implements Mapper<TaskStatus, TaskStatusDto> {
   toDomain(raw: string): TaskStatus { return new TaskStatus(raw); }
 }`,
-      problems: [{ says: voOnly }],
+      problems: [{ says: missing }],
     },
     {
       title: "The task mapper only hooks into module init",

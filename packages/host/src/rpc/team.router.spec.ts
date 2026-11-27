@@ -39,7 +39,6 @@ const THEIR_DOCUMENT = "0193f5a0-7c1e-7d00-8000-000000000011";
 const CREATED = "2026-11-01T09:00:00.000Z";
 const EDITED = "2026-11-03T09:00:00.000Z";
 const FAKE_CARDS = 5000;
-const BOARD_BUDGET_MS = 2000;
 
 const SERVER = {
   answers: "ok",
@@ -292,13 +291,11 @@ describe("the team over the host router", () => {
     });
   });
 
-  it("serves 5,000 fake cards in time with VERDIKT_FAKE_TEAM, and streams them back in batches of 500 at most", async () => {
+  it("serves 5,000 fake cards with VERDIKT_FAKE_TEAM, and streams them back in batches of 500 at most", async () => {
     await boot({ VERDIKT_FAKE_TEAM: String(FAKE_CARDS) });
     await connect();
 
-    const started = performance.now();
     const board = await client.team.board();
-    const took = performance.now() - started;
     const controller = new AbortController();
     const stream = await client.team.watchBoard(
       { after: board.next },
@@ -316,7 +313,6 @@ describe("the team over the host router", () => {
 
     expect(board.cards).toHaveLength(FAKE_CARDS);
     expect(board.members).toHaveLength(50);
-    expect(took).toBeLessThan(BOARD_BUDGET_MS);
     expect(changes).toHaveLength(FAKE_CARDS / 500);
     expect(changes.every(({ cards }) => cards.length <= 500)).toBe(true);
   });

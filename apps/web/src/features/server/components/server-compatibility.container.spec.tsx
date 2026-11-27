@@ -36,8 +36,6 @@ const APP_TOO_OLD = {
 const UPDATE_VERDIKT =
   "Update Verdikt to 0.4.0 or later to sync with Northwind.";
 
-const LAZY_BANNER_LOAD_MS = 5000;
-
 const host = vi.hoisted(() => ({
   get: vi.fn<() => Promise<unknown>>(),
   check: vi.fn<() => Promise<null>>(),
@@ -158,13 +156,9 @@ it("shows the banner in the screen's slot while the versions do not go together,
   renderRoot();
 
   const shell = screen.getByRole("main", { name: "Shell" });
-  expect(
-    await within(shell).findByRole(
-      "alert",
-      {},
-      { timeout: LAZY_BANNER_LOAD_MS },
-    ),
-  ).toHaveTextContent(UPDATE_VERDIKT);
+  expect(await within(shell).findByRole("alert")).toHaveTextContent(
+    UPDATE_VERDIKT,
+  );
   expect(shell).toHaveTextContent("Shell content");
   expect(screen.getAllByRole("main")).toHaveLength(1);
 });

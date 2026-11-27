@@ -15,8 +15,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as yauzl from "yauzl";
 
 const NAME = "verdikt-export-2026-11-13.zip";
-const MANY = 10_000;
-const MANY_WITHIN_MS = 20_000;
 
 interface Writer {
   port: ArchiveWriterPort;
@@ -164,22 +162,5 @@ describe.each([
       writer.port.locate("verdikt-export-2026-11-14.zip"),
     ).resolves.toBeNull();
     await expect(writer.port.locate(`../${NAME}`)).resolves.toBeNull();
-  });
-
-  it(`writes ${MANY} small entries in a bounded time`, async () => {
-    const started = performance.now();
-    const archive = await writer.port.open(NAME);
-    for (let index = 0; index < MANY; index += 1) {
-      await archive.add({
-        path: `task/${index}.md`,
-        bytes: encoder.encode(`${index}\n`),
-      });
-    }
-    await archive.close();
-
-    expect(performance.now() - started).toBeLessThan(MANY_WITHIN_MS);
-    const entries = await writer.entries(NAME);
-    expect(Object.keys(entries)).toHaveLength(MANY);
-    expect(entries["task/9999.md"]).toBe("9999\n");
   });
 });

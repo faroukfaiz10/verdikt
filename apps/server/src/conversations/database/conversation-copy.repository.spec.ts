@@ -1,0 +1,180 @@
+import { startPostgres } from "@repo/core/test-utils/postgres.container";
+import { DatabaseMigrator } from "@repo/db/migrator/database-migrator";
+import { postgresMigrations } from "@repo/db/postgres/postgres.migrations";
+import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { Kysely, PostgresDialect, sql } from "kysely";
+import { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  ConversationCopyRepository,
+  type NewChunk,
+  type NewCopy,
+} from "./conversation-copy.repository";
+import type { ConversationsTables } from "./conversations.tables";
+
+const ORGANIZATION = "0195f0c4-5b7a-7000-8000-000000000001";
+const COPY = "0195f0c4-5b7a-7000-8000-0000000000c1";
+const OTHER_COPY = "0195f0c4-5b7a-7000-8000-0000000000c2";
+const AT = new Date("2026-11-26T10:00:00.000Z");
+
+let container: StartedPostgreSqlContainer;
+let db: Kysely<ConversationsTables>;
+let repository: ConversationCopyRepository;
+
+beforeAll(async () => {
+  container = await startPostgres();
+  db = new Kysely<ConversationsTables>({
+    dialect: new PostgresDialect({
+      pool: new Pool({ connectionString: container.getConnectionUri() }),
+    }),
+  });
+  await new DatabaseMigrator(db, postgresMigrations).migrateToLatest();
+  repository = new ConversationCopyRepository(db);
+});
+
+afterEach(async () => {
+  await sql`delete from conversation_copy`.execute(db);
+});
+
+afterAll(async () => {
+  await db?.destroy();
+  await container?.stop();
+});
+
+const NAMES: NewCopy = {
+  organizationId: ORGANIZATION,
+  owner: "member-1",
+  taskId: "task-1",
+  sessionId: "session-1",
+  conversationId: "conversation-1",
+  at: AT,
+};
+
+function nth(seq: number, overrides: Partial<NewChunk> = {}): NewChunk {
+  return {
+    ...NAMES,
+    seq,
+    start: seq * 1000,
+    rawSize: 1000,
+    storedSize: 300,
+    hash: String(seq).repeat(64),
+    ...overrides,
+  };
+}
+
+function copies(): Promise<unknown[]> {
+  return db
+    .selectFrom("conversation_copy")
+    .select(["id", "owner", "chunks", "raw_bytes", "stored_bytes"])
+    .orderBy("id")
+    .execute();
+}
+
+function chunks(): Promise<unknown[]> {
+  return db
+    .selectFrom("conversation_chunk")
+    .select(["copy_id", "seq", "start", "raw_size", "stored_size", "hash"])
+    .orderBy("copy_id")
+    .orderBy("seq")
+    .execute();
+}
+
+describe("ConversationCopyRepository.withCopy", () => {
+  it("reads no head for a copy it does not hold, then opens it once", async () => {
+    await repository.withCopy(COPY, async (copy) => {
+      expect(await copy.head()).toBeNull();
+      expect(await copy.open(NAMES)).toBe(true);
+      expect(await copy.open(NAMES)).toBe(false);
+      expect(await copy.head()).toEqual({
+        organizationId: ORGANIZATION,
+        owner: "member-1",
+        taskId: "task-1",
+        sessionId: "session-1",
+        conversationId: "conversation-1",
+        chunks: 0,
+        rawBytes: 0,
+      });
+    });
+  });
+
+  it("adds each chunk and counts it on its copy", async () => {
+    await repository.withCopy(COPY, async (copy) => {
+      await copy.open(NAMES);
+      for (const seq of [0, 1, 2]) {
+        await copy.addChunk(nth(seq));
+      }
+      expect(await copy.held(1)).toEqual({
+        start: 1000,
+        hash: "1".repeat(64),
+      });
+      expect(await copy.held(3)).toBeNull();
+    });
+
+    expect(await copies()).toEqual([
+      {
+        id: COPY,
+        owner: "member-1",
+        chunks: 3,
+        raw_bytes: 3000,
+        stored_bytes: 900,
+      },
+    ]);
+    expect(await chunks()).toEqual(
+      [0, 1, 2].map((seq) => ({
+        copy_id: COPY,
+        seq,
+        start: seq * 1000,
+        raw_size: 1000,
+        stored_size: 300,
+        hash: String(seq).repeat(64),
+      })),
+    );
+  });
+
+  it("counts the bytes an organization keeps across its copies, and no other organization's", async () => {
+    await repository.withCopy(COPY, async (copy) => {
+      await copy.open(NAMES);
+      await copy.addChunk(nth(0, { storedSize: 600 }));
+    });
+    await repository.withCopy(OTHER_COPY, async (copy) => {
+      await copy.open({
+        ...NAMES,
+        organizationId: "0195f0c4-5b7a-7000-8000-000000000002",
+      });
+      await copy.addChunk(nth(0, { storedSize: 900 }));
+    });
+
+    await repository.withCopy(COPY, async (copy) => {
+      expect(await copy.keptBytes(ORGANIZATION)).toBe(600);
+      expect(await copy.keptBytes("0195f0c4-5b7a-7000-8000-000000000003")).toBe(
+        0,
+      );
+    });
+  });
+
+  it("keeps nothing of a copy when its work fails", async () => {
+    await expect(
+      repository.withCopy(COPY, async (copy) => {
+        await copy.open(NAMES);
+        await copy.addChunk(nth(0));
+        throw new Error("the disk is gone");
+      }),
+    ).rejects.toThrow("the disk is gone");
+
+    expect(await copies()).toEqual([]);
+    expect(await chunks()).toEqual([]);
+  });
+
+  it("deletes the chunks of a copy with it", async () => {
+    await repository.withCopy(COPY, async (copy) => {
+      await copy.open(NAMES);
+      await copy.addChunk(nth(0));
+      await copy.addChunk(nth(1));
+    });
+
+    await db.deleteFrom("conversation_copy").where("id", "=", COPY).execute();
+
+    expect(await chunks()).toEqual([]);
+  });
+});

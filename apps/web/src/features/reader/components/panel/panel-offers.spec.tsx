@@ -77,7 +77,6 @@ const FOLDER = ".verdikt/tasks/fix-the-login";
 const OFFERED = "docs/rate-limits.md";
 const OFFERS = "Written outside the task folder";
 const MINUTE = 60_000;
-const TOAST_LOADS = { timeout: 5000 };
 
 const TASK: Task = {
   id: TASK_ID,
@@ -236,7 +235,7 @@ describe("the offers", () => {
     );
 
     expect(
-      await screen.findByText(`${OFFERED} stays where it is`, {}, TOAST_LOADS),
+      await screen.findByText(`${OFFERED} stays where it is`),
     ).toBeInTheDocument();
     expect(host.add).toHaveBeenCalledWith({ taskId: TASK_ID, path: OFFERED });
     expect(screen.queryByText(OFFERS)).not.toBeInTheDocument();
@@ -285,9 +284,7 @@ describe("the offers", () => {
       within(await card()).getByRole("button", { name: "Dismiss" }),
     );
 
-    expect(
-      await screen.findByText("Something went wrong", {}, TOAST_LOADS),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Something went wrong")).toBeInTheDocument();
     expect(await card()).toBeInTheDocument();
   });
 });
@@ -304,11 +301,7 @@ describe("a drop on the list", () => {
     await drop(["notes.md"]);
 
     expect(
-      await screen.findByText(
-        "docs/notes.md stays where it is",
-        {},
-        TOAST_LOADS,
-      ),
+      await screen.findByText("docs/notes.md stays where it is"),
     ).toBeInTheDocument();
     expect(host.add).toHaveBeenCalledWith({
       taskId: TASK_ID,
@@ -326,11 +319,7 @@ describe("a drop on the list", () => {
     await drop(["shot.png"]);
 
     expect(
-      await screen.findByText(
-        "Only .md and .html files can be artifacts",
-        {},
-        TOAST_LOADS,
-      ),
+      await screen.findByText("Only .md and .html files can be artifacts"),
     ).toBeInTheDocument();
     expect(host.add).not.toHaveBeenCalled();
   });
@@ -342,7 +331,7 @@ describe("a drop on the list", () => {
     await drop(["notes.md"]);
 
     expect(
-      await screen.findByText("notes.md is not in this task", {}, TOAST_LOADS),
+      await screen.findByText("notes.md is not in this task"),
     ).toBeInTheDocument();
     expect(host.add).not.toHaveBeenCalled();
   });
@@ -367,7 +356,7 @@ describe("a drop on the list", () => {
     await drop(["notes.md"]);
 
     expect(
-      await screen.findByText("notes.md is not in this task", {}, TOAST_LOADS),
+      await screen.findByText("notes.md is not in this task"),
     ).toBeInTheDocument();
     expect(
       cached(queryClient).documents.map((listed) => listed.path),

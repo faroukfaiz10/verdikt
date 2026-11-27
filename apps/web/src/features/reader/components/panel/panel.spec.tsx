@@ -126,8 +126,6 @@ const TASK: Task = {
 
 const MINUTE = 60_000;
 
-const TOAST_LOADS = { timeout: 5000 };
-
 let DOCUMENTS: Document[] = [];
 
 let heard: Heard | null = null;
@@ -659,7 +657,7 @@ describe("adding a file of the worktree", () => {
 
   async function addIt(): Promise<void> {
     fireEvent.click(await addButton());
-    await screen.findByText(`${ADDED_PATH} stays where it is`, {}, TOAST_LOADS);
+    await screen.findByText(`${ADDED_PATH} stays where it is`);
   }
 
   it("adds a .md of the worktree from its header, lists it at once, and says so in a toast that undoes it", async () => {
@@ -744,9 +742,7 @@ describe("adding a file of the worktree", () => {
 
     undo();
 
-    expect(
-      await screen.findByText("Something went wrong", {}, TOAST_LOADS),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Something went wrong")).toBeInTheDocument();
     expect(listedPaths(queryClient)).toContain(ADDED_PATH);
   });
 
@@ -757,11 +753,7 @@ describe("adding a file of the worktree", () => {
     fireEvent.click(await addButton());
 
     expect(
-      await screen.findByText(
-        "rate-limits.md is not in this task",
-        {},
-        TOAST_LOADS,
-      ),
+      await screen.findByText("rate-limits.md is not in this task"),
     ).toBeInTheDocument();
     expect(listedPaths(queryClient)).not.toContain(ADDED_PATH);
     expect(await addButton()).toBeInTheDocument();

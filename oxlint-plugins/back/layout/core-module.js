@@ -108,6 +108,8 @@ export function readFolderVocabulary({ directory, folder }) {
   );
 }
 
+const PERF_WORD = "perf";
+
 export function readSourceName(fileName) {
   const extensionStart = fileName.lastIndexOf(".");
   const extension = fileName.slice(extensionStart);
@@ -115,6 +117,7 @@ export function readSourceName(fileName) {
   const words = fileName.slice(0, extensionStart).split(".");
   const isSpec = words.length > 1 && words.at(-1) === "spec";
   if (isSpec) words.pop();
+  if (isSpec && words.length > 1 && words.at(-1) === PERF_WORD) words.pop();
   return { extension, isSpec, words };
 }
 

@@ -160,12 +160,12 @@ async function openWork(list: TaskList | null, taskId = TASK_ID) {
       initialEntries: [`/tasks/${taskId}/work`],
     }),
   });
+  await router.load();
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return screen.findByRole("region", { name: "Task" }).catch(() => null);
 }
 
 it("heads the route with the task's title, which opens the task", async () => {
@@ -208,14 +208,16 @@ it("waits while launch is starting", async () => {
 
   await openWork({ tasks: [task(READY)] });
 
+  await vi.waitFor(() => {
+    expect(host.watchRun).toHaveBeenCalledWith({
+      taskId: TASK_ID,
+      script: "launch",
+      after: 0,
+    });
+  });
   expect(
     await screen.findByRole("status", { name: "Loading" }),
   ).toBeInTheDocument();
-  expect(host.watchRun).toHaveBeenCalledWith({
-    taskId: TASK_ID,
-    script: "launch",
-    after: 0,
-  });
 });
 
 it("asks to trust a new launch.sh behind the screen that waits for it, and trusts the bytes shown", async () => {
@@ -254,16 +256,16 @@ it("reads launch.sh again, without saying it did not run, when the run waits on 
 
   await openWork({ tasks: [task(READY)] });
 
-  expect(
-    await screen.findByRole("status", { name: "Loading" }),
-  ).toBeInTheDocument();
-  expect(screen.queryByText(/did not run/u)).not.toBeInTheDocument();
   await vi.waitFor(() => {
     expect(host.run).toHaveBeenCalledWith({
       taskId: TASK_ID,
       script: "launch",
     });
   });
+  expect(
+    await screen.findByRole("status", { name: "Loading" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/did not run/u)).not.toBeInTheDocument();
   answer.resolve(scriptRun({ status: "absent" }));
   expect(await screen.findByText("The task shell")).toBeInTheDocument();
   expect(host.run).toHaveBeenCalledOnce();
@@ -523,6 +525,13 @@ it("waits while teardown is starting on a task that is off", async () => {
 
   await openWork({ tasks: [OFF_TASK] });
 
+  await vi.waitFor(() => {
+    expect(host.watchRun).toHaveBeenCalledWith({
+      taskId: TASK_ID,
+      script: "teardown",
+      after: 0,
+    });
+  });
   expect(
     await screen.findByRole("status", { name: "Loading" }),
   ).toBeInTheDocument();

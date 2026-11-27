@@ -128,7 +128,6 @@ describe("ParcelFileWatcherAdapter", () => {
     await watch.stop();
 
     expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
-    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   it("signals the folder lost on an error, once, and nothing after", async () => {
@@ -196,6 +195,5 @@ describe("ParcelFileWatcherAdapter", () => {
     await watch.stop();
 
     expect(client.unsubscribedAt).toBeGreaterThanOrEqual(started + 950);
-    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

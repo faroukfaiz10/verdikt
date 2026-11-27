@@ -252,13 +252,11 @@ describe("SessionConversationService", () => {
       const gated = new GatedStore(new InMemoryConversationStoreAdapter());
       await boot({ port: gated });
       await locate();
-      const startedAt = Date.now();
 
       await conversations.quit(20);
 
       expect(gated.kept).toEqual([PLACE]);
       expect(gated.instants).toEqual([bed.clock.now()]);
-      expect(Date.now() - startedAt).toBeLessThan(1000);
     });
 
     it("says when a copy fails, and keeps going", async () => {

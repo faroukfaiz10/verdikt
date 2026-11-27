@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";
 
-import { isolatedVitest } from "../../scripts/test-env/vitest-options.mts";
+import {
+  isolatedVitest,
+  testSuites,
+} from "../../scripts/test-env/vitest-options.mts";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -29,7 +32,20 @@ export default defineConfig({
     fsModuleCachePath: fileURLToPath(
       new URL("node_modules/.vitest-cache", import.meta.url),
     ),
-    include: ["src/**/*.spec.ts"],
+    ...testSuites({
+      unit: ["src/**/*.spec.ts"],
+      integration: [
+        "src/modules/database/database.service.spec.ts",
+        "src/test-utils/engine-differences.spec.ts",
+        "src/test-utils/synced-schema.spec.ts",
+      ],
+      perf: ["src/**/*.perf.spec.ts"],
+      alsoOnIntegration: {
+        name: "repositories",
+        include: ["src/**/*.repository.spec.ts"],
+        env: { VERDIKT_TEST_DATABASE: "postgres" },
+      },
+    }),
     hookTimeout: 120_000,
     testTimeout: 60_000,
   },

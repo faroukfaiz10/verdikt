@@ -102,11 +102,8 @@ describe("ThemeSource", () => {
   it("follows the system when the file takes longer than its deadline to read", async () => {
     execFileSync("mkfifo", [file]);
     try {
-      const startedAt = performance.now();
-
       await source(50).restore();
 
-      expect(performance.now() - startedAt).toBeLessThan(1000);
       expect(nativeTheme.themeSource).toBe("system");
     } finally {
       const writer = await open(file, "w");

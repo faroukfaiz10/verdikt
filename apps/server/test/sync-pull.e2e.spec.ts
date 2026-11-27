@@ -1,0 +1,411 @@
+import { randomUUIDv7 } from "node:crypto";
+
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { startPostgres } from "@repo/core/test-utils/postgres.container";
+import {
+  SYNC_PULL_DEFAULT_CHANGES,
+  SYNC_PULL_MAX_CHANGES,
+  SYNC_MUTATION_NAMES,
+  type Pulled,
+  type SyncMutationName,
+  type SyncedTableName,
+  syncMutationArgs,
+} from "@repo/server-contract/sync.contract";
+import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { AccountsFixtures, type Joined, join } from "./accounts-fixtures";
+import {
+  type ServerClient,
+  serverClient,
+  useServerEnvironment,
+} from "./server-under-test";
+import {
+  SyncFixtures,
+  type UnnumberedMutation,
+  commentSave,
+  commentThreadSave,
+  contentHashOf,
+  documentSave,
+  commentThreadResolve,
+  numbered,
+  taskSave,
+} from "./sync-fixtures";
+
+async function startServer(): Promise<{
+  app: NestExpressApplication;
+  baseUrl: string;
+}> {
+  vi.resetModules();
+  const { createApp } = await import("~/app.factory");
+  const { StartupService } = await import("~/startup/startup.service");
+  const app = await createApp();
+  await app.listen(0, "127.0.0.1");
+  await app.get(StartupService).run();
+  return { app, baseUrl: await app.getUrl() };
+}
+
+function pulledRow(
+  mutation: UnnumberedMutation,
+  owner: string,
+): Record<string, unknown> {
+  return { ...mutation.args, owner };
+}
+
+const SAVE_OF: Record<SyncedTableName, SyncMutationName> = {
+  task: SYNC_MUTATION_NAMES.TASK_SAVE,
+  comment_thread: SYNC_MUTATION_NAMES.COMMENT_THREAD_SAVE,
+  comment: SYNC_MUTATION_NAMES.COMMENT_SAVE,
+  document: SYNC_MUTATION_NAMES.DOCUMENT_SAVE,
+};
+
+async function push(
+  client: ServerClient,
+  mutations: UnnumberedMutation[],
+): Promise<void> {
+  const pushed = await client.sync.push({
+    clientId: randomUUIDv7(),
+    mutations: numbered(mutations),
+  });
+  expect(pushed.results.map((result) => result.status)).toEqual(
+    mutations.map(() => "applied"),
+  );
+}
+
+describe("the changes an app pulls after a number", () => {
+  let container: StartedPostgreSqlContainer;
+  let app: NestExpressApplication;
+  let baseUrl: string;
+  let sync: SyncFixtures;
+  let ownerId: string;
+  let owner: ServerClient;
+  let alex: Joined;
+
+  beforeAll(async () => {
+    container = await startPostgres();
+    useServerEnvironment(container.getConnectionUri());
+    ({ app, baseUrl } = await startServer());
+    const fixtures = new AccountsFixtures(container.getConnectionUri());
+    sync = new SyncFixtures(fixtures, container.getConnectionUri());
+    let ownerToken: string;
+    ({ sessionToken: ownerToken, memberId: ownerId } =
+      await fixtures.signUpOwner(serverClient(baseUrl)));
+    owner = serverClient(baseUrl, ownerToken);
+    alex = await join({ baseUrl, owner, email: "alex.martin@example.com" });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await container?.stop();
+  });
+
+  it("gives nothing while the organization has written nothing", async () => {
+    await expect(owner.sync.pull({ after: 0 })).resolves.toEqual({
+      changes: [],
+      cursor: 0,
+      reached: 0,
+      more: false,
+    });
+  });
+
+  it("gives every change after a number in the order of its numbers, the three tables mixed, and nothing more from the cursor", async () => {
+    const [taskId, otherTaskId, threadId] = [
+      randomUUIDv7(),
+      randomUUIDv7(),
+      randomUUIDv7(),
+    ];
+    const mutations = [
+      taskSave(taskId),
+      commentThreadSave(threadId, taskId),
+      taskSave(otherTaskId, { visibility: "private" }),
+      commentSave(randomUUIDv7(), threadId),
+    ];
+    const before = await sync.reached();
+    await push(owner, mutations);
+
+    const pulled = await owner.sync.pull({ after: before });
+
+    expect(pulled).toEqual({
+      changes: [
+        {
+          seq: before + 1,
+          table: "task",
+          row: pulledRow(mutations[0]!, ownerId),
+        },
+        {
+          seq: before + 2,
+          table: "comment_thread",
+          row: pulledRow(mutations[1]!, ownerId),
+        },
+        {
+          seq: before + 3,
+          table: "task",
+          row: pulledRow(mutations[2]!, ownerId),
+        },
+        {
+          seq: before + 4,
+          table: "comment",
+          row: pulledRow(mutations[3]!, ownerId),
+        },
+      ],
+      cursor: before + 4,
+      reached: before + 4,
+      more: false,
+    });
+    await expect(owner.sync.pull({ after: pulled.cursor })).resolves.toEqual({
+      changes: [],
+      cursor: before + 4,
+      reached: before + 4,
+      more: false,
+    });
+  });
+
+  it("gives each row as the arguments of the save of its table, plus its owner, a deleted row included", async () => {
+    const [taskId, threadId] = [randomUUIDv7(), randomUUIDv7()];
+    const comment = commentSave(randomUUIDv7(), threadId);
+    const before = await sync.reached();
+    await push(owner, [
+      taskSave(taskId),
+      commentThreadSave(threadId, taskId),
+      {
+        ...comment,
+        args: { ...comment.args, deletedAt: "2026-11-02T10:00:00.000Z" },
+      },
+    ]);
+
+    const { changes } = await owner.sync.pull({ after: before });
+
+    expect(changes.map((change) => change.table)).toEqual([
+      "task",
+      "comment_thread",
+      "comment",
+    ]);
+    expect(changes.at(-1)?.row.deletedAt).toBe("2026-11-02T10:00:00.000Z");
+    for (const { table, row } of changes) {
+      const { owner: rowOwner, ...args } = row;
+      expect(rowOwner).toBe(ownerId);
+      expect(syncMutationArgs[SAVE_OF[table]].parse(args)).toEqual(args);
+    }
+  });
+
+  it("gives a document as the arguments of its save, with its path, hash and size", async () => {
+    const content = `# Plan ${randomUUIDv7()}\n`;
+    await owner.documents.upload({
+      query: { hash: contentHashOf(content) },
+      body: new File([content], "document", {
+        type: "application/octet-stream",
+      }),
+    });
+    const [taskId, documentId] = [randomUUIDv7(), randomUUIDv7()];
+    const saved = documentSave({ id: documentId, taskId, content });
+    const before = await sync.reached();
+    await push(owner, [taskSave(taskId), saved]);
+
+    const { changes } = await alex.client.sync.pull({ after: before });
+
+    const document = changes.find(({ table }) => table === "document");
+    const { owner: rowOwner, ...args } = document?.row ?? {};
+    expect(rowOwner).toBe(ownerId);
+    expect(syncMutationArgs[SAVE_OF.document].parse(args)).toEqual(saved.args);
+  });
+
+  it("gives a row changed then deleted once, in its last state", async () => {
+    const taskId = randomUUIDv7();
+    const deleted = taskSave(taskId, {
+      title: "Renamed",
+      deletedAt: "2026-11-02T10:00:00.000Z",
+    });
+    const before = await sync.reached();
+    await push(owner, [
+      taskSave(taskId),
+      taskSave(taskId, { title: "Renamed" }),
+      deleted,
+    ]);
+
+    await expect(owner.sync.pull({ after: before })).resolves.toEqual({
+      changes: [
+        { seq: before + 3, table: "task", row: pulledRow(deleted, ownerId) },
+      ],
+      cursor: before + 3,
+      reached: before + 3,
+      more: false,
+    });
+  });
+
+  it("gives the changes by pages, with no change twice and none missed", async () => {
+    const tasks = Array.from({ length: 5 }, () => taskSave());
+    const before = await sync.reached();
+    await push(owner, tasks);
+
+    const pages: Pulled[] = [];
+    let after = before;
+    let more = true;
+    while (more) {
+      const page = await owner.sync.pull({ after, limit: 2 });
+      pages.push(page);
+      ({ cursor: after, more } = page);
+    }
+
+    expect(
+      pages.map((page) => ({
+        seqs: page.changes.map((change) => change.seq),
+        cursor: page.cursor,
+        more: page.more,
+      })),
+    ).toEqual([
+      { seqs: [before + 1, before + 2], cursor: before + 2, more: true },
+      { seqs: [before + 3, before + 4], cursor: before + 4, more: true },
+      { seqs: [before + 5], cursor: before + 5, more: false },
+    ]);
+    expect(pages.flatMap((page) => page.changes.map((c) => c.row))).toEqual(
+      tasks.map((task) => pulledRow(task, ownerId)),
+    );
+  });
+
+  it("hides the private row of another member, moves the cursor past it, and gives the rows they share with their owner", async () => {
+    const privateTask = taskSave(randomUUIDv7(), { visibility: "private" });
+    const sharedTask = taskSave();
+    const before = await sync.reached();
+    await push(alex.client, [privateTask, sharedTask]);
+
+    await expect(owner.sync.pull({ after: before })).resolves.toEqual({
+      changes: [
+        {
+          seq: before + 2,
+          table: "task",
+          row: pulledRow(sharedTask, alex.memberId),
+        },
+      ],
+      cursor: before + 2,
+      reached: before + 2,
+      more: false,
+    });
+    await expect(
+      alex.client.sync.pull({ after: before }),
+    ).resolves.toMatchObject({
+      changes: [{ seq: before + 1 }, { seq: before + 2 }],
+    });
+  });
+
+  it("gives its owner back the thread another member resolved, with that member as the resolver", async () => {
+    const taskId = randomUUIDv7();
+    const threadId = randomUUIDv7();
+    await push(alex.client, [
+      taskSave(taskId),
+      commentThreadSave(threadId, taskId),
+    ]);
+    const before = await sync.reached();
+    await push(owner, [
+      commentThreadResolve(threadId, "2026-11-03T10:00:00.000Z"),
+    ]);
+
+    await expect(
+      alex.client.sync.pull({ after: before }),
+    ).resolves.toMatchObject({
+      changes: [
+        {
+          seq: before + 1,
+          table: "comment_thread",
+          row: {
+            id: threadId,
+            owner: alex.memberId,
+            resolvedAt: "2026-11-03T10:00:00.000Z",
+            resolvedBy: ownerId,
+            updatedAt: "2026-11-03T10:00:00.000Z",
+          },
+        },
+      ],
+    });
+  });
+
+  it("moves the cursor to what is reached when a page is not full of rows the member may see", async () => {
+    const before = await sync.reached();
+    await push(alex.client, [
+      taskSave(randomUUIDv7(), { visibility: "private" }),
+      taskSave(randomUUIDv7(), { visibility: "private" }),
+      taskSave(randomUUIDv7(), { visibility: "private" }),
+    ]);
+
+    await expect(owner.sync.pull({ after: before, limit: 2 })).resolves.toEqual(
+      { changes: [], cursor: before + 3, reached: before + 3, more: false },
+    );
+  });
+
+  it("gives an empty page at what is reached for a number beyond it", async () => {
+    const reached = await sync.reached();
+
+    await expect(owner.sync.pull({ after: reached + 100 })).resolves.toEqual({
+      changes: [],
+      cursor: reached,
+      reached,
+      more: false,
+    });
+  });
+
+  it(`gives ${SYNC_PULL_DEFAULT_CHANGES} changes when the app does not say how many`, async () => {
+    const before = await sync.reached();
+    const taskId = randomUUIDv7();
+    await push(owner, [taskSave(taskId)]);
+    await sync.copyTask(taskId, SYNC_PULL_DEFAULT_CHANGES);
+
+    const pulled = await owner.sync.pull({ after: before });
+
+    expect(pulled.changes).toHaveLength(SYNC_PULL_DEFAULT_CHANGES);
+    expect(pulled).toMatchObject({
+      cursor: before + SYNC_PULL_DEFAULT_CHANGES,
+      more: true,
+    });
+  });
+
+  it.each([0, SYNC_PULL_MAX_CHANGES + 1])(
+    "refuses a page of %i changes",
+    async (limit) => {
+      await expect(owner.sync.pull({ after: 0, limit })).rejects.toMatchObject({
+        status: 400,
+      });
+    },
+  );
+
+  it("never gives a number beyond what was reached when the page began, while a push commits", async () => {
+    const taskId = randomUUIDv7();
+    const threadId = randomUUIDv7();
+    await push(owner, [taskSave(taskId), commentThreadSave(threadId, taskId)]);
+    const before = await sync.reached();
+    const comment = commentSave(randomUUIDv7(), threadId);
+    const tasks = await sync.lockTable("task");
+    try {
+      const pulling = owner.sync.pull({ after: before });
+      await tasks.waitForWaiters(1, 'select % from "task" %');
+      await push(owner, [comment]);
+      await tasks.release();
+      const pulled = await pulling;
+
+      expect(pulled).toEqual({
+        changes: [],
+        cursor: before,
+        reached: before,
+        more: false,
+      });
+      await expect(owner.sync.pull({ after: pulled.cursor })).resolves.toEqual({
+        changes: [
+          {
+            seq: before + 1,
+            table: "comment",
+            row: pulledRow(comment, ownerId),
+          },
+        ],
+        cursor: before + 1,
+        reached: before + 1,
+        more: false,
+      });
+    } finally {
+      await tasks.release();
+    }
+  });
+
+  it("refuses a pull without a session", async () => {
+    await expect(
+      serverClient(baseUrl).sync.pull({ after: 0 }),
+    ).rejects.toMatchObject({ code: "AUTH.UNAUTHORIZED", status: 401 });
+  });
+});

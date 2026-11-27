@@ -22,9 +22,6 @@ export const DOCS = [
 const WORKSPACE_ROOTS = new Set(["apps", "packages"]);
 const BUILT_IN_AGENTS = new Set(["general-purpose"]);
 const ARRIVING_WITH_TESTS = new Set([
-  "packages/core/src/test-utils/synced-schema.spec.ts",
-  "apps/server/test/cookieless.e2e.spec.ts",
-  "apps/server/test/migrating.e2e.spec.ts",
   "apps/desktop/e2e/terminal.spec.ts",
   "apps/desktop/e2e",
   "apps/desktop/e2e/fixtures",

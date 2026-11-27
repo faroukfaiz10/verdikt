@@ -26,6 +26,11 @@ suite(rule, {
       source,
     },
     {
+      title: "the time budget of an adapter, in a perf spec",
+      file: inFlows("adapters/runner/runner-local.adapter.perf.spec.ts"),
+      source,
+    },
+    {
       title: "a mapper spec",
       file: inFlows("mappers/step.mapper.spec.ts"),
       source,

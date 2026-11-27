@@ -429,11 +429,7 @@ describe("MarkdownReader links", () => {
     const { rerender } = await openReader(documentOf("research.md", RESEARCH), {
       links,
     });
-    await screen.findByRole(
-      "link",
-      { name: "docs/rate-limits.md:12-14" },
-      { timeout: 3000 },
-    );
+    await screen.findByRole("link", { name: "docs/rate-limits.md:12-14" });
     rerender(<></>);
     expect(links.resolvePaths).toHaveBeenCalledOnce();
     expect(links.resolvePaths).toHaveBeenCalledWith([
@@ -814,12 +810,9 @@ describe("MarkdownReader code blocks", () => {
     expect(writeText).toHaveBeenCalledWith("pnpm test");
     expect(await within(copy).findByText("Copied")).toBeInTheDocument();
     expect(notified).toHaveBeenCalledWith("READER.CODE_COPIED");
-    await waitFor(
-      () => {
-        expect(within(copy).getByText("Copy")).toBeInTheDocument();
-      },
-      { timeout: 3000 },
-    );
+    await waitFor(() => {
+      expect(within(copy).getByText("Copy")).toBeInTheDocument();
+    });
   });
 
   it("says the code was not copied when the clipboard refuses", async () => {

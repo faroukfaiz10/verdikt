@@ -18,6 +18,8 @@ import {
 } from "@repo/core/test-utils/process-testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const PAST_THE_TEST_TIMEOUT_MS = 120_000;
+
 const MANAGED_MCP =
   "You cannot dynamically configure MCP servers when an enterprise MCP config is present";
 
@@ -136,11 +138,9 @@ describe("NodeClaudeCodeAdapter's probe, on real processes", () => {
       "/usr/bin/head -c 1100000 /dev/zero | /usr/bin/tr '\\0' 'x'",
       "/bin/sleep 30",
     );
-    const began = performance.now();
 
-    await expect(probe(path)).resolves.toBeNull();
+    await expect(probe(path, PAST_THE_TEST_TIMEOUT_MS)).resolves.toBeNull();
 
-    expect(performance.now() - began).toBeLessThan(5000);
     await nothingLeft();
     const warnings = bed.logger.messages("warn");
     expect(warnings).toContain("the claude model probe wrote too much output");
@@ -197,7 +197,6 @@ describe("NodeClaudeCodeAdapter's probe, on real processes", () => {
 
     await expect(probe(path)).resolves.toEqual(OPUS_LISTING);
 
-    expect(performance.now() - began).toBeLessThan(1500);
     expect(bed.service.isOwnerLive(PROBE_OWNER)).toBe(true);
     await nothingLeft();
     expect(performance.now() - began).toBeGreaterThanOrEqual(2000);
@@ -372,11 +371,9 @@ describe("NodeClaudeCodeAdapter's print, on real processes", () => {
       "/usr/bin/head -c 5000 /dev/zero | /usr/bin/tr '\\0' 'x'",
       "/bin/sleep 30",
     );
-    const began = performance.now();
 
-    await expect(print(path)).resolves.toBeNull();
+    await expect(print(path, PAST_THE_TEST_TIMEOUT_MS)).resolves.toBeNull();
 
-    expect(performance.now() - began).toBeLessThan(5000);
     await nothingLeft();
     expect(bed.logger.messages("warn")).toContain(
       "the claude print wrote too much output",

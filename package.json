@@ -24,7 +24,10 @@
     "notices": "turbo run notices --filter=desktop",
     "typecheck": "turbo run typecheck typecheck:root",
     "typecheck:root": "tsc --noEmit",
-    "test": "turbo run test --",
+    "test": "turbo run test --continue --concurrency=25% --",
+    "test:integration": "turbo run test:integration --continue --concurrency=1 --",
+    "test:compose": "pnpm --filter server test:compose",
+    "perf": "turbo run perf --continue --concurrency=1 --",
     "test:scripts": "node --import ./scripts/test-env/setup.mts --test --test-reporter=dot \"scripts/**/*.spec.mts\" && vitest run --config scripts/test-env/vitest.config.ts --root .",
     "test:plugins": "node --import ./scripts/test-env/setup.mts --test --test-reporter=dot \"oxlint-plugins/**/*.spec.js\"",
     "lint": "pnpm run lint:docs && pnpm run lint:code",
@@ -47,7 +50,8 @@
     "lint:knip": "knip && knip --production --workspace apps/web --include files,dependencies,unlisted,unresolved",
     "format:check": "oxfmt --check .",
     "format:fix": "oxfmt .",
-    "verify": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build"
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
+    "check:ci": "pnpm run check && pnpm run test:integration && pnpm run test:compose && pnpm run build"
   },
   "devDependencies": {
     "@shadcn/lint": "0.2.3",

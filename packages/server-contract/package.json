@@ -15,7 +15,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project \"integration*\"",
     "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/server-contract/.oxlintrc.json packages/server-contract",
     "openapi:write": "tsx scripts/write-openapi.ts snapshot",
     "openapi:freeze": "tsx scripts/write-openapi.ts baseline"

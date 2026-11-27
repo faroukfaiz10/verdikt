@@ -4,7 +4,7 @@ status: accepted
 
 # 0023 — A business module is written by hand, and talks to another through its service or its events
 
-This replaces ADR-0019. The `gen:module` script wrote every new business module from templates, but 2,000 lines of templates and a CI job that ran `pnpm verify` on throwaway modules had to follow every rule of the repo, for one business module so far. The lint rules now hold most of what the generator gave: a fake beside each real adapter, a glossary for each business module, a listed migration, a contract mounted in the host, a host route that maps its answer, and a `GLOSSARY-MAP.md` that matches the imports. The typecheck and the tests catch the rest.
+This replaces ADR-0019. The `gen:module` script wrote every new business module from templates, but 2,000 lines of templates and a CI job that ran the full check on throwaway modules had to follow every rule of the repo, for one business module so far. The lint rules now hold most of what the generator gave: a fake beside each real adapter, a glossary for each business module, a listed migration, a contract mounted in the host, a host route that maps its answer, and a `GLOSSARY-MAP.md` that matches the imports. The typecheck and the tests catch the rest.
 
 **A new business module is written by hand**, modelled on `terminal` and on `packages/core/src/test-utils/note/`, which shows a synced table from its migrations to its repository. Its conventions stay those ADR-0019 listed: absence is `null`, in props, rows and answers; dates cross the contract as ISO text; a repository sees one type per column; a nullable answer is mapped by a host mapper that answers `null` first, then one object literal.
 

@@ -44,7 +44,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const RUNS = Number(process.env.VERDIKT_PROCESS_RACE_RUNS ?? 25);
 const SCAN_MS = Number(process.env.VERDIKT_PROCESS_RACE_SCAN_MS ?? 10);
-const RUN_BUDGET_MS = 2000 + 4 * SCAN_MS;
+const WAIT_LIMIT_MS = 10_000 + 4 * SCAN_MS;
 const LEAVES_A_CHILD = '/bin/sleep 30 & echo $! > "$0"';
 const OWNER = { kind: "session" as const, id: "session-1" };
 const READER = { kind: "open-in" as const, id: "detected-apps" };
@@ -232,7 +232,7 @@ describe.each(TABLES)("ProcessService on real processes, with %s", (table) => {
         expect(read).toBeGreaterThan(0);
         return read;
       },
-      { timeout: RUN_BUDGET_MS, interval: 5 },
+      { timeout: WAIT_LIMIT_MS, interval: 5 },
     );
     captured.push(child);
     return { id, pid, child, exited };
@@ -247,7 +247,7 @@ describe.each(TABLES)("ProcessService on real processes, with %s", (table) => {
       () => {
         expect(readFileSync(file, "utf8")).toBe("ready\n");
       },
-      { timeout: RUN_BUDGET_MS, interval: 5 },
+      { timeout: WAIT_LIMIT_MS, interval: 5 },
     );
   }
 
@@ -263,7 +263,7 @@ describe.each(TABLES)("ProcessService on real processes, with %s", (table) => {
       () => {
         expect(reads.mock.calls.length).toBeGreaterThanOrEqual(seen + count);
       },
-      { timeout: RUN_BUDGET_MS, interval: 2 },
+      { timeout: WAIT_LIMIT_MS, interval: 2 },
     );
   }
 
@@ -295,7 +295,7 @@ describe.each(TABLES)("ProcessService on real processes, with %s", (table) => {
 
   it(
     "kills the child of a root that exits at once, before exited resolves",
-    { timeout: RUNS * RUN_BUDGET_MS + 30_000 },
+    { timeout: RUNS * WAIT_LIMIT_MS + 30_000 },
     async () => {
       await boot();
       await keepScanning();
@@ -317,7 +317,7 @@ describe.each(TABLES)("ProcessService on real processes, with %s", (table) => {
 
   it(
     "keeps tracking the child of a kept root across scans, and kills it on reap",
-    { timeout: RUNS * RUN_BUDGET_MS + 30_000 },
+    { timeout: RUNS * WAIT_LIMIT_MS + 30_000 },
     async () => {
       await boot();
       vi.spyOn(port, "readTable");
@@ -508,7 +508,7 @@ describe.each(TABLES)("ProcessService on real processes, with %s", (table) => {
         async () => {
           expect(await isRunning(witness.child)).toBe(false);
         },
-        { timeout: RUN_BUDGET_MS },
+        { timeout: WAIT_LIMIT_MS },
       );
       expect(await isRunning(released.child)).toBe(true);
     });

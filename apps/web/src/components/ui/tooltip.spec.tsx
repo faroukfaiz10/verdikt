@@ -86,12 +86,9 @@ it("loads the tooltip on its own after the page opens, where the browser has no 
   await renderFreshTooltip();
   const trigger = screen.getByRole("button", { name: "Hide sidebar" });
 
-  await vi.waitFor(
-    () => {
-      expect(trigger).toHaveAttribute("data-state", "closed");
-    },
-    { timeout: 3000 },
-  );
+  await vi.waitFor(() => {
+    expect(trigger).toHaveAttribute("data-state", "closed");
+  });
 });
 
 it("shows the tooltip's content with the context set around the tooltip", async () => {
@@ -129,8 +126,8 @@ it("shows the tooltip of a trigger hovered before the tooltip loaded, after its 
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
   fireEvent.pointerMove(trigger, { pointerType: "mouse" });
 
-  expect(
-    await screen.findByRole("tooltip", {}, { timeout: 2000 }),
-  ).toHaveTextContent("Hide sidebar ⌘B");
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "Hide sidebar ⌘B",
+  );
   expect(screen.getByRole("button", { name: "Hide sidebar" })).toBe(trigger);
 });

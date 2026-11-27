@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";
 
-import { isolatedVitest } from "../../scripts/test-env/vitest-options.mts";
+import {
+  isolatedVitest,
+  testSuites,
+} from "../../scripts/test-env/vitest-options.mts";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -22,7 +25,16 @@ export default defineConfig({
     fsModuleCachePath: fileURLToPath(
       new URL("node_modules/.vitest-cache", import.meta.url),
     ),
-    include: ["src/**/*.spec.ts", "test/**/*.spec.ts"],
+    ...testSuites({
+      unit: ["src/**/*.spec.ts"],
+      integration: [
+        "test/**/*.e2e.spec.ts",
+        "src/conversations/commands/append-conversation-chunk/append-conversation-chunk.command-handler.spec.ts",
+        "src/conversations/database/conversation-copy.repository.spec.ts",
+        "src/sync/adapters/change-feed/change-feed-contract.adapter.spec.ts",
+      ],
+      perf: ["test/boot-budget.spec.ts"],
+    }),
     hookTimeout: 180_000,
     testTimeout: 60_000,
   },

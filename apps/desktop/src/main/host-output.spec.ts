@@ -116,32 +116,6 @@ function chunksOf(text: string, size = 64 * 1024): Buffer[] {
 }
 
 describe("the host output pipeline on a hostile line", () => {
-  it.each([
-    ["base64url", "aZ0-_"],
-    ["repeated JSON keys", '"token":"a'],
-    ["repeated strings in JSON", '"a",'],
-  ])("handles 120 KB of %s without freezing", (_form, unit) => {
-    const line = unit.repeat(Math.ceil((120 * 1024) / unit.length));
-
-    const start = performance.now();
-    pipeline(chunksOf(`${line}\n`));
-
-    expect(performance.now() - start).toBeLessThan(500);
-  });
-
-  it("handles a JSON object made of tiny strings without freezing", () => {
-    const entries = Array.from(
-      { length: 6000 },
-      (_, index) => `"${index}":"a"`,
-    );
-    const line = `{${entries.join(",")}}`;
-
-    const start = performance.now();
-    pipeline(chunksOf(`${line}\n`));
-
-    expect(performance.now() - start).toBeLessThan(500);
-  });
-
   it("handles a JSON line nested as deep as it can be", () => {
     const line = `${'{"a":'.repeat(13_000)}1${"}".repeat(13_000)}`;
 

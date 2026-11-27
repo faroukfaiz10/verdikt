@@ -1,0 +1,282 @@
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { isContractProcedure } from "@orpc/contract";
+import { startPostgres } from "@repo/core/test-utils/postgres.container";
+import type { AccessMeta } from "@repo/server-contract/access";
+import { serverContract } from "@repo/server-contract/index";
+import { SIGN_IN_REFUSED_CODE } from "@repo/server-contract/sign-in";
+import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import {
+  AccountsFixtures,
+  OWNER_EMAIL,
+  PASSWORD,
+  signIn,
+  tokenOf,
+} from "./accounts-fixtures";
+import {
+  type ServerClient,
+  serverClient,
+  useServerEnvironment,
+} from "./server-under-test";
+
+async function startServer(): Promise<{
+  app: NestExpressApplication;
+  baseUrl: string;
+}> {
+  vi.resetModules();
+  const { createApp } = await import("~/app.factory");
+  const { StartupService } = await import("~/startup/startup.service");
+  const app = await createApp();
+  await app.listen(0, "127.0.0.1");
+  await app.get(StartupService).run();
+  return { app, baseUrl: await app.getUrl() };
+}
+
+describe("who may call what on the server", () => {
+  let container: StartedPostgreSqlContainer;
+  let app: NestExpressApplication;
+  let baseUrl: string;
+  let fixtures: AccountsFixtures;
+  let anonymous: ServerClient;
+  let owner: ServerClient;
+
+  async function join(email: string): Promise<{
+    client: ServerClient;
+    memberId: string;
+  }> {
+    const link = await owner.links.createInvitation({ email });
+    const accepted = await anonymous.links.accept({
+      token: tokenOf(link.url),
+      password: PASSWORD,
+      deviceName: "Mac",
+      appVersion: "0.1.0",
+    });
+    return {
+      client: serverClient(baseUrl, accepted.sessionToken),
+      memberId: accepted.member.id,
+    };
+  }
+
+  beforeAll(async () => {
+    container = await startPostgres();
+    useServerEnvironment(container.getConnectionUri());
+    ({ app, baseUrl } = await startServer());
+    fixtures = new AccountsFixtures(container.getConnectionUri());
+    anonymous = serverClient(baseUrl);
+    owner = serverClient(
+      baseUrl,
+      (await fixtures.signUpOwner(anonymous)).sessionToken,
+    );
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await container?.stop();
+  });
+
+  const SOMEONE = "01900000-0000-7000-8000-000000000000";
+
+  const callsWithoutSession: Record<string, () => Promise<unknown>> = {
+    "account.me": () => anonymous.account.me(),
+    "links.createInvitation": () => anonymous.links.createInvitation({}),
+    "links.createReset": () =>
+      anonymous.links.createReset({ memberId: SOMEONE }),
+    "links.revoke": () => anonymous.links.revoke({ linkId: SOMEONE }),
+    "devices.list": () => anonymous.devices.list(),
+    "devices.signOut": () => anonymous.devices.signOut({ deviceId: SOMEONE }),
+    "members.list": () => anonymous.members.list(),
+    "members.directory": () => anonymous.members.directory(),
+    "members.remove": () => anonymous.members.remove({ memberId: SOMEONE }),
+    "members.resetPassword": () =>
+      anonymous.members.resetPassword({ memberId: SOMEONE }),
+    "sync.push": () =>
+      anonymous.sync.push({
+        clientId: SOMEONE,
+        mutations: [{ id: 1, name: "task.save", args: {} }],
+      }),
+    "sync.pull": () => anonymous.sync.pull({ after: 0, limit: 1 }),
+    "documents.upload": () =>
+      anonymous.documents.upload({
+        query: { hash: "a".repeat(64) },
+        body: new File(["# Plan\n"], "plan.md"),
+      }),
+    "documents.list": () => anonymous.documents.list({ taskId: SOMEONE }),
+    "documents.read": () => anonymous.documents.read({ id: SOMEONE }),
+    "conversations.appendChunk": () =>
+      anonymous.conversations.appendChunk({
+        query: {
+          copy: SOMEONE,
+          conversation: "conversation",
+          session: SOMEONE,
+          task: SOMEONE,
+          seq: 0,
+          start: 0,
+          hash: "a".repeat(64),
+        },
+        body: new File(["{}"], "chunk.gz"),
+      }),
+  };
+
+  it("calls, below, every procedure of the contract that is not public", () => {
+    const guarded = Object.entries(serverContract).flatMap(
+      ([group, procedures]) =>
+        Object.entries(procedures as Record<string, unknown>).flatMap(
+          ([name, procedure]) =>
+            isContractProcedure(procedure) &&
+            (procedure["~orpc"].meta as Partial<AccessMeta>).access !== "public"
+              ? [`${group}.${name}`]
+              : [],
+        ),
+    );
+
+    expect(Object.keys(callsWithoutSession).toSorted()).toEqual(
+      guarded.toSorted(),
+    );
+  });
+
+  it.each(Object.keys(callsWithoutSession))(
+    "asks a caller with no session to sign in on %s",
+    async (name) => {
+      await expect(callsWithoutSession[name]?.()).rejects.toMatchObject({
+        code: "AUTH.UNAUTHORIZED",
+        status: 401,
+      });
+    },
+  );
+
+  it("asks a caller with a session it does not know to sign in", async () => {
+    await expect(
+      serverClient(baseUrl, "not-a-session").account.me(),
+    ).rejects.toMatchObject({ code: "AUTH.UNAUTHORIZED", status: 401 });
+  });
+
+  it("fails loudly, never as signed out, on a session it cannot read", async () => {
+    const { client, memberId } = await join("hugo.bernard@example.com");
+    await fixtures.query("update auth_user set role = null where id = $1", [
+      memberId,
+    ]);
+
+    await expect(client.account.me()).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      status: 500,
+    });
+  });
+
+  it("forbids a member to invite", async () => {
+    const { client } = await join("thomas.petit@example.com");
+
+    await expect(client.links.createInvitation({})).rejects.toMatchObject({
+      code: "AUTH.FORBIDDEN",
+      status: 403,
+    });
+  });
+
+  it("lets an admin invite", async () => {
+    const { client, memberId } = await join("lea.moreau@example.com");
+    await fixtures.query("update auth_user set role = 'admin' where id = $1", [
+      memberId,
+    ]);
+
+    await expect(client.links.createInvitation({})).resolves.toMatchObject({
+      url: expect.stringContaining("/invite/"),
+    });
+  });
+
+  it.each([
+    ["POST", "/api/auth/sign-up/email"],
+    ["POST", "/api/auth/admin/impersonate-user"],
+    ["POST", "/api/auth/admin/create-user"],
+    ["POST", "/api/auth/sign-out"],
+    ["POST", "/api/auth/request-password-reset"],
+    ["GET", "/api/auth/get-session"],
+    ["GET", "/api/auth/ok"],
+    ["GET", "/api/auth/sign-in/email"],
+    ["POST", "/api/auth"],
+  ])("answers %s %s with 404", async (method, path) => {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(method === "POST"
+        ? {
+            body: JSON.stringify({
+              email: "intruder@example.com",
+              password: PASSWORD,
+              name: "Intruder",
+            }),
+          }
+        : {}),
+    });
+
+    expect(response.status).toBe(404);
+    await expect(
+      fixtures.query("select id from auth_user where email = $1", [
+        "intruder@example.com",
+      ]),
+    ).resolves.toEqual([]);
+  });
+
+  it("keeps the sign-in route's shape: email and password in, a token out", async () => {
+    const response = await signIn({
+      baseUrl,
+      email: OWNER_EMAIL,
+      password: PASSWORD,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      token: expect.stringMatching(/^\S+$/),
+      user: { email: OWNER_EMAIL },
+    });
+  });
+
+  it("refuses a wrong password with 401 INVALID_EMAIL_OR_PASSWORD", async () => {
+    const response = await signIn({
+      baseUrl,
+      email: OWNER_EMAIL,
+      password: "not the right password",
+    });
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({
+      code: SIGN_IN_REFUSED_CODE,
+    });
+  });
+
+  describe("on a fresh server", () => {
+    let fresh: NestExpressApplication;
+    let freshUrl: string;
+
+    beforeAll(async () => {
+      ({ app: fresh, baseUrl: freshUrl } = await startServer());
+    });
+
+    afterAll(async () => {
+      await fresh?.close();
+    });
+
+    function inspect(): Promise<Response> {
+      return fetch(`${freshUrl}/api/v1/links/inspect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "A".repeat(43) }),
+      });
+    }
+
+    it("limits link inspection to 20 calls a minute from one address", async () => {
+      for (let call = 1; call <= 20; call += 1) {
+        expect((await inspect()).status).toBe(404);
+      }
+
+      const limited = await inspect();
+
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+      await expect(limited.json()).resolves.toMatchObject({
+        defined: true,
+        code: "SERVER.RATE_LIMITED",
+        data: { retryAfterSeconds: expect.any(Number) },
+      });
+    });
+  });
+});

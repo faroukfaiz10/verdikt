@@ -84,6 +84,10 @@ class FakeNumbers implements PokeNumbers {
   }
 }
 
+function pingRound(): void {
+  vi.advanceTimersByTime(PING_INTERVAL_MS);
+}
+
 async function until(found: () => boolean): Promise<void> {
   const deadline = Date.now() + WAIT_MS;
   while (!found()) {
@@ -125,6 +129,7 @@ describe("PokeGateway", () => {
   let gateway: PokeGateway;
 
   beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     feed = new InMemoryChangeFeedAdapter();
     viewers = new FakeViewers();
     accounts = new FakeAccounts();
@@ -151,6 +156,7 @@ describe("PokeGateway", () => {
     await new Promise((resolve) => {
       server.close(resolve);
     });
+    vi.useRealTimers();
   });
 
   function status(
@@ -271,6 +277,9 @@ describe("PokeGateway", () => {
     it("terminates a socket that stops answering its pings", async () => {
       const client = await connect("device-1", { autoPong: false });
 
+      pingRound();
+      pingRound();
+
       await expect(client.closed()).resolves.toBe(1006);
     });
 
@@ -279,6 +288,7 @@ describe("PokeGateway", () => {
       const signedOut = await connect("device-2");
 
       accounts.signedIn.delete("device-2");
+      pingRound();
 
       await expect(signedOut.closed()).resolves.toBe(
         POKE_CLOSE_CODES.SIGNED_OUT,
@@ -290,6 +300,7 @@ describe("PokeGateway", () => {
       accounts.failing = true;
       const client = await connect("device-1");
 
+      pingRound();
       await until(() =>
         logger
           .messages("error")
@@ -319,14 +330,19 @@ describe("PokeGateway", () => {
     it("starts no devices check while the previous one is still reading", async () => {
       accounts.held = () => null;
       await connect("device-1");
+      pingRound();
       await until(() => accounts.reads === 1);
 
-      await new Promise((resolve) => setTimeout(resolve, PING_INTERVAL_MS * 4));
+      pingRound();
+      pingRound();
+      pingRound();
       expect(accounts.reads).toBe(1);
 
       accounts.held?.();
       accounts.held = null;
-      await until(() => accounts.reads >= 2);
+      await new Promise((resolve) => setImmediate(resolve));
+      pingRound();
+      await until(() => accounts.reads === 2);
     });
 
     it("terminates every socket when it closes", async () => {

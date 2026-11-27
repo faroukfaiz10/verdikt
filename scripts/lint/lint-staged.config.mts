@@ -27,6 +27,7 @@ export function checksFor(files: readonly string[]): string[] {
   return [
     `oxfmt --no-error-on-unmatched-pattern ${files.join(" ")}`,
     ...oxlintCommands(files),
+    `tsx scripts/lint/personal-info.mts ${files.join(" ")}`,
   ];
 }
 

@@ -1,0 +1,115 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MessageChannel } from "node:worker_threads";
+
+import type { INestApplicationContext } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { CommandBus, QueryBus } from "@nestjs/cqrs";
+import { createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/message-port";
+import type { ContractRouterClient } from "@orpc/contract";
+import { ArchiveService } from "@repo/core/modules/archive/archive.service";
+import { DocumentService } from "@repo/core/modules/document/document.service";
+import { ScriptService } from "@repo/core/modules/script/script.service";
+import { ServerService } from "@repo/core/modules/server/server.service";
+import { SessionService } from "@repo/core/modules/session/session.service";
+import { SyncService } from "@repo/core/modules/sync/sync.service";
+import { TeamService } from "@repo/core/modules/team/team.service";
+import { HostModule } from "@repo/host/host.module";
+import { hostRouter } from "@repo/host/rpc/host.router";
+import { HostRpcServer } from "@repo/host/rpc/rpc.server";
+import type { HostContract } from "@repo/sdk";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const FAKE_CARDS = 5000;
+const BOARD_BUDGET_MS = 2000;
+const EMAIL = "alex@northwind.dev";
+
+const SERVER = {
+  answers: "ok",
+  organisation: "Northwind",
+  organisationId: "0193f5a0-7c1e-7a00-8000-000000000001",
+  release: "0.1.0",
+  protocol: 1,
+  appFloor: { protocol: 1, release: "0.1.0" },
+  accounts: [{ email: EMAIL, password: "correct-horse", role: "member" }],
+  members: [
+    {
+      id: "0190a3c2-7b1e-7c00-8000-0000000000e2",
+      name: "Grace",
+      email: "grace@northwind.dev",
+      role: "member",
+      deviceCount: 1,
+    },
+  ],
+};
+
+let directory: string;
+let app: INestApplicationContext;
+let channel: MessageChannel;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "verdikt-host-team-perf-"));
+});
+
+afterEach(async () => {
+  channel.port1.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+});
+
+async function connectedClient(): Promise<ContractRouterClient<HostContract>> {
+  const serverFile = join(directory, "test-server.json");
+  await writeFile(serverFile, JSON.stringify(SERVER));
+  app = await NestFactory.createApplicationContext(
+    HostModule.forRoot({
+      env: {
+        VERDIKT_APP_VERSION: "0.1.0",
+        VERDIKT_HOST_ADAPTERS: "fake",
+        VERDIKT_FAKE_TEAM: String(FAKE_CARDS),
+      },
+      run: null,
+      cipher: {
+        encrypt: () => Promise.resolve(null),
+        decrypt: () => Promise.resolve(null),
+      },
+      testServerFile: serverFile,
+    }),
+    { logger: false },
+  );
+  channel = new MessageChannel();
+  new HostRpcServer(hostRouter, () => undefined).connect(channel.port2, {
+    queryBus: app.get(QueryBus),
+    commandBus: app.get(CommandBus),
+    scripts: app.get(ScriptService),
+    sessions: app.get(SessionService),
+    documents: app.get(DocumentService),
+    archives: app.get(ArchiveService),
+    sync: app.get(SyncService),
+    team: app.get(TeamService),
+  });
+  channel.port1.start();
+  const client: ContractRouterClient<HostContract> = createORPCClient(
+    new RPCLink({ port: channel.port1 }),
+  );
+  await client.server.connect({
+    server: "verdikt.northwind.dev",
+    email: EMAIL,
+    password: "correct-horse",
+  });
+  await vi.waitFor(async () => {
+    expect(await app.get(ServerService).members()).toHaveLength(1);
+  });
+  return client;
+}
+
+it(`serves ${FAKE_CARDS} fake cards within ${BOARD_BUDGET_MS} ms`, async () => {
+  const client = await connectedClient();
+
+  const started = performance.now();
+  const board = await client.team.board();
+
+  expect(performance.now() - started).toBeLessThan(BOARD_BUDGET_MS);
+  expect(board.cards).toHaveLength(FAKE_CARDS);
+});

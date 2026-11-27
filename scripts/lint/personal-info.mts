@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, hostname, networkInterfaces, userInfo } from "node:os";
+import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const NAME = "personal-info";
@@ -100,9 +101,15 @@ function personalList(): Identifier[] {
   );
 }
 
-function main(): void {
-  const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
-    .split("\0")
+function trackedFiles(): string[] {
+  return execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split(
+    "\0",
+  );
+}
+
+function main(named: readonly string[]): void {
+  const files = (named.length > 0 ? named : trackedFiles())
+    .map((file) => relative(process.cwd(), file))
     .filter(
       (file) => file !== "" && existsSync(file) && lstatSync(file).isFile(),
     )
@@ -130,4 +137,4 @@ if (
   existsSync(entry) &&
   import.meta.url === pathToFileURL(realpathSync(entry)).href
 )
-  main();
+  main(process.argv.slice(2));

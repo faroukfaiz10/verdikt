@@ -1,0 +1,1 @@
+export const LONGER_THAN_ANY_TEST_TIMEOUT_MS = 600_000;

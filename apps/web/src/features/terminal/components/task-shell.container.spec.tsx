@@ -12,9 +12,14 @@ import {
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { preloadLazy } from "~/__tests__/preloaded-lazy";
 import { resetStores } from "~/__tests__/resettable-stores";
 import { TaskShellContainer } from "~/features/terminal/task-shell.container";
 import { taskListQuery } from "~/lib/host-queries";
+
+vi.mock("react", async () =>
+  (await import("~/__tests__/preloaded-lazy")).preloadedReact(),
+);
 
 const host = vi.hoisted(() => ({
   open: vi.fn<(options: unknown) => Promise<unknown>>(),
@@ -111,7 +116,8 @@ function fakeHandle(terminalId: string): FakeHandle {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await preloadLazy();
   sessionStorage.clear();
   resetStores();
   host.open.mockReset();
@@ -306,6 +312,7 @@ it("brings back the shell the last page left, rather than opening another", asyn
   host.attach.mockResolvedValue(fakeHandle("t1"));
   vi.resetModules();
   const newPage = await import("~/features/terminal/task-shell.container");
+  await preloadLazy();
 
   openShellRoute(newPage.TaskShellContainer);
 

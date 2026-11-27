@@ -75,3 +75,5 @@ Actions are pinned to a commit, with their version in a comment; each job asks f
 ## Unit specs of the web app
 
 The web app's specs run in jsdom. `apps/web/src/__tests__/jsdom-stubs.ts` holds the stubs of the browser APIs jsdom lacks, such as `NoResizeObserver`; a spec imports them rather than declaring its own. A spec that drives the page as a user would uses `@testing-library/user-event`, which types and clicks through the same events a browser fires.
+
+A part loaded through `lazy()` suspends on its first render, and React holds a Suspense fallback for about 300 ms before it reveals the content, so a spec that calls `vi.resetModules()` pays that wait in every test. `apps/web/src/__tests__/preloaded-lazy.ts` lets such a spec load those parts up front without touching the app: it mocks `react` with `vi.mock("react", async () => (await import("~/__tests__/preloaded-lazy")).preloadedReact())`, whose `lazy` starts loading at once, and awaits `preloadLazy()` once the module under test is imported and before it renders. A spec that checks the fallback itself, such as `quit-confirm-slow-dialog.spec.tsx`, keeps the real `lazy`.

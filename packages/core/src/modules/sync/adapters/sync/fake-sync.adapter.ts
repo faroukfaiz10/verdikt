@@ -4,23 +4,10 @@ import {
   type FakeSyncScript,
   fakeSyncScriptSchema,
 } from "@repo/core/modules/sync/adapters/sync/fake-sync.schema";
+import { SessionSelectedSyncAdapter } from "@repo/core/modules/sync/adapters/sync/session-selected-sync.adapter";
 import type {
-  DocumentContent,
-  PokeListener,
-  PokeWatch,
-  PullResult,
-  ServerDocument,
-  SyncAnswer,
-  SyncDocumentPutInput,
-  SyncDocumentReadInput,
-  SyncDocumentsInput,
-  SyncMode,
   SyncPort,
   SyncPortStatus,
-  SyncPullInput,
-  SyncPushed,
-  SyncPushInput,
-  SyncSnapshot,
 } from "@repo/core/modules/sync/adapters/sync/sync.port";
 import type { SyncProgress } from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
 import type { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
@@ -37,56 +24,20 @@ function playedOf({
   return { upload: finished ? null : upload, waiting, lastSyncedAt };
 }
 
-export class FakeSyncAdapter implements SyncPort {
+export class FakeSyncAdapter
+  extends SessionSelectedSyncAdapter
+  implements SyncPort
+{
   public constructor(
-    private readonly session: SyncSessionService,
+    session: SyncSessionService,
     private readonly scriptFile: string | null = null,
-  ) {}
-
-  public mode(): Promise<SyncMode> {
-    return this.session.mode();
+  ) {
+    super(session);
   }
 
-  public async status(): Promise<SyncPortStatus> {
-    const [facts, script] = await Promise.all([
-      this.session.facts(),
-      this.script(),
-    ]);
-    return { ...facts, played: script === null ? null : playedOf(script) };
-  }
-
-  public organisation(): Promise<SyncSnapshot> {
-    return this.session.snapshot();
-  }
-
-  public push(input: SyncPushInput): Promise<SyncAnswer<SyncPushed>> {
-    return this.session.push(input);
-  }
-
-  public pull(input: SyncPullInput): Promise<SyncAnswer<PullResult>> {
-    return this.session.pull(input);
-  }
-
-  public watch(listener: PokeListener): PokeWatch {
-    return this.session.watch(listener);
-  }
-
-  public putDocument(
-    input: SyncDocumentPutInput,
-  ): Promise<SyncAnswer<boolean>> {
-    return this.session.putDocument(input);
-  }
-
-  public documents(
-    input: SyncDocumentsInput,
-  ): Promise<SyncAnswer<ServerDocument[]>> {
-    return this.session.documents(input);
-  }
-
-  public readDocument(
-    input: SyncDocumentReadInput,
-  ): Promise<SyncAnswer<DocumentContent | null>> {
-    return this.session.readDocument(input);
+  public override async status(): Promise<SyncPortStatus> {
+    const [status, script] = await Promise.all([super.status(), this.script()]);
+    return { ...status, played: script === null ? null : playedOf(script) };
   }
 
   private async script(): Promise<FakeSyncScript | null> {

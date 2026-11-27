@@ -79,7 +79,7 @@ test("tasks and comments written solo go up under the organisation's ids, keepin
     const ownerToken = await server.createOwner(OWNER);
     const userData = test.info().outputPath("user-data");
 
-    const { taskIds, documents } = await withApp(
+    const { taskIds } = await withApp(
       userData,
       async (app) => {
         const page = await openApp(app, "light");
@@ -121,10 +121,11 @@ test("tasks and comments written solo go up under the organisation's ids, keepin
         const other = await createTask(app, page, OTHER_TITLE);
         await expect(syncStatus(page)).toHaveText("Synced");
         await keepConversation(page, { server, created, conversation });
-        return {
-          taskIds: [created.taskId, other.taskId],
-          documents: documentTextsIn(created.taskFolder, other.taskFolder),
-        };
+        await expectOnlyDocumentsIn(
+          server,
+          documentTextsIn(created.taskFolder, other.taskFolder),
+        );
+        return { taskIds: [created.taskId, other.taskId] };
       },
       KEEPS_A_CONVERSATION,
     );
@@ -146,7 +147,6 @@ test("tasks and comments written solo go up under the organisation's ids, keepin
     expect(everything).not.toContain(IN_THE_REPO);
     expect(everything).not.toContain(IN_THE_TERMINAL);
     expect(everything).not.toContain(IN_THE_CONVERSATION);
-    expectOnlyDocumentsIn(server, documents);
     const copies = await server.conversationCopies();
     expect(copies).not.toHaveLength(0);
     for (const copy of copies) {
@@ -205,13 +205,22 @@ function documentTextsIn(...taskFolders: string[]): string[] {
   );
 }
 
-function expectOnlyDocumentsIn(server: RealServer, documents: string[]): void {
-  expect(documents).not.toHaveLength(0);
-  const blobs = server
+function documentBlobsOf(server: RealServer): string[] {
+  return server
     .blobs()
     .filter((key) => !key.startsWith(CONVERSATIONS))
-    .map((key) => server.blobContent(key));
-  expect(blobs.toSorted()).toEqual([...new Set(documents)].toSorted());
+    .map((key) => server.blobContent(key))
+    .toSorted();
+}
+
+async function expectOnlyDocumentsIn(
+  server: RealServer,
+  documents: string[],
+): Promise<void> {
+  expect(documents).not.toHaveLength(0);
+  const expected = [...new Set(documents)].toSorted();
+  await expect.poll(() => documentBlobsOf(server)).toEqual(expected);
+  const blobs = documentBlobsOf(server);
   for (const blob of blobs) {
     for (const marker of PRIVATE) {
       expect(blob).not.toContain(marker);
@@ -292,7 +301,7 @@ test("the documents of a task go up with it, their content kept by its hash, and
     const everything = JSON.stringify(dump);
     expect(everything).not.toContain(IN_THE_REPO);
     expect(everything).not.toContain(IN_THE_TERMINAL);
-    expectOnlyDocumentsIn(server, contents);
+    await expectOnlyDocumentsIn(server, contents);
   });
 });
 

@@ -94,7 +94,7 @@ Two modules never exchange commands or queries: those belong to the bus that `pa
 - A number belongs to one decision across all `docs/adr/` folders. Number a new ADR one above the current maximum; never reuse a number.
 - Every `ADR-NNNN` written anywhere in tracked files (outside `CHANGELOG.md` files) must point at an existing ADR.
 
-If `main` took your number while your branch was open, run `node scripts/lint/adr-format.mts --fix origin/main`. It gives the ADRs your branch added the next free numbers, renames them, and rewrites the references on the lines your branch added.
+If `main` took your number while your branch was open, finish rebasing onto it, then run `node scripts/lint/adr-format.mts --fix origin/main` once, before you land. It works over the whole branch since `origin/main`: it gives the ADRs the branch added the next free numbers, renames them, and rewrites the references on every line the branch added, whichever commit added it. It refuses to run in the middle of a rebase, where it would see only the commits replayed so far.
 
 Both `lint:adr` and `lint:glossary` run in `pnpm lint:docs`, which `pnpm lint` runs.
 

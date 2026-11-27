@@ -209,7 +209,20 @@ function addedLines(fork: string, file: string): Set<number> {
   return lines;
 }
 
+function rebaseInProgress(): boolean {
+  return ["rebase-merge", "rebase-apply"].some((state) =>
+    existsSync(git(["rev-parse", "--git-path", state]).trim()),
+  );
+}
+
 function fix(base: string): void {
+  if (rebaseInProgress()) {
+    console.error(
+      `${NAME}: a rebase is in progress. Renumbering one replayed commit leaves the later commits citing the old numbers, so finish the rebase first, then run --fix once: it renumbers over the whole branch since ${base}.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
   const fork = git(["merge-base", base, "HEAD"]).trim();
   const baseNumbers = new Set(
     git(["ls-tree", "--name-only", base, "docs/adr/"])

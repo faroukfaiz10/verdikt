@@ -396,6 +396,7 @@ export class TerminalService {
   private async reap(entry: TerminalEntry, pty: ManagedPty): Promise<void> {
     try {
       const outcome = await this.ptys.stop(pty);
+      if (outcome === "dead") entry.terminal.closeFoundProgramEnded();
       if (outcome === "unconfirmed") {
         this.logger.warn("terminal program could not be confirmed gone", {
           terminalId: entry.terminal.id,
@@ -450,8 +451,7 @@ export class TerminalService {
 
   private programEnded(entry: TerminalEntry, exit: SessionExit): void {
     if (entry.sessionId !== null) {
-      const closing = entry.terminal.isClosing || entry.closing !== null;
-      this.sessionEnded(entry.sessionId, closing ? null : exit);
+      void this.sessionEnded(entry, { sessionId: entry.sessionId, exit });
     }
     if (entry.terminal.isDetached) {
       entry.programEnded = true;
@@ -460,8 +460,13 @@ export class TerminalService {
     }
   }
 
-  private sessionEnded(sessionId: string, exit: SessionExit | null): void {
-    this.sessions.ended(sessionId, exit).catch((error: unknown) => {
+  private async sessionEnded(
+    entry: TerminalEntry,
+    { sessionId, exit }: { sessionId: string; exit: SessionExit },
+  ): Promise<void> {
+    await entry.closing?.catch(() => undefined);
+    const kept = entry.terminal.stoppedItsProgram ? null : exit;
+    await this.sessions.ended(sessionId, kept).catch((error: unknown) => {
       this.logger.error("the end of a session could not be kept", {
         sessionId,
         err: error,

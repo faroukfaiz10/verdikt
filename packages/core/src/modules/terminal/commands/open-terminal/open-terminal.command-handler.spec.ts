@@ -616,6 +616,7 @@ describe("OpenTerminalCommandHandler", () => {
 
     it("gives the session no exit when Verdikt closed its terminal, so it never fails", async () => {
       await readyTask();
+      bed.processes.addRow({ pid: FIRST_PTY_PID });
       const ended = vi.spyOn(bed.module.get(SessionService), "ended");
       const { terminalId } = offer();
       await openSession(terminalId);
@@ -631,6 +632,26 @@ describe("OpenTerminalCommandHandler", () => {
         .get(SessionService)
         .forTasks([scriptTaskId(1)]);
       expect(found.get(scriptTaskId(1))?.[0]?.status).toBe("idle");
+    });
+
+    it("gives the session how its claude ended when the page closes its terminal after the claude ended by itself, so a crash still fails it", async () => {
+      await readyTask();
+      const ended = vi.spyOn(bed.module.get(SessionService), "ended");
+      const { terminalId } = offer();
+      await openSession(terminalId);
+      bed.ptys.spawned[0]?.exit({ code: 3, signal: null, error: null });
+      await bed.terminals.close({ terminalId });
+
+      await vi.waitFor(() => {
+        expect(ended).toHaveBeenCalled();
+      });
+      expect(ended.mock.calls).toEqual([
+        [sessionId, { code: 3, signal: null, error: null }],
+      ]);
+      const found = await bed.module
+        .get(SessionService)
+        .forTasks([scriptTaskId(1)]);
+      expect(found.get(scriptTaskId(1))?.[0]?.status).toBe("failed");
     });
 
     it("answers the status probe of the session's claude, and gives the session the reports it reads", async () => {

@@ -7,6 +7,7 @@ export type TerminalState = "attached" | "detached" | "closing" | "closed";
 export interface TerminalProps {
   program: TerminalProgram;
   state: TerminalState;
+  stoppedItsProgram: boolean;
 }
 
 export class TerminalAggregate extends Entity<TerminalProps> {
@@ -21,7 +22,7 @@ export class TerminalAggregate extends Entity<TerminalProps> {
   }): TerminalAggregate {
     return new TerminalAggregate({
       id,
-      props: { program, state: "attached" },
+      props: { program, state: "attached", stoppedItsProgram: false },
       createdAt: at,
       updatedAt: at,
     });
@@ -43,6 +44,10 @@ export class TerminalAggregate extends Entity<TerminalProps> {
     return this.props.state === "closing";
   }
 
+  public get stoppedItsProgram(): boolean {
+    return this.props.stoppedItsProgram;
+  }
+
   public detach(at: Date): void {
     this.refuseGone("detach");
     this.moveTo("detached", at);
@@ -56,6 +61,11 @@ export class TerminalAggregate extends Entity<TerminalProps> {
   public beginClose(at: Date): void {
     this.refuseGone("close");
     this.moveTo("closing", at);
+    this.props.stoppedItsProgram = true;
+  }
+
+  public closeFoundProgramEnded(): void {
+    this.props.stoppedItsProgram = false;
   }
 
   public close(at: Date): void {

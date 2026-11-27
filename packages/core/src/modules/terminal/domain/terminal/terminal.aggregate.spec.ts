@@ -74,6 +74,19 @@ describe("TerminalAggregate", () => {
     expect(terminal.isAttached).toBe(false);
   });
 
+  it("stopped its program once its close began, unless the close found the program already ended", () => {
+    const stopped = attached();
+    const foundEnded = attached();
+
+    expect(stopped.stoppedItsProgram).toBe(false);
+    stopped.beginClose(LATER);
+    foundEnded.beginClose(LATER);
+    foundEnded.closeFoundProgramEnded();
+
+    expect(stopped.stoppedItsProgram).toBe(true);
+    expect(foundEnded.stoppedItsProgram).toBe(false);
+  });
+
   it.each([
     ["closing", (terminal: TerminalAggregate) => terminal.beginClose(LATER)],
     ["closed", (terminal: TerminalAggregate) => terminal.close(LATER)],

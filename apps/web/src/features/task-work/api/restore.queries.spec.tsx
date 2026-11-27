@@ -6,7 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useRestoreRun } from "~/features/task-work/api/restore.queries";
 import { taskListQuery } from "~/lib/host-queries";
@@ -65,16 +65,6 @@ async function* snapshots(...sent: RestoreRunSnapshot[]) {
   await new Promise(() => undefined);
 }
 
-async function aMillisecondLater(): Promise<void> {
-  const asked = Date.now();
-  await vi.waitFor(
-    () => {
-      expect(Date.now()).toBeGreaterThan(asked);
-    },
-    { interval: 1 },
-  );
-}
-
 function wrapper({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -88,6 +78,10 @@ beforeEach(() => {
   host.restoreRun.mockReset();
   host.watchRestore.mockReset();
   host.list.mockReset().mockResolvedValue({ tasks: [] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 it("reads the restore once, then follows it from where the snapshot ends", async () => {
@@ -176,13 +170,11 @@ it("reads the restore again, and follows it from there, when its stream breaks",
   });
 });
 
-it("reads the restore again, and follows it from there, when its stream ends while the restore runs", async () => {
+it("reads the restore again, and follows it from there, when its stream ends while the restore runs, even within the same millisecond", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   host.restoreRun
     .mockResolvedValueOnce({ run: runAt("worktree"), next: 1 })
-    .mockImplementationOnce(async () => {
-      await aMillisecondLater();
-      return { run: runAt("launch"), next: 4 };
-    });
+    .mockResolvedValueOnce({ run: runAt("launch"), next: 4 });
   host.watchRestore
     .mockResolvedValueOnce(closing({ run: runAt("documents"), next: 2 }))
     .mockResolvedValueOnce(snapshots());

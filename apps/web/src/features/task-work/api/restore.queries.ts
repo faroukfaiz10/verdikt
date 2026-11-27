@@ -1,10 +1,12 @@
 import type { RestoreRunSnapshot } from "@repo/sdk";
 import {
   type QueryClient,
+  type QueryKey,
+  hashKey,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { orpc } from "~/lib/host";
 import { restoreRunQuery, taskListQuery } from "~/lib/host-queries";
@@ -45,13 +47,34 @@ async function follow({ queryClient, taskId, signal }: Follow): Promise<void> {
   }
 }
 
+function useReads(queryClient: QueryClient, queryKey: QueryKey): number {
+  const [reads, setReads] = useState(0);
+  const queryHash = hashKey(queryKey);
+  useEffect(
+    () =>
+      queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "updated" &&
+          event.query.queryHash === queryHash &&
+          event.action.type === "success" &&
+          event.action.manual !== true
+        ) {
+          setReads((count) => count + 1);
+        }
+      }),
+    [queryClient, queryHash],
+  );
+  return reads;
+}
+
 export function useRestoreRun(taskId: string) {
   const queryClient = useQueryClient();
   const query = useQuery(restoreRunQuery(taskId));
   const live = isLive(query.data);
-  const fetchedAt = query.dataUpdatedAt;
+  const reads = useReads(queryClient, restoreRunQuery(taskId).queryKey);
+  const readId = query.dataUpdatedAt === 0 ? null : reads;
   useEffect(() => {
-    if (!live || fetchedAt === 0) {
+    if (!live || readId === null) {
       return;
     }
     const stop = new AbortController();
@@ -68,6 +91,6 @@ export function useRestoreRun(taskId: string) {
     return () => {
       stop.abort();
     };
-  }, [live, fetchedAt, taskId, queryClient]);
+  }, [live, readId, taskId, queryClient]);
   return query;
 }

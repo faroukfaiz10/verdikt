@@ -33,7 +33,7 @@
     "test:compose": "pnpm --filter server test:compose",
     "perf": "turbo run perf --continue --concurrency=1 --",
     "test:e2e": "turbo run test:e2e --continue --concurrency=1 --",
-    "test:e2e:all": "turbo run test:e2e:all --continue --concurrency=1 --",
+    "test:e2e:all": "turbo run test:e2e:all --continue --concurrency=1",
     "test:scripts": "node --import ./scripts/test-env/setup.mts --test --test-reporter=dot \"scripts/**/*.spec.mts\" && vitest run --config scripts/test-env/vitest.config.ts --root .",
     "test:plugins": "node --import ./scripts/test-env/setup.mts --test --test-reporter=dot \"oxlint-plugins/**/*.spec.js\"",
     "lint": "pnpm run lint:docs && pnpm run lint:code",

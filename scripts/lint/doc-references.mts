@@ -16,6 +16,7 @@ export const DOCS = [
   "README.md",
   "CODING_STANDARDS.md",
   "docs/agents/*.md",
+  "docs/adr/*.md",
   ".claude/agents/*.md",
 ];
 const WORKSPACE_ROOTS = new Set(["apps", "packages"]);

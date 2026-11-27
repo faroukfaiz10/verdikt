@@ -4,6 +4,7 @@ import { procedureDeclaresRouteAndOutput as rule } from "./procedure-declares-ro
 const file = "/work/verdikt/packages/server-contract/src/members.contract.ts";
 const missingOutput = /declares no `\.output\(schema\)`/;
 const missingRoute = /declares no `\.route\(\{ method, path \}\)`/;
+const pathParameter = /A route path takes no parameter/;
 const routeIncomplete =
   /takes an object literal naming both `method` and `path`/;
 
@@ -34,6 +35,20 @@ suite(rule, {
     },
   ],
   rejects: [
+    {
+      title: "a path with an OpenAPI parameter",
+      file,
+      source:
+        "export const membersContract = { get: serverProcedure.route({ method: 'GET', path: '/members/{id}' }).output(memberSchema) };",
+      problems: [{ says: pathParameter }],
+    },
+    {
+      title: "a template path with a colon parameter",
+      file,
+      source:
+        "export const membersContract = { get: serverProcedure.route({ method: 'GET', path: `/members/:id` }).output(memberSchema) };",
+      problems: [{ says: pathParameter }],
+    },
     {
       title: "a procedure without a route",
       file,

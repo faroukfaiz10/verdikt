@@ -12,14 +12,14 @@ const FILES = new Set([
   "scripts/lint/adr-format.mts",
   "docs/agents/domain.md",
   "docs/adr",
-  ".agents/friction.local.md",
+  ".agents/notes.local.md",
 ]);
 
 const world: World = {
   scripts: new Set(["lint", "lint:adr", "test:boot"]),
   rules: new Map([["verdikt-style", new Set(["no-comments"])]]),
   topLevel: new Set(["scripts", "docs", ".agents", "packages", "packages/sdk"]),
-  agents: new Set(["prior-art-researcher"]),
+  agents: new Set(["context-reviewer"]),
   exists: (path) => FILES.has(path),
 };
 
@@ -35,7 +35,7 @@ describe("referenceProblems", () => {
         [
           "Run `pnpm lint`, `pnpm run lint:adr` or `pnpm --filter @repo/host test:boot`.",
           "See `scripts/lint/adr-format.mts:12-30`, `./docs/adr/` and [the format](./domain.md#format).",
-          "Write to `.agents/friction.local.md`; `verdikt-style/no-comments` refuses JSDoc.",
+          "Write to `.agents/notes.local.md`; `verdikt-style/no-comments` refuses JSDoc.",
           "`pnpm exec tsx x.mts` and `pnpm install` are pnpm's own commands.",
         ].join("\n"),
         "docs/agents/lint.md",
@@ -83,7 +83,7 @@ describe("referenceProblems", () => {
   test("accepts agents that exist, built-in agents included", () => {
     assert.deepEqual(
       reasons(
-        "The `prior-art-researcher` sub-agent and the `general-purpose` agent help.\nOpen `/settings`, write to `/tmp`, see [the PR]({pr_url}).",
+        "The `context-reviewer` sub-agent and the `general-purpose` agent help.\nOpen `/settings`, write to `/tmp`, see [the PR]({pr_url}).",
       ),
       [],
     );

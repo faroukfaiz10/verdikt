@@ -346,6 +346,14 @@ function sliceLayout(slice: string, site: string): Sample[] {
       silent: [],
     },
     {
+      guards:
+        "a spec sits under routes/, where the generator reads it as a route",
+      path: `${site}/routes/lint-fixture-route.spec.tsx`,
+      source: `export const lintFixtureRouteSpec = 1;\n`,
+      fires: ["verdikt-front-layout/no-spec-in-routes"],
+      silent: [],
+    },
+    {
       guards: "a container is mounted by no route",
       path: `${slice}/lint-fixture-unmounted.container.tsx`,
       source: component("LintFixtureUnmountedContainer", "  return null;"),

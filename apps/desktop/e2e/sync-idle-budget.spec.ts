@@ -22,6 +22,7 @@ const QUIET_MS = 2000;
 const MEMBER = { email: "sam@northwind.dev", password: "member-password-1" };
 const PLAN = ["# The plan", "", "We shard the store by key.", ""].join("\n");
 const COPIES = "shared-documents";
+const ADDED_FILES = "repo";
 
 useRealPostgres();
 
@@ -86,7 +87,7 @@ function copied(userData: string, taskId: string): boolean {
   const root = join(userData, COPIES);
   if (!existsSync(root)) return false;
   return readdirSync(root).some((org) =>
-    existsSync(join(root, org, taskId, "plan.md")),
+    existsSync(join(root, org, taskId, ADDED_FILES, "plan.md")),
   );
 }
 

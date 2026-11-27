@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { SYNC_PUSH_MAX_MUTATIONS } from "@repo/server-contract/sync.contract";
 
 import {
   boardColumns,
@@ -24,7 +25,9 @@ const MEMBER = { email: "sam@northwind.dev", password: "member-password-1" };
 const TASKS = 200;
 const DOCUMENTS_PER_TASK = 10;
 const DOCUMENTS = TASKS * DOCUMENTS_PER_TASK;
-const TASKS_PER_PUSH = 10;
+const TASKS_PER_PUSH = Math.floor(
+  SYNC_PUSH_MAX_MUTATIONS / (1 + DOCUMENTS_PER_TASK),
+);
 const SAM_MAC = randomUUID();
 const COPIES = "shared-documents";
 const LONG_TASKS = "__memberCopiesLongTasks";
@@ -55,7 +58,11 @@ async function samSharesDocuments(
   let id = 0;
   for (let first = 1; first <= TASKS; first += TASKS_PER_PUSH) {
     const mutations: { id: number; name: string; args: object }[] = [];
-    for (let task = first; task < first + TASKS_PER_PUSH; task += 1) {
+    for (
+      let task = first;
+      task < Math.min(first + TASKS_PER_PUSH, TASKS + 1);
+      task += 1
+    ) {
       const at = new Date(base + task * 1000).toISOString();
       const row = {
         visibility: "organization",
@@ -207,16 +214,7 @@ test(
 
         expect(await longTasksSeen(page)).toBe(0);
 
-        const oldest = boardColumns(page)
-          .nth(1)
-          .getByRole("link")
-          .filter({ hasText: titleOf(1) });
-        if ((await oldest.count()) === 0) {
-          await boardScroller(page).evaluate((element) => {
-            element.scrollTop = 0;
-          });
-        }
-        await oldest.click();
+        await boardColumns(page).nth(1).getByRole("link").last().click();
         await expect(
           memberTask(page).getByRole("list", { name: "Documents" }),
         ).toBeVisible();

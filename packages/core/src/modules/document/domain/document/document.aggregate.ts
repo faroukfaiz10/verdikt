@@ -1,11 +1,9 @@
 import { Entity } from "@repo/core/libs/ddd/entity.base";
 import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
-import type { Visibility } from "@repo/db/synced-table/synced-table";
 
 export interface DocumentProps {
   orgId: string;
   owner: string;
-  visibility: Visibility;
   taskId: string;
   path: string;
   contentHash: string;
@@ -44,7 +42,6 @@ export class DocumentAggregate extends Entity<DocumentProps> {
       props: {
         orgId: identity.orgId,
         owner: identity.owner,
-        visibility: "organization",
         taskId,
         path,
         contentHash,
@@ -62,10 +59,6 @@ export class DocumentAggregate extends Entity<DocumentProps> {
 
   public get owner(): string {
     return this.props.owner;
-  }
-
-  public get visibility(): Visibility {
-    return this.props.visibility;
   }
 
   public get taskId(): string {

@@ -116,7 +116,6 @@ describe.runIf(testDatabaseKind() === "sqlite")(
       expect(found).toMatchObject({
         orgId: ORG_ID,
         owner: IDENTITY.owner,
-        visibility: "organization",
         taskId: TASK_ID,
         path: saved.path,
         contentHash: "b".repeat(64),
@@ -127,6 +126,33 @@ describe.runIf(testDatabaseKind() === "sqlite")(
       });
       await expect(entries()).resolves.toEqual([
         { org_id: ORG_ID, document_id: saved.id, revision: 2 },
+      ]);
+    });
+
+    it("stores a new document as shared with the organisation, and keeps the visibility a row already has", async () => {
+      const shared = document(1);
+      const kept = document(2);
+      await documents.save([shared, kept]);
+      await db
+        .updateTable("document")
+        .set({ visibility: "private" })
+        .where("id", "=", kept.id)
+        .execute();
+      kept.write(
+        { contentHash: "b".repeat(64), size: 9 },
+        { identity: IDENTITY, at: LATER },
+      );
+      await documents.save(kept);
+
+      await expect(
+        db
+          .selectFrom("document")
+          .select(["id", "visibility"])
+          .orderBy("id")
+          .execute(),
+      ).resolves.toEqual([
+        { id: shared.id, visibility: "organization" },
+        { id: kept.id, visibility: "private" },
       ]);
     });
 

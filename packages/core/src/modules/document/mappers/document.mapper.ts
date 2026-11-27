@@ -1,5 +1,6 @@
 import type { PersistenceMapper } from "@repo/core/libs/ddd/mapper.interface";
 import { DocumentAggregate } from "@repo/core/modules/document/domain/document/document.aggregate";
+import { VISIBILITY } from "@repo/db/synced-table/synced-table";
 import type { DocumentTable } from "@repo/db/synced/tables/document.table";
 import type { Insertable, Selectable } from "kysely";
 
@@ -13,7 +14,6 @@ export class DocumentMapper implements PersistenceMapper<
       props: {
         orgId: row.org_id,
         owner: row.owner,
-        visibility: row.visibility,
         taskId: row.task_id,
         path: row.path,
         contentHash: row.content_hash,
@@ -30,7 +30,7 @@ export class DocumentMapper implements PersistenceMapper<
       id: document.id,
       org_id: document.orgId,
       owner: document.owner,
-      visibility: document.visibility,
+      visibility: VISIBILITY.ORGANIZATION,
       created_at: document.createdAt,
       updated_at: document.updatedAt,
       deleted_at: document.deletedAt,

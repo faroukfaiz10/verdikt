@@ -88,7 +88,7 @@ async function startSession(
 
 async function endSession(page: Page): Promise<void> {
   await focusSession(page);
-  await page.keyboard.type("exit-later 0");
+  await page.keyboard.type("fail-later 0");
   await page.keyboard.press("Enter");
 }
 

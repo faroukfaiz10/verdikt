@@ -37,7 +37,7 @@ const BURST_PAUSE_MS = 500;
 const LINES_COMMAND = /^lines (\d+)$/;
 const FLOOD_COMMAND = /^flood (\d+)$/;
 const LATER_COMMAND = /^later (\d+) (\S+)$/;
-const EXIT_LATER_COMMAND = /^exit-later (\d+)$/;
+const FAIL_LATER_COMMAND = /^fail-later (\d+)$/;
 const LINK_COMMAND = /^link (\S+)$/;
 const HOOK_COMMAND = /^hook ([A-Za-z]+)(?: (.+))?$/;
 const HOOK_BIG_COMMAND = /^hook-big ([A-Za-z]+) (\d+)$/;
@@ -163,12 +163,12 @@ function writeLater(delayMs: number, text: string): void {
   }, delayMs);
 }
 
-function exitLater(delayMs: number): void {
+function failLater(delayMs: number): void {
   setTimeout(() => {
     process.stdout.write("exiting\r\n", () => {
       appendFileSync(
         stateFile,
-        `${JSON.stringify({ name: "exit-later", pid: process.pid, written: 1 })}\n`,
+        `${JSON.stringify({ name: "fail-later", pid: process.pid, written: 1 })}\n`,
       );
       exitAsPty();
     });
@@ -557,7 +557,7 @@ function typedLine(line: string): void {
   const lines = LINES_COMMAND.exec(typed);
   const flooding = FLOOD_COMMAND.exec(typed);
   const later = LATER_COMMAND.exec(typed);
-  const exiting = EXIT_LATER_COMMAND.exec(typed);
+  const failing = FAIL_LATER_COMMAND.exec(typed);
   const link = LINK_COMMAND.exec(typed);
   const plain = PLAIN_COMMAND.exec(typed);
   if (
@@ -585,8 +585,8 @@ function typedLine(line: string): void {
     );
   } else if (plain !== null) {
     process.stdout.write(`${plain[1]}\r\n`);
-  } else if (exiting !== null) {
-    exitLater(Number(exiting[1]));
+  } else if (failing !== null) {
+    failLater(Number(failing[1]));
   } else if (later !== null) {
     writeLater(Number(later[1]), later[2] ?? "");
   } else if (lines !== null) {

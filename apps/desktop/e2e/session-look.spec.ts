@@ -270,7 +270,7 @@ test("the Resume bar and the bar of a session that failed sit under the last scr
     await page.keyboard.type(FULL_SCREEN.command);
     await page.keyboard.press("Enter");
     await expectTerminalText(page, FULL_SCREEN.lastLine);
-    await page.keyboard.type("exit-later 0");
+    await page.keyboard.type("fail-later 0");
     await page.keyboard.press("Enter");
 
     const failed = {

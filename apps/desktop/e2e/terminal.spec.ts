@@ -12,7 +12,7 @@ import {
 import {
   type FakeClaudeMode,
   fakeClaudeEnv,
-  exitedLater,
+  failedLater,
   floodWritten,
   installFakeClaude,
   laterWritten,
@@ -52,7 +52,7 @@ const PTY_SILENCE_MS = 6000;
 const SILENCE_WARNING_WITHIN_MS = 15_000;
 const WITHIN_GRACE_MS = 5000;
 const WRITTEN_WHILE_AWAY_MS = 1500;
-const EXITS_WHILE_AWAY_MS = 2500;
+const FAILS_WHILE_AWAY_MS = 2500;
 const ESCAPE_SEQUENCE =
   // oxlint-disable-next-line eslint/no-control-regex -- this regex strips terminal escape sequences, which start with control characters
   /\u001b(\[[0-9;?>]*[ -/]*[@-~]|\][^\u0007]*\u0007|[78])/g;
@@ -518,7 +518,7 @@ test.describe("a terminal whose page went away", () => {
         await typeInto(
           page,
           terminalId,
-          `exit-later ${String(EXITS_WHILE_AWAY_MS)}\r`,
+          `fail-later ${String(FAILS_WHILE_AWAY_MS)}\r`,
         );
 
         await page.reload();
@@ -526,7 +526,7 @@ test.describe("a terminal whose page went away", () => {
         await expect
           .poll(() => alive([agent]), { timeout: GONE_TIMEOUT_MS })
           .toEqual([]);
-        expect(exitedLater(stateFile)).toBe(true);
+        expect(failedLater(stateFile)).toBe(true);
         expect(await attachProbedTerminal(page, terminalId)).toBeNull();
 
         await expect

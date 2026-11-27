@@ -82,7 +82,7 @@ async function sessionWithACopy(
 
   await typeHook(page, "Stop");
   await expect.poll(() => existsSync(files.manifest)).toBe(true);
-  await page.keyboard.type("exit-later 0");
+  await page.keyboard.type("fail-later 0");
   await page.keyboard.press("Enter");
   await expect(sessionFailedBar(page)).toBeVisible();
   return { conversation, files };

@@ -65,7 +65,7 @@ test("a new session shows the first line of its prompt, then the short title Hai
         new RegExp(`^${SHORT}`, "u"),
       );
       await expectTerminalText(page, "fake claude");
-      await typeLine(page, "exit-later 0");
+      await typeLine(page, "fail-later 0");
       await expect(sessionRow(page, `${SHORT}, off`)).toBeVisible();
       await retryButton(page).click();
       await expectTerminalText(page, "fake claude");

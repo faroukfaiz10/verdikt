@@ -266,7 +266,7 @@ test("a claude that exits by itself with an error turns its session off, and Ret
       "--session-id",
     );
 
-    await typeLine(page, "exit-later 0");
+    await typeLine(page, "fail-later 0");
 
     await expect(sessionFailedBar(page)).toBeVisible();
     await expect(sessionRow(page, TITLE)).toHaveAccessibleName(`${TITLE}, off`);
@@ -293,7 +293,7 @@ test("a resumed claude is given the size of the panel, the one the first claude 
     await expect.poll(() => sizeAfter("first-claude")).not.toBeNull();
     const first = await sizeAfter("first-claude");
     expect(first).not.toBe("80x24");
-    await typeLine(page, "exit-later 0");
+    await typeLine(page, "fail-later 0");
     await expect(sessionFailedBar(page)).toBeVisible();
 
     await retryButton(page).click();

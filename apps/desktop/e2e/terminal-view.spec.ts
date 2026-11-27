@@ -275,7 +275,7 @@ test.describe("the terminal on the page", () => {
     await withFakeShell("echo", async (app, page) => {
       await openTaskShell(app, page);
 
-      await typeLine(page, "exit-later 100");
+      await typeLine(page, "fail-later 100");
 
       await expect(
         page.getByText("The shell exited with code 3."),

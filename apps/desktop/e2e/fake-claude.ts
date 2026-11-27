@@ -209,6 +209,6 @@ export function laterWritten(stateFile: string): boolean {
   return written(stateFile, "later") > 0;
 }
 
-export function exitedLater(stateFile: string): boolean {
-  return written(stateFile, "exit-later") > 0;
+export function failedLater(stateFile: string): boolean {
+  return written(stateFile, "fail-later") > 0;
 }

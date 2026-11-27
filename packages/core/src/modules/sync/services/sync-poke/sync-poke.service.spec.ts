@@ -267,6 +267,34 @@ describe("SyncPokeService", () => {
     expect(checks).toBe(1);
   });
 
+  it("starts a new series when the server restarts again after a series that ended on a socket hearing it", () => {
+    open();
+    sockets.last.closed("lost", null);
+    open();
+    sockets.last.poke(5);
+    vi.advanceTimersByTime(2_000);
+    const afterFirst = checks;
+
+    sockets.last.closed("lost", null);
+    open();
+    vi.advanceTimersByTime(2_000);
+
+    expect([afterFirst, checks]).toEqual([1, 3]);
+  });
+
+  it("starts a new series when the server restarts again after a series that ran its six checks", () => {
+    open();
+    sockets.last.closed("lost", null);
+    vi.advanceTimersByTime(10 * MINUTE_MS);
+    const afterFirst = checks;
+
+    open();
+    sockets.last.poke(5);
+    sockets.last.closed("lost", null);
+
+    expect([afterFirst, checks]).toEqual([6, 7]);
+  });
+
   it("starts a new series when a socket that heard a change closes as lost", () => {
     open();
     sockets.last.closed("lost", null);

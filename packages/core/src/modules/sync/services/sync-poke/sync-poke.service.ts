@@ -147,6 +147,7 @@ export class SyncPokeService {
         "the server was checked six times since the poke socket was lost, so it stays closed until the next trigger",
       );
       this.retrying = null;
+      this.recovering = false;
       return;
     }
     this.schedule(retrying, delay);
@@ -177,6 +178,7 @@ export class SyncPokeService {
     }
     if (this.current !== null && this.current.openedOn !== null) {
       this.retrying = null;
+      this.recovering = false;
       return;
     }
     this.attempt();

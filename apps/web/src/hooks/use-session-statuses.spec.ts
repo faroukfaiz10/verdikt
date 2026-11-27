@@ -376,21 +376,25 @@ describe("useSessionsFailed", () => {
   });
 });
 
-describe("useSessionStatusEpoch", () => {
-  it("grows each time a stream replaces the statuses, and not when a change is applied", () => {
-    const { result } = renderHook(() => hooks.useSessionStatusEpoch());
+describe("readSessionStatusEpoch", () => {
+  it("grows each time a stream replaces the statuses, and not when a change is applied, and calls the listeners of a replace only", () => {
     const store = storeActions();
-    expect(result.current).toBe(0);
+    const replaced = vi.fn();
+    const stop = hooks.onSessionStatusReplaced(replaced);
+    expect(hooks.readSessionStatusEpoch()).toBe(0);
 
     act(() => {
       store.apply([{ sessionId: ONE, status: "working", markedUnread: false }]);
     });
-    expect(result.current).toBe(0);
+    expect(hooks.readSessionStatusEpoch()).toBe(0);
+    expect(replaced).not.toHaveBeenCalled();
 
     act(() => {
       store.replace([]);
     });
-    expect(result.current).toBe(1);
+    expect(hooks.readSessionStatusEpoch()).toBe(1);
+    expect(replaced).toHaveBeenCalledOnce();
+    stop();
   });
 
   it("renders no reader again for an empty change or a change to another session", () => {

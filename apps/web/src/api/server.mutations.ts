@@ -9,11 +9,8 @@ import type {
   SignOutDeviceInput,
 } from "@repo/sdk";
 import type { AccessAppLink } from "@repo/sdk/electron-bridge";
-import {
-  useIsMutating,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 
 import { orpc } from "~/lib/host";
 import {
@@ -35,10 +32,17 @@ export function useConnect() {
   });
 }
 
-export function useCheckServer() {
+export function useCheckServer(showsChecking: boolean) {
   const queryClient = useQueryClient();
-  const checking =
-    useIsMutating({ mutationKey: orpc.server.check.mutationKey() }) > 0;
+  const mutations = queryClient.getMutationCache();
+  const checking = useSyncExternalStore(
+    (onChange) => mutations.subscribe(onChange),
+    () =>
+      showsChecking &&
+      queryClient.isMutating({
+        mutationKey: orpc.server.check.mutationKey(),
+      }) > 0,
+  );
   const { mutate } = useMutation({
     mutationKey: orpc.server.check.mutationKey(),
     mutationFn: () => orpc.server.check.call(),

@@ -9,11 +9,16 @@ import { useSharingPause } from "~/hooks/use-sharing-pause";
 const LazyCompatibilityBanner = lazy(loadCompatibilityBanner);
 
 export function ServerCompatibilityContainer() {
-  const connected = (useServer().data?.connection ?? null) !== null;
-  const { check, checking } = useServerCheck();
+  const connection = useServer().data?.connection ?? null;
+  const connected = connection !== null;
   const pause = useSharingPause();
+  const { check, checking } = useServerCheck(pause !== null);
 
-  const checkOnceConnected = useEffectEvent(check);
+  const checkOnceConnected = useEffectEvent(() => {
+    if (connection?.link === "unchecked") {
+      check();
+    }
+  });
 
   useWindowFocus(check);
 

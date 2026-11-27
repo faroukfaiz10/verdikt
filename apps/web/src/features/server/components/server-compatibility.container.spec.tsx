@@ -136,6 +136,22 @@ it("checks the server once connected, and again each time the window comes to th
   });
 });
 
+it("checks nothing once connected when the host has just reached the server, and checks again when the window comes to the front", async () => {
+  host.get.mockResolvedValue({
+    connection: { ...CONNECTION, link: "reachable" },
+  });
+  renderRoot();
+  await screen.findByText("Shell content");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(host.check).not.toHaveBeenCalled();
+
+  window.dispatchEvent(new Event("focus"));
+
+  await waitFor(() => {
+    expect(host.check).toHaveBeenCalledOnce();
+  });
+});
+
 it("checks nothing while the app is solo, even when the window comes to the front", async () => {
   host.get.mockResolvedValue({ connection: null });
   renderRoot();

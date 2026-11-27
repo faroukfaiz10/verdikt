@@ -115,7 +115,10 @@ export async function invalidateServerState(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: serverQuery().queryKey }),
-    queryClient.invalidateQueries({ queryKey: syncModeQuery().queryKey }),
+    queryClient.invalidateQueries({
+      queryKey: syncModeQuery().queryKey,
+      refetchType: "all",
+    }),
   ]);
 }
 

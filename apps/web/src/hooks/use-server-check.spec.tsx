@@ -57,11 +57,16 @@ function renderTwoChecks() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return renderHook(() => [useServerCheck(), useServerCheck()] as const, {
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    ),
-  });
+  return renderHook(
+    () => [useServerCheck(true), useServerCheck(true)] as const,
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    },
+  );
 }
 
 async function connected(
@@ -93,6 +98,54 @@ it("says every caller is checking while any one of them checks", async () => {
   await waitFor(() => {
     expect(result.current[1].checking).toBe(false);
   });
+});
+
+it("does not render a caller that hides the check while another one checks", async () => {
+  const answer = Promise.withResolvers<null>();
+  host.check.mockReturnValue(answer.promise);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const renders = { hidden: 0 };
+  const { result: checker } = renderHook(() => useServerCheck(true), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+  const { result: hidden } = renderHook(
+    () => {
+      renders.hidden += 1;
+      return useServerCheck(false);
+    },
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    },
+  );
+  await waitFor(() => {
+    expect(host.get).toHaveBeenCalled();
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  const before = renders.hidden;
+
+  act(() => {
+    checker.current.check();
+  });
+  await waitFor(() => {
+    expect(checker.current.checking).toBe(true);
+  });
+  act(() => {
+    answer.resolve(null);
+  });
+  await waitFor(() => {
+    expect(checker.current.checking).toBe(false);
+  });
+
+  expect(hidden.current.checking).toBe(false);
+  expect(renders.hidden).toBe(before);
 });
 
 it("runs one check, and says once that the session ended, when two callers ask at the same time", async () => {
@@ -169,7 +222,7 @@ it("reads the members again after a check", async () => {
     defaultOptions: { queries: { retry: false } },
   });
   const { result } = renderHook(
-    () => ({ check: useServerCheck(), members: useMembers(true) }),
+    () => ({ check: useServerCheck(true), members: useMembers(true) }),
     {
       wrapper: ({ children }) => (
         <QueryClientProvider client={queryClient}>

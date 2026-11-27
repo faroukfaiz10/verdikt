@@ -273,6 +273,25 @@ it("renders once when the window leaves, and not again when the host answers the
   expect(containerCommits - before).toBe(1);
 });
 
+it("does not render when the stream opens or opens again, since the stream only makes it tell the host again", async () => {
+  await showAt(SESSION_PATH);
+  const before = containerCommits;
+
+  await send(0);
+  await vi.waitFor(() => {
+    expect(viewed()).toHaveLength(1);
+  });
+  act(() => {
+    host.streams[0]?.fail();
+  });
+  await send(1);
+  await vi.waitFor(() => {
+    expect(viewed()).toHaveLength(2);
+  });
+
+  expect(containerCommits - before).toBe(0);
+});
+
 it("tells the host the user opened a session once, when the route moves to it from another session", async () => {
   await showAt(SESSION_PATH);
   await send(0);

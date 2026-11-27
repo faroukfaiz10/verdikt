@@ -30,9 +30,12 @@ function noticeSessionEnded(
   });
 }
 
-export function useServerCheck(): { check: () => void; checking: boolean } {
+export function useServerCheck(showsChecking: boolean): {
+  check: () => void;
+  checking: boolean;
+} {
   const server = useServer();
-  const { check, checking } = useCheckServer();
+  const { check, checking } = useCheckServer(showsChecking);
   const connection = server.data?.connection ?? null;
   return {
     checking,

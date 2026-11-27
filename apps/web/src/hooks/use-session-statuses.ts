@@ -137,8 +137,16 @@ export function useSessionsFailed(sessions: readonly Session[]): boolean {
   );
 }
 
-export function useSessionStatusEpoch(): number {
-  return useSessionStatusStore((state) => state.epoch);
+export function readSessionStatusEpoch(): number {
+  return useSessionStatusStore.getState().epoch;
+}
+
+export function onSessionStatusReplaced(listener: () => void): () => void {
+  return useSessionStatusStore.subscribe((state, previous) => {
+    if (state.epoch !== previous.epoch) {
+      listener();
+    }
+  });
 }
 
 export function useSessionStatusActions(): SessionStatusActions {

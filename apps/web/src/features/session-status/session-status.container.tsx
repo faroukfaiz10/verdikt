@@ -1,12 +1,13 @@
 import { useLocation, useParams } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { useViewSession } from "~/api/session-status.mutations";
 import { useSessionStatusFeed } from "~/api/session-status.queries";
 import { useSessionTitleFeed } from "~/api/session-title.queries";
 import {
+  onSessionStatusReplaced,
+  readSessionStatusEpoch,
   useSessionStatusActions,
-  useSessionStatusEpoch,
 } from "~/hooks/use-session-statuses";
 import { useWindowFocused } from "~/hooks/use-window-focused";
 
@@ -26,7 +27,6 @@ export function SessionStatusContainer() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const focused = useWindowFocused();
   const viewed = focused ? shown : null;
-  const epoch = useSessionStatusEpoch();
   const { view } = useSessionStatusActions();
   const viewSession = useViewSession();
 
@@ -48,22 +48,37 @@ export function SessionStatusContainer() {
     view(viewed, isDue(openingDue.current, viewed));
   }, [pathname, shown, viewed, view]);
 
-  useLayoutEffect(() => {
-    if (epoch > 0 && isDue(openingDue.current, viewed)) {
-      view(viewed, true);
+  const openWhenDue = useEffectEvent((seen: string | null) => {
+    if (readSessionStatusEpoch() > 0 && isDue(openingDue.current, seen)) {
+      view(seen, true);
     }
-  }, [viewed, epoch, view]);
+  });
 
-  useEffect(() => {
-    if (epoch === 0) {
+  const tellHost = useEffectEvent((seen: string | null) => {
+    if (readSessionStatusEpoch() === 0) {
       return;
     }
-    const opened = isDue(openingDue.current, viewed);
+    const opened = isDue(openingDue.current, seen);
     if (opened) {
       openingDue.current = null;
     }
-    viewSession({ sessionId: viewed, opened });
-  }, [viewed, epoch, viewSession]);
+    viewSession({ sessionId: seen, opened });
+  });
+
+  const tellHostAgain = useEffectEvent(() => {
+    openWhenDue(viewed);
+    tellHost(viewed);
+  });
+
+  useLayoutEffect(() => {
+    openWhenDue(viewed);
+  }, [viewed]);
+
+  useEffect(() => {
+    tellHost(viewed);
+  }, [viewed]);
+
+  useEffect(() => onSessionStatusReplaced(tellHostAgain), []);
 
   return null;
 }

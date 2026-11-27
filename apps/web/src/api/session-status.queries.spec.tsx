@@ -94,7 +94,7 @@ function follow() {
           status: "idle",
           markedUnread: false,
         }),
-        epoch: hooks.useSessionStatusEpoch(),
+        epoch: hooks.readSessionStatusEpoch(),
       };
     },
     { wrapper },

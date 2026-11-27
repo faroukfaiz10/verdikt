@@ -7,9 +7,9 @@ import { useShownUnreachable } from "~/hooks/use-shown-unreachable";
 export function ServerBannerContainer() {
   const status = useHostConnectionStatus();
   const server = useServer();
-  const { check, checking } = useServerCheck();
   const connection = server.data?.connection ?? null;
   const shown = useShownUnreachable(connection?.link ?? null);
+  const { check, checking } = useServerCheck(shown);
 
   if (status !== "connected" || connection === null || !shown) {
     return null;

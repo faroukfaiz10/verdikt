@@ -149,7 +149,6 @@ function Disconnecting({ organisation }: { organisation: string }) {
 export function OrganizationContainer({ upload }: OrganizationContainerProps) {
   const server = useServer();
   const connect = useConnect();
-  const { check, checking } = useServerCheck();
   const signOutDevice = useSignOutDevice();
   const removeMember = useRemoveMember();
   const pause = useSharingPause();
@@ -174,6 +173,7 @@ export function OrganizationContainer({ upload }: OrganizationContainerProps) {
   useSessionEndedNotice(members.error);
   useSessionEndedNotice(removeMember.error);
   const unreachable = useShownUnreachable(connection?.link ?? null);
+  const { check, checking } = useServerCheck(unreachable);
   const sync = useOrganizationSync();
   const work = useExport();
   const [attempt, setAttempt] = useState<Attempt>({

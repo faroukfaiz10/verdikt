@@ -41,7 +41,7 @@ export function memberValuesOf(
 
 export function useMemberRefusal(listError: unknown): MemberRefusal {
   const server = useServer();
-  const { check } = useServerCheck();
+  const { check } = useServerCheck(false);
   const refreshMembers = useRefreshMembers();
   const connection = server.data?.connection ?? null;
 

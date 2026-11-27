@@ -1,0 +1,453 @@
+import { createORPCClient, DynamicLink, ORPCError } from "@orpc/client";
+import type { ClientLink } from "@orpc/client";
+import { RPCLink } from "@orpc/client/message-port";
+import type { ContractRouterClient } from "@orpc/contract";
+
+import {
+  APP_LINK_MESSAGE,
+  APP_LINK_REQUEST,
+  DESKTOP_GLOBAL,
+  HOST_LOST_MESSAGE,
+  HOST_PORT_MESSAGE,
+  HOST_PORT_REQUEST,
+  HOST_RESTART_REQUEST,
+  isAppLink,
+  isShortcutFired,
+  QUIT_ANSWER_MESSAGE,
+  QUIT_REQUEST_MESSAGE,
+  SHORTCUT_MESSAGE,
+  TERMINAL_FOCUS_MESSAGE,
+} from "./electron-bridge.js";
+import type {
+  AppLink,
+  DesktopBridge,
+  QuitAnswer,
+  QuitSubject,
+  ShortcutFired,
+} from "./electron-bridge.js";
+import { isExceptionCode } from "./exception-codes.js";
+import type { ExceptionCode } from "./exception-codes.js";
+import type { HostContract } from "./index.js";
+
+export function exceptionCodeOf(error: unknown): ExceptionCode | null {
+  if (!(error instanceof ORPCError)) {
+    return null;
+  }
+  const code: unknown = error.code;
+  return isExceptionCode(code) ? code : null;
+}
+
+export class HostUnavailableError extends Error {
+  public constructor() {
+    super("the Verdikt host is not running");
+    this.name = "HostUnavailableError";
+  }
+}
+
+export function isHostUnavailable(error: unknown): boolean {
+  return error instanceof HostUnavailableError;
+}
+
+export class HostConnectionLostError extends Error {
+  public constructor(options?: ErrorOptions) {
+    super("the Verdikt host stopped before it answered", options);
+    this.name = "HostConnectionLostError";
+  }
+}
+
+export function isHostConnectionLost(error: unknown): boolean {
+  return error instanceof HostConnectionLostError;
+}
+
+export type HostClient = ContractRouterClient<HostContract>;
+
+export type HostConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "restarting"
+  | "lost";
+
+export type ElectronHostConnection = {
+  client: HostClient;
+  transfer(frame: object, port: MessagePort): Promise<void>;
+  onReconnect(listener: () => void): () => void;
+  status(): HostConnectionStatus;
+  onStatusChange(listener: () => void): () => void;
+  restart(): void;
+  onShortcut(listener: (fired: ShortcutFired) => void): () => void;
+  onAppLink(listener: (link: AppLink) => void): () => void;
+  reportTerminalFocus(focused: boolean): void;
+  onQuitRequest(listener: (subject: QuitSubject) => void): () => void;
+  answerQuit(answer: QuitAnswer): void;
+  dispose(): void;
+};
+
+type HostLink = ClientLink<object>;
+
+type PortLife = { ended: AbortController };
+
+type Connection = { port: MessagePort; link: HostLink; life: PortLife };
+
+type Waiter = {
+  resolve(connection: Connection): void;
+  reject(error: HostUnavailableError): void;
+};
+
+type ConnectionState = {
+  target: Window;
+  status: HostConnectionStatus;
+  current: Connection | null;
+  disposed: boolean;
+  waiting: Waiter[];
+  reconnectListeners: Set<() => void>;
+  statusListeners: Set<() => void>;
+  shortcutListeners: Set<(fired: ShortcutFired) => void>;
+  quitListeners: Set<(subject: QuitSubject) => void>;
+  appLinks: AppLinkInbox;
+};
+
+type AppLinkInbox = {
+  requested: boolean;
+  listeners: Set<(link: AppLink) => void>;
+  unheard: AppLink | null;
+};
+
+function isDesktopBridge(bridge: unknown): bridge is DesktopBridge {
+  return (
+    typeof bridge === "object" &&
+    bridge !== null &&
+    typeof Reflect.get(bridge, "platform") === "string" &&
+    typeof Reflect.get(bridge, "versions") === "object" &&
+    Reflect.get(bridge, "versions") !== null &&
+    typeof Reflect.get(bridge, "pathOfFile") === "function"
+  );
+}
+
+export function getDesktopBridge(
+  target: Window = window,
+): DesktopBridge | null {
+  const bridge: unknown = Reflect.get(target, DESKTOP_GLOBAL);
+  return isDesktopBridge(bridge) ? bridge : null;
+}
+
+export function isDesktopShell(target: Window = window): boolean {
+  return getDesktopBridge(target) !== null;
+}
+
+function messageType(event: MessageEvent, target: Window): unknown {
+  if (event.source !== target) {
+    return null;
+  }
+  const data: unknown = event.data;
+  return typeof data === "object" && data !== null
+    ? Reflect.get(data, "type")
+    : null;
+}
+
+function fireShortcut(state: ConnectionState, event: MessageEvent): void {
+  const data: unknown = event.data;
+  const fired: unknown =
+    typeof data === "object" && data !== null
+      ? Reflect.get(data, "shortcut")
+      : null;
+  if (!isShortcutFired(fired)) {
+    return;
+  }
+  for (const listener of state.shortcutListeners) {
+    listener({ id: fired.id, index: fired.index });
+  }
+}
+
+function receiveAppLink(inbox: AppLinkInbox, event: MessageEvent): void {
+  const data: unknown = event.data;
+  const link: unknown =
+    typeof data === "object" && data !== null
+      ? Reflect.get(data, "link")
+      : null;
+  if (!isAppLink(link)) {
+    return;
+  }
+  const received: AppLink =
+    link.kind === "doc"
+      ? {
+          kind: link.kind,
+          server: link.server,
+          taskId: link.taskId,
+          path: link.path,
+        }
+      : { kind: link.kind, server: link.server, token: link.token };
+  if (inbox.listeners.size === 0) {
+    inbox.unheard = received;
+    return;
+  }
+  for (const listener of inbox.listeners) {
+    listener(received);
+  }
+}
+
+function listenToAppLinks(
+  state: ConnectionState,
+  listener: (link: AppLink) => void,
+): () => void {
+  const inbox = state.appLinks;
+  const stop = addListener(inbox.listeners, listener);
+  if (!inbox.requested) {
+    inbox.requested = true;
+    state.target.postMessage({ type: APP_LINK_REQUEST }, "*");
+  }
+  const unheard = inbox.unheard;
+  if (unheard !== null) {
+    inbox.unheard = null;
+    listener(unheard);
+  }
+  return stop;
+}
+
+function unavailable(state: ConnectionState): boolean {
+  return state.disposed || state.status === "lost";
+}
+
+function currentConnection(
+  state: ConnectionState,
+): Connection | Promise<Connection> {
+  if (state.current) {
+    return state.current;
+  }
+  if (unavailable(state)) {
+    return Promise.reject(new HostUnavailableError());
+  }
+  return new Promise<Connection>((resolve, reject) => {
+    state.waiting.push({ resolve, reject });
+  });
+}
+
+async function currentLink(state: ConnectionState): Promise<HostLink> {
+  return (await currentConnection(state)).link;
+}
+
+async function transferOnCurrentPort(
+  state: ConnectionState,
+  frame: object,
+  transferred: MessagePort,
+): Promise<void> {
+  const { port } = await currentConnection(state);
+  port.postMessage(frame, [transferred]);
+}
+
+function setStatus(state: ConnectionState, status: HostConnectionStatus): void {
+  if (state.status === status) {
+    return;
+  }
+  state.status = status;
+  for (const listener of state.statusListeners) {
+    listener();
+  }
+}
+
+function failWaiting(state: ConnectionState): void {
+  for (const waiter of state.waiting.splice(0)) {
+    waiter.reject(new HostUnavailableError());
+  }
+}
+
+function endingWithPort(
+  life: PortLife,
+  signal: AbortSignal | undefined,
+): AbortSignal {
+  return signal === undefined
+    ? life.ended.signal
+    : AbortSignal.any([signal, life.ended.signal]);
+}
+
+function endPort(life: PortLife): void {
+  life.ended.abort();
+}
+
+function rethrowingAsLost(
+  life: PortLife,
+  signal: AbortSignal | undefined,
+): (error: unknown) => never {
+  return (error) => {
+    if (life.ended.signal.aborted && signal?.aborted !== true) {
+      throw new HostConnectionLostError({ cause: error });
+    }
+    throw error;
+  };
+}
+
+function isStream(value: unknown): value is AsyncIterator<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "next") === "function" &&
+    typeof Reflect.get(value, Symbol.asyncIterator) === "function"
+  );
+}
+
+function streamingUntilLost(
+  stream: AsyncIterator<unknown>,
+  rethrow: (error: unknown) => never,
+): AsyncIterableIterator<unknown> {
+  const ending: AsyncIterableIterator<unknown> = {
+    next: async () => stream.next().catch(rethrow),
+    return: async (value?: unknown) =>
+      (await stream.return?.(value)) ?? { done: true, value },
+    [Symbol.asyncIterator]: () => ending,
+  };
+  return ending;
+}
+
+function failingAsLost(life: PortLife, link: HostLink): HostLink {
+  return {
+    call: async (path, input, options) => {
+      const rethrow = rethrowingAsLost(life, options.signal);
+      const output = await link
+        .call(path, input, {
+          ...options,
+          signal: endingWithPort(life, options.signal),
+        })
+        .catch(rethrow);
+      return isStream(output) ? streamingUntilLost(output, rethrow) : output;
+    },
+  };
+}
+
+function close(connection: Connection | null): void {
+  if (connection) {
+    endPort(connection.life);
+    connection.port.close();
+  }
+}
+
+function adoptPort(state: ConnectionState, port: MessagePort): void {
+  const previous = state.current;
+  const reconnected = state.status !== "connecting";
+  const life: PortLife = { ended: new AbortController() };
+  port.addEventListener("close", () => {
+    endPort(life);
+    if (state.current?.port === port) {
+      state.current = null;
+      if (!unavailable(state)) {
+        setStatus(state, "reconnecting");
+      }
+    }
+  });
+  const connection: Connection = {
+    port,
+    life,
+    link: failingAsLost(life, new RPCLink({ port })),
+  };
+  port.start();
+  state.current = connection;
+  for (const waiter of state.waiting.splice(0)) {
+    waiter.resolve(connection);
+  }
+  close(previous);
+  setStatus(state, "connected");
+  if (reconnected) {
+    for (const listener of state.reconnectListeners) {
+      listener();
+    }
+  }
+}
+
+function loseHost(state: ConnectionState): void {
+  closeConnection(state);
+  setStatus(state, "lost");
+  failWaiting(state);
+}
+
+function restartHost(state: ConnectionState): void {
+  if (state.status !== "lost" || state.disposed) {
+    return;
+  }
+  setStatus(state, "restarting");
+  state.target.postMessage({ type: HOST_RESTART_REQUEST }, "*");
+}
+
+function addListener<Listener>(
+  listeners: Set<Listener>,
+  listener: Listener,
+): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function closeConnection(state: ConnectionState): void {
+  const current = state.current;
+  state.current = null;
+  close(current);
+}
+
+export function connectElectronHost(
+  target: Window = window,
+): ElectronHostConnection {
+  const state: ConnectionState = {
+    target,
+    status: "connecting",
+    current: null,
+    disposed: false,
+    waiting: [],
+    reconnectListeners: new Set(),
+    statusListeners: new Set(),
+    shortcutListeners: new Set(),
+    quitListeners: new Set(),
+    appLinks: { requested: false, listeners: new Set(), unheard: null },
+  };
+
+  const onMessage = (event: MessageEvent): void => {
+    const type = messageType(event, target);
+    if (type === HOST_PORT_MESSAGE) {
+      const port = event.ports[0];
+      if (port) {
+        adoptPort(state, port);
+      }
+    } else if (type === HOST_LOST_MESSAGE) {
+      loseHost(state);
+    } else if (type === SHORTCUT_MESSAGE) {
+      fireShortcut(state, event);
+    } else if (type === APP_LINK_MESSAGE) {
+      receiveAppLink(state.appLinks, event);
+    } else if (type === QUIT_REQUEST_MESSAGE) {
+      const subject =
+        Reflect.get(Object(event.data), "subject") === "window"
+          ? "window"
+          : "app";
+      for (const listener of state.quitListeners) {
+        listener(subject);
+      }
+    }
+  };
+
+  target.addEventListener("message", onMessage);
+  target.postMessage({ type: HOST_PORT_REQUEST }, "*");
+
+  const link = new DynamicLink<object>(() => currentLink(state));
+
+  return {
+    client: createORPCClient<HostClient>(link),
+    transfer: (frame, port) => transferOnCurrentPort(state, frame, port),
+    onReconnect: (listener) => addListener(state.reconnectListeners, listener),
+    status: () => state.status,
+    onStatusChange: (listener) => addListener(state.statusListeners, listener),
+    restart: () => restartHost(state),
+    onShortcut: (listener) => addListener(state.shortcutListeners, listener),
+    onAppLink: (listener) => listenToAppLinks(state, listener),
+    reportTerminalFocus(focused) {
+      target.postMessage({ type: TERMINAL_FOCUS_MESSAGE, focused }, "*");
+    },
+    onQuitRequest: (listener) => addListener(state.quitListeners, listener),
+    answerQuit(answer) {
+      target.postMessage({ type: QUIT_ANSWER_MESSAGE, answer }, "*");
+    },
+    dispose() {
+      target.removeEventListener("message", onMessage);
+      state.disposed = true;
+      closeConnection(state);
+      failWaiting(state);
+    },
+  };
+}

@@ -1,0 +1,145 @@
+import { eventIterator, oc } from "@orpc/contract";
+import { z } from "zod";
+
+import {
+  effortSchema,
+  modelSchema,
+  permissionModeSchema,
+} from "./preference.contract.js";
+import { PROMPT_MAX_LENGTH } from "./task-title.js";
+
+export const sessionStatusSchema = z.enum([
+  "idle",
+  "working",
+  "unread",
+  "needs-input",
+  "failed",
+]);
+
+export const sessionStateSchema = z.enum(["on", "off"]);
+
+export const sessionSchema = z.strictObject({
+  id: z.uuid(),
+  title: z.string(),
+  status: sessionStatusSchema,
+  markedUnread: z.boolean(),
+  state: sessionStateSchema,
+  lastActiveAt: z.iso.datetime(),
+  conversationMissing: z.boolean(),
+});
+
+export const sessionPromptSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PROMPT_MAX_LENGTH);
+
+export const sessionChoicesSchema = z.object({
+  model: modelSchema,
+  effort: effortSchema,
+  permissionMode: permissionModeSchema,
+  fastMode: z.boolean(),
+});
+
+export const createSessionInputSchema = sessionChoicesSchema.extend({
+  id: z.uuidv7(),
+  taskId: z.uuid(),
+  prompt: sessionPromptSchema,
+});
+
+export const turnSessionInputSchema = z.object({
+  sessionId: z.uuid(),
+  state: sessionStateSchema,
+});
+
+export const renameSessionInputSchema = z.object({
+  sessionId: z.uuid(),
+  title: z.string().trim().min(1),
+});
+
+export const viewSessionInputSchema = z.object({
+  sessionId: z.uuid().nullable(),
+  opened: z.boolean().default(false),
+});
+
+export const markSessionUnreadInputSchema = z.object({
+  sessionId: z.uuid(),
+});
+
+export const archiveSessionInputSchema = z.object({
+  sessionId: z.uuid(),
+});
+
+export const restoreSessionInputSchema = z.object({
+  taskId: z.uuid(),
+  sessionId: z.uuid(),
+});
+
+export const pasteIntoSessionInputSchema = z.object({
+  sessionId: z.uuid(),
+  text: z.string(),
+});
+
+export const sessionStatusChangeSchema = z.strictObject({
+  sessionId: z.uuid(),
+  status: sessionStatusSchema,
+  markedUnread: z.boolean(),
+});
+
+export const sessionStatusChangesSchema = z.strictObject({
+  changes: z.array(sessionStatusChangeSchema),
+});
+
+export const sessionTitleChangeSchema = z.strictObject({
+  sessionId: z.uuid(),
+  title: z.string(),
+});
+
+export const sessionDoneSchema = z.null();
+
+export const agentInstructionSchema = z.strictObject({ text: z.string() });
+
+export const sessionScreenInputSchema = z.object({
+  sessionId: z.uuid(),
+});
+
+export const sessionScreenSchema = z
+  .strictObject({ screen: z.string() })
+  .nullable();
+
+export const sessionContract = {
+  create: oc.input(createSessionInputSchema).output(sessionSchema),
+  turn: oc.input(turnSessionInputSchema).output(sessionDoneSchema),
+  rename: oc.input(renameSessionInputSchema).output(sessionDoneSchema),
+  view: oc.input(viewSessionInputSchema).output(sessionDoneSchema),
+  markUnread: oc.input(markSessionUnreadInputSchema).output(sessionDoneSchema),
+  paste: oc.input(pasteIntoSessionInputSchema).output(sessionDoneSchema),
+  archive: oc.input(archiveSessionInputSchema).output(sessionDoneSchema),
+  restore: oc.input(restoreSessionInputSchema).output(sessionSchema),
+  watchStatuses: oc.output(eventIterator(sessionStatusChangesSchema)),
+  watchTitles: oc.output(eventIterator(sessionTitleChangeSchema)),
+  agentInstruction: oc.output(agentInstructionSchema),
+  lastScreen: oc.input(sessionScreenInputSchema).output(sessionScreenSchema),
+};
+
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+export type SessionState = z.infer<typeof sessionStateSchema>;
+export type Session = z.infer<typeof sessionSchema>;
+export type SessionChoices = z.infer<typeof sessionChoicesSchema>;
+export type CreateSessionInput = z.infer<typeof createSessionInputSchema>;
+export type TurnSessionInput = z.infer<typeof turnSessionInputSchema>;
+export type RenameSessionInput = z.infer<typeof renameSessionInputSchema>;
+export type SessionDone = z.infer<typeof sessionDoneSchema>;
+export type ViewSessionInput = z.infer<typeof viewSessionInputSchema>;
+export type MarkSessionUnreadInput = z.infer<
+  typeof markSessionUnreadInputSchema
+>;
+export type ArchiveSessionInput = z.infer<typeof archiveSessionInputSchema>;
+export type RestoreSessionInput = z.infer<typeof restoreSessionInputSchema>;
+export type PasteIntoSessionInput = z.infer<typeof pasteIntoSessionInputSchema>;
+export type SessionStatusChange = z.infer<typeof sessionStatusChangeSchema>;
+export type SessionStatusChanges = z.infer<typeof sessionStatusChangesSchema>;
+export type SessionTitleChange = z.infer<typeof sessionTitleChangeSchema>;
+export type AgentInstruction = z.infer<typeof agentInstructionSchema>;
+export type SessionScreenInput = z.infer<typeof sessionScreenInputSchema>;
+export type SessionScreen = z.infer<typeof sessionScreenSchema>;

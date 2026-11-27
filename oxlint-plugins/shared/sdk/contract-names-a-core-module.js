@@ -16,7 +16,7 @@ export const contractNamesACoreModule = {
   },
   create(context) {
     const contract = locateContractFile(context.filename);
-    if (contract === null) return {};
+    if (contract === null || !coreIsInTree(contract)) return {};
     if (!isCoreModule(contract)) {
       return reportOnWholeFile(
         context,
@@ -36,6 +36,10 @@ export const contractNamesACoreModule = {
     };
   },
 };
+
+function coreIsInTree({ sourceDirectory }) {
+  return existsSync(resolve(sourceDirectory, "../../core/src/modules"));
+}
 
 function isCoreModule({ sourceDirectory, moduleName }) {
   const directory = resolve(

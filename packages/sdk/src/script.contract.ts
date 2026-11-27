@@ -1,0 +1,159 @@
+import { eventIterator, oc } from "@orpc/contract";
+import { z } from "zod";
+
+export const scriptNameSchema = z.enum(["launch", "teardown"]);
+
+export const scriptRunStatusSchema = z.enum([
+  "idle",
+  "starting",
+  "waiting",
+  "declined",
+  "running",
+  "passed",
+  "failed",
+  "absent",
+]);
+
+export const scriptFailureSchema = z.enum([
+  "exit",
+  "signal",
+  "spawn",
+  "prepare",
+  "unreadable",
+  "interrupted",
+  "stopped",
+]);
+
+export const scriptLogLineSchema = z.strictObject({
+  n: z.number().int(),
+  stream: z.enum(["out", "err"]),
+  text: z.string(),
+});
+
+export const scriptDiffLineSchema = z.strictObject({
+  change: z.enum(["same", "added", "removed"]),
+  before: z.number().int().nullable(),
+  after: z.number().int().nullable(),
+  text: z.string(),
+});
+
+export const scriptDiffSchema = z.strictObject({
+  added: z.number().int(),
+  removed: z.number().int(),
+  lines: z.array(scriptDiffLineSchema),
+});
+
+export const trustQuestionSchema = z.strictObject({
+  kind: z.enum(["first", "new", "changed"]),
+  fingerprint: z.string(),
+  lineCount: z.number().int(),
+  content: z.string(),
+  diff: scriptDiffSchema.nullable(),
+});
+
+export const scriptRunEndSchema = z.strictObject({
+  failure: scriptFailureSchema.nullable(),
+  exitCode: z.number().int().nullable(),
+  signal: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  pathSeen: z.string().nullable(),
+});
+
+export const scriptRunStateSchema = z.strictObject({
+  status: scriptRunStatusSchema,
+  question: trustQuestionSchema.nullable(),
+  end: scriptRunEndSchema.nullable(),
+});
+
+export const scriptRunSchema = z.strictObject({
+  taskId: z.uuid(),
+  script: scriptNameSchema,
+  repoName: z.string(),
+  worktree: z.string(),
+  file: z.string(),
+  port: z.number().int().nullable(),
+  state: scriptRunStateSchema,
+  lines: z.array(scriptLogLineSchema),
+  dropped: z.number().int(),
+  next: z.number().int(),
+});
+
+export const scriptRunChangeSchema = z.strictObject({
+  state: scriptRunStateSchema.nullable(),
+  port: z.number().int().nullable(),
+  lines: z.array(scriptLogLineSchema),
+  dropped: z.number().int(),
+  next: z.number().int(),
+});
+
+export const scriptInputSchema = z.object({
+  taskId: z.uuid(),
+  script: scriptNameSchema,
+});
+
+export const watchScriptRunInputSchema = z.object({
+  taskId: z.uuid(),
+  script: scriptNameSchema,
+  after: z.number().int().min(0),
+});
+
+export const trustScriptInputSchema = z.object({
+  taskId: z.uuid(),
+  script: scriptNameSchema,
+  fingerprint: z.string().min(1),
+});
+
+export const trustedRepoScriptSchema = z.strictObject({
+  script: scriptNameSchema,
+  file: z.string(),
+});
+
+export const trustedRepoSchema = z.strictObject({
+  repoId: z.uuid(),
+  name: z.string(),
+  scripts: z.array(trustedRepoScriptSchema),
+});
+
+export const trustedReposSchema = z.strictObject({
+  repos: z.array(trustedRepoSchema),
+  portRangeSize: z.number().int(),
+});
+
+export const revokeTrustInputSchema = z.object({
+  repoId: z.uuid(),
+});
+
+export const scriptDoneSchema = z.null();
+
+export const scriptContract = {
+  get: oc.input(scriptInputSchema).output(scriptRunSchema),
+  watchRun: oc
+    .input(watchScriptRunInputSchema)
+    .output(eventIterator(scriptRunChangeSchema)),
+  run: oc.input(scriptInputSchema).output(scriptRunSchema),
+  trust: oc.input(trustScriptInputSchema).output(scriptRunSchema),
+  decline: oc.input(scriptInputSchema).output(scriptRunSchema),
+  trusted: oc.output(trustedReposSchema),
+  revoke: oc.input(revokeTrustInputSchema).output(scriptDoneSchema),
+};
+
+export type ScriptName = z.infer<typeof scriptNameSchema>;
+export type ScriptRunStatus = z.infer<typeof scriptRunStatusSchema>;
+export type ScriptFailure = z.infer<typeof scriptFailureSchema>;
+export type ScriptLogLine = z.infer<typeof scriptLogLineSchema>;
+export type ScriptDiffLine = z.infer<typeof scriptDiffLineSchema>;
+export type ScriptDiff = z.infer<typeof scriptDiffSchema>;
+export type TrustQuestion = z.infer<typeof trustQuestionSchema>;
+export type ScriptRunEnd = z.infer<typeof scriptRunEndSchema>;
+export type ScriptRunState = z.infer<typeof scriptRunStateSchema>;
+export type ScriptRun = z.infer<typeof scriptRunSchema>;
+export type ScriptRunChange = z.infer<typeof scriptRunChangeSchema>;
+export type ScriptInput = z.infer<typeof scriptInputSchema>;
+export type WatchScriptRunInput = z.infer<typeof watchScriptRunInputSchema>;
+export type TrustScriptInput = z.infer<typeof trustScriptInputSchema>;
+export type TrustedRepoScript = z.infer<typeof trustedRepoScriptSchema>;
+export type TrustedRepo = z.infer<typeof trustedRepoSchema>;
+export type TrustedRepos = z.infer<typeof trustedReposSchema>;
+export type RevokeTrustInput = z.infer<typeof revokeTrustInputSchema>;
+export type ScriptDone = z.infer<typeof scriptDoneSchema>;

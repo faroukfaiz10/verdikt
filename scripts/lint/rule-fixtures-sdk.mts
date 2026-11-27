@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import type { Sample } from "./rule-fixtures-kit.mts";
 
 export type SdkPackage = { config: string; scope: string };
@@ -7,6 +9,8 @@ const IMPORTS = `import { oc } from "@orpc/contract";\nimport { z } from "zod";\
 const lines = (...parts: string[]): string => `${parts.join("\n")}\n`;
 
 const contract = (body: string): string => `${IMPORTS}\n${body}`;
+
+const CORE_IN_TREE = existsSync("packages/core/src/modules");
 
 export function sdkSamples(pkg: SdkPackage): Sample[] {
   const src = pkg.scope;
@@ -53,7 +57,7 @@ export function sdkSamples(pkg: SdkPackage): Sample[] {
       ),
       fires: [
         "verdikt-sdk/contract-holds-only-declarations",
-        "verdikt-sdk/contract-names-a-core-module",
+        ...(CORE_IN_TREE ? ["verdikt-sdk/contract-names-a-core-module"] : []),
         "verdikt-sdk/contract-is-mounted-in-host-contract",
       ],
       silent: [],

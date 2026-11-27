@@ -1,0 +1,38 @@
+{
+  "name": "@repo/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./electron-bridge": "./src/electron-bridge.ts",
+    "./electron-client": "./src/electron-client.ts",
+    "./exception-codes": "./src/exception-codes.ts",
+    "./paste-safety": "./src/paste-safety.ts",
+    "./terminal-channel": "./src/terminal-channel.ts",
+    "./task-title": "./src/task-title.ts",
+    "./uuid-v7": "./src/uuid-v7.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "cd ../.. && oxlint --format=default --deny-warnings --report-unused-disable-directives-severity=error -c packages/sdk/.oxlintrc.json packages/sdk"
+  },
+  "dependencies": {
+    "@orpc/client": "catalog:",
+    "@orpc/contract": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@orpc/server": "catalog:",
+    "@repo/typescript-config": "workspace:*",
+    "vitest": "catalog:"
+  }
+}

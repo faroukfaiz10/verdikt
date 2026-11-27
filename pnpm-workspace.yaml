@@ -37,7 +37,11 @@ permissions:
     skills: false
 
 catalog:
+  "@orpc/client": ^1.16.1
+  "@orpc/contract": ^1.16.1
+  "@orpc/server": ^1.16.1
   "@types/node": ^24.19.2
   tsx: ^4.23.13
   typescript: 7.0.2
   vitest: ^5.0.5
+  zod: ^4.6.7

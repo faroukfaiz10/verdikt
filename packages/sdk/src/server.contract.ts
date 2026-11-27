@@ -1,0 +1,158 @@
+import { oc } from "@orpc/contract";
+import { z } from "zod";
+
+import { APP_LINK_KINDS } from "./electron-bridge.js";
+
+export const serverRoleSchema = z.enum(["owner", "admin", "member"]);
+
+export const serverLinkSchema = z.enum([
+  "unchecked",
+  "reachable",
+  "unreachable",
+]);
+
+export const serverIncompatibilitySchema = z.strictObject({
+  outdated: z.enum(["app", "server"]),
+  version: z.string(),
+  neededVersion: z.string(),
+});
+
+export const serverConnectionSchema = z.strictObject({
+  organisation: z.strictObject({ name: z.string() }),
+  server: z.strictObject({ origin: z.string(), host: z.string() }),
+  account: z.strictObject({ email: z.string(), role: serverRoleSchema }),
+  link: serverLinkSchema,
+  incompatibility: serverIncompatibilitySchema.nullable(),
+});
+
+export const serverSchema = z.strictObject({
+  connection: serverConnectionSchema.nullable(),
+});
+
+export const connectServerInputSchema = z.object({
+  server: z.string(),
+  email: z.string(),
+  password: z.string(),
+});
+
+export const serverDoneSchema = z.null();
+
+export const deviceSchema = z.strictObject({
+  id: z.string(),
+  name: z.string().nullable(),
+  appVersion: z.string().nullable(),
+  signedInAt: z.string(),
+  lastActiveAt: z.string(),
+  current: z.boolean(),
+});
+
+export const deviceListSchema = z.strictObject({
+  devices: z.array(deviceSchema),
+});
+
+export const signOutDeviceInputSchema = z.object({ deviceId: z.string() });
+
+export const accessLinkPasswordSchema = z.string().min(12).max(128);
+
+export const openAccessLinkInputSchema = z.object({
+  kind: z.enum(APP_LINK_KINDS),
+  server: z.string(),
+  token: z.string(),
+});
+
+export const accessLinkSchema = z.strictObject({
+  kind: z.enum(["invitation", "first-admin", "reset"]),
+  state: z.enum(["valid", "used", "expired", "unknown"]),
+  organisation: z.strictObject({ name: z.string() }).nullable(),
+  server: z.strictObject({ host: z.string() }),
+  invitedBy: z.string().nullable(),
+  email: z.string().nullable(),
+});
+
+export const openedAccessLinkSchema = accessLinkSchema.pick({
+  kind: true,
+  server: true,
+});
+
+export const pendingAccessLinkSchema = z.strictObject({
+  link: accessLinkSchema.nullable(),
+});
+
+export const acceptAccessLinkInputSchema = z.object({
+  email: z.string().nullable(),
+  password: accessLinkPasswordSchema,
+});
+
+export const memberSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  role: serverRoleSchema,
+  deviceCount: z.number().int(),
+  you: z.boolean(),
+});
+
+export const memberListSchema = z.strictObject({
+  members: z.array(memberSchema),
+});
+
+export const memberInputSchema = z.object({ memberId: z.string() });
+
+export const devicesSignedOutSchema = z.strictObject({
+  devicesSignedOut: z.number().int(),
+});
+
+export const issuedAccessLinkSchema = z.strictObject({
+  id: z.string(),
+  url: z.string(),
+});
+
+export const revokeAccessLinkInputSchema = z.object({ linkId: z.string() });
+
+export const serverContract = {
+  get: oc.output(serverSchema),
+  connect: oc.input(connectServerInputSchema).output(serverDoneSchema),
+  check: oc.output(serverDoneSchema),
+  listDevices: oc.output(deviceListSchema),
+  signOutDevice: oc.input(signOutDeviceInputSchema).output(serverDoneSchema),
+  openAccessLink: oc
+    .input(openAccessLinkInputSchema)
+    .output(openedAccessLinkSchema),
+  getAccessLink: oc.output(pendingAccessLinkSchema),
+  acceptAccessLink: oc
+    .input(acceptAccessLinkInputSchema)
+    .output(serverDoneSchema),
+  dismissAccessLink: oc.output(serverDoneSchema),
+  listMembers: oc.output(memberListSchema),
+  removeMember: oc.input(memberInputSchema).output(devicesSignedOutSchema),
+  resetMemberPassword: oc
+    .input(memberInputSchema)
+    .output(devicesSignedOutSchema),
+  createInvitationLink: oc.output(issuedAccessLinkSchema),
+  createResetLink: oc.input(memberInputSchema).output(issuedAccessLinkSchema),
+  revokeAccessLink: oc
+    .input(revokeAccessLinkInputSchema)
+    .output(serverDoneSchema),
+};
+
+export type ServerRole = z.infer<typeof serverRoleSchema>;
+export type ServerLink = z.infer<typeof serverLinkSchema>;
+export type ServerIncompatibility = z.infer<typeof serverIncompatibilitySchema>;
+export type ServerConnection = z.infer<typeof serverConnectionSchema>;
+export type Server = z.infer<typeof serverSchema>;
+export type ConnectServerInput = z.infer<typeof connectServerInputSchema>;
+export type ServerDone = z.infer<typeof serverDoneSchema>;
+export type Device = z.infer<typeof deviceSchema>;
+export type DeviceList = z.infer<typeof deviceListSchema>;
+export type SignOutDeviceInput = z.infer<typeof signOutDeviceInputSchema>;
+export type OpenAccessLinkInput = z.infer<typeof openAccessLinkInputSchema>;
+export type AccessLink = z.infer<typeof accessLinkSchema>;
+export type OpenedAccessLink = z.infer<typeof openedAccessLinkSchema>;
+export type PendingAccessLink = z.infer<typeof pendingAccessLinkSchema>;
+export type AcceptAccessLinkInput = z.infer<typeof acceptAccessLinkInputSchema>;
+export type Member = z.infer<typeof memberSchema>;
+export type MemberList = z.infer<typeof memberListSchema>;
+export type MemberInput = z.infer<typeof memberInputSchema>;
+export type DevicesSignedOut = z.infer<typeof devicesSignedOutSchema>;
+export type IssuedAccessLink = z.infer<typeof issuedAccessLinkSchema>;
+export type RevokeAccessLinkInput = z.infer<typeof revokeAccessLinkInputSchema>;

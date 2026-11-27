@@ -1,0 +1,138 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../config/oxlint/browser.json"],
+  "jsPlugins": ["../../oxlint-plugins/shared/sdk/index.js"],
+  "env": {
+    "browser": true,
+    "builtin": true,
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "**/*.d.ts",
+    "**/.turbo/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/out/**"
+  ],
+  "settings": {
+    "import/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/sdk/tsconfig.json"]
+      }
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "alwaysTryTypes": true,
+        "project": ["packages/sdk/tsconfig.json"]
+      }
+    }
+  },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": [
+              "*",
+              "!@orpc/client",
+              "!@orpc/client/**",
+              "!@orpc/contract",
+              "!@orpc/contract/**",
+              "!./*",
+              "!zod",
+              "!zod/**"
+            ],
+            "message": "@repo/sdk imports only @orpc/client, @orpc/contract, zod and its own files, because the UI bundles it and anything else would carry backend or Node code into the browser."
+          }
+        ]
+      }
+    ],
+    "no-unused-vars": [
+      "error",
+      {
+        "args": "all",
+        "argsIgnorePattern": "^_",
+        "caughtErrors": "all",
+        "caughtErrorsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_",
+        "ignoreRestSiblings": true,
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "typescript/explicit-module-boundary-types": [
+      "error",
+      {
+        "allowArgumentsExplicitlyTypedAsAny": false,
+        "allowDirectConstAssertionInArrowFunctions": true,
+        "allowHigherOrderFunctions": true,
+        "allowTypedFunctionExpressions": true
+      }
+    ],
+    "verdikt-sdk/contract-holds-only-declarations": "error",
+    "verdikt-sdk/contract-is-mounted-in-host-contract": "error",
+    "verdikt-sdk/contract-names-a-core-module": "error",
+    "verdikt-sdk/contract-output-fields-required": "error",
+    "verdikt-sdk/no-reserved-contract-key": "error",
+    "verdikt-sdk/procedure-declares-an-output": "error",
+    "verdikt-sdk/src-holds-only-known-files": "error",
+    "verdikt-style/absence-is-null": "error"
+  },
+  "overrides": [
+    // These import patterns guard what the package ships; a build or test config runs on the developer's machine and ships nothing.
+    {
+      "files": ["tsdown.config.ts", "vitest.config.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": ["src/*.contract.ts", "src/index.ts"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "route",
+            "message": "`.route()` only shapes OpenAPI routes, which the host never serves since it speaks RPC over a MessagePort, and oRPC v2 drops it from the contract builder. Remove it."
+          },
+          {
+            "property": "prefix",
+            "message": "`.prefix()` only shapes OpenAPI routes, which the host never serves since it speaks RPC over a MessagePort, and oRPC v2 drops it from the contract builder. Remove it."
+          },
+          {
+            "property": "tag",
+            "message": "`.tag()` only shapes OpenAPI routes, which the host never serves since it speaks RPC over a MessagePort, and oRPC v2 drops it from the contract builder. Remove it."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.spec.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "*",
+                  "!@orpc/**",
+                  "!./*",
+                  "!vitest",
+                  "!vitest/**",
+                  "!zod",
+                  "!zod/**"
+                ],
+                "message": "A spec of @repo/sdk imports only @orpc/*, vitest, zod and the sdk's own files, so the package keeps no dependency the UI bundle cannot carry."
+              }
+            ]
+          }
+        ],
+        "typescript/explicit-module-boundary-types": "off",
+        "typescript/no-non-null-assertion": "off",
+        "typescript/unbound-method": "allow"
+      }
+    }
+  ]
+}

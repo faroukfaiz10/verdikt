@@ -1,0 +1,286 @@
+import { eventIterator, oc } from "@orpc/contract";
+import { z } from "zod";
+
+import {
+  sessionChoicesSchema,
+  sessionPromptSchema,
+  sessionSchema,
+} from "./session.contract.js";
+
+export const worktreeStatusSchema = z.enum(["creating", "ready", "failed"]);
+
+export const worktreeFailureSchema = z.enum([
+  "repo-missing",
+  "base-missing",
+  "branch-unavailable",
+  "path-taken",
+  "timed-out",
+  "git-missing",
+  "git-too-old",
+  "interrupted",
+  "unknown",
+]);
+
+export const worktreeSchema = z.strictObject({
+  status: worktreeStatusSchema,
+  path: z.string().nullable(),
+  failure: worktreeFailureSchema.nullable(),
+});
+
+export const taskStateSchema = z.enum(["on", "off"]);
+
+export const taskRunningSchema = z.enum(["running", "ready", "stopped"]);
+
+export const taskRunningChangesSchema = z.strictObject({
+  changes: z.array(
+    z.strictObject({ taskId: z.uuid(), running: taskRunningSchema }),
+  ),
+});
+
+export const taskSchema = z.strictObject({
+  id: z.uuid(),
+  title: z.string(),
+  pinned: z.boolean(),
+  sessions: z.array(sessionSchema),
+  repoName: z.string().nullable(),
+  branch: z.string().nullable(),
+  worktree: worktreeSchema.nullable(),
+  state: taskStateSchema,
+});
+
+export const taskListSchema = z.strictObject({
+  tasks: z.array(taskSchema),
+});
+
+export const archivedTaskSchema = z.strictObject({
+  id: z.uuid(),
+  title: z.string(),
+  repoName: z.string().nullable(),
+  sessionCount: z.number().int().nonnegative(),
+  documentCount: z.number().int().nonnegative().nullable(),
+  archivedAt: z.iso.datetime(),
+});
+
+export const archivedSessionSchema = z.strictObject({
+  id: z.uuid(),
+  title: z.string(),
+  taskId: z.uuid(),
+  taskTitle: z.string(),
+  repoName: z.string().nullable(),
+  archivedAt: z.iso.datetime(),
+});
+
+export const archivedListSchema = z.strictObject({
+  tasks: z.array(archivedTaskSchema),
+  sessions: z.array(archivedSessionSchema),
+});
+
+export const moveTaskInputSchema = z.object({
+  taskId: z.uuid(),
+  beforeTaskId: z.uuid().nullable(),
+});
+
+export const createTaskInputSchema = z.object({
+  id: z.uuidv7(),
+  prompt: sessionPromptSchema,
+  repoId: z.uuid(),
+  session: sessionChoicesSchema.extend({ id: z.uuidv7() }),
+});
+
+export const renameTaskInputSchema = z.object({
+  taskId: z.uuid(),
+  title: z.string().trim().min(1),
+});
+
+export const turnTaskInputSchema = z.object({
+  taskId: z.uuid(),
+  state: taskStateSchema,
+});
+
+export const pinTaskInputSchema = z.object({
+  taskId: z.uuid(),
+});
+
+export const unpinTaskInputSchema = z.object({
+  taskId: z.uuid(),
+});
+
+export const archiveTaskInputSchema = z.object({
+  taskId: z.uuid(),
+});
+
+export const archiveOutcomeSchema = z.strictObject({
+  outcome: z.enum(["done", "failed"]),
+});
+
+export const uncommittedFileSchema = z.strictObject({
+  path: z.string(),
+  status: z.enum(["modified", "untracked", "added", "deleted"]),
+  added: z.number().int().nonnegative().nullable(),
+  removed: z.number().int().nonnegative().nullable(),
+});
+
+export const uncommittedSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("listed"),
+    files: z.array(uncommittedFileSchema),
+    total: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ kind: z.literal("unknown") }),
+  z.strictObject({ kind: z.literal("none") }),
+]);
+
+export const taskUncommittedSchema = z.strictObject({
+  uncommitted: uncommittedSchema,
+});
+
+export const taskDoneSchema = z.null();
+
+export const restoreTaskInputSchema = z.object({
+  taskId: z.uuid(),
+});
+
+export const watchRestoreInputSchema = z.object({
+  taskId: z.uuid(),
+  after: z.number().int().min(0),
+});
+
+export const restoreStepSchema = z.enum([
+  "worktree",
+  "documents",
+  "launch",
+  "resume",
+]);
+
+export const restoreFailureCauseSchema = z.enum([
+  "path-occupied",
+  "branch-elsewhere",
+  "branch-missing",
+  "branch-unavailable",
+  "locked-by-other",
+  "repo-missing",
+  "base-missing",
+  "git-missing",
+  "git-too-old",
+  "timed-out",
+  "interrupted",
+  "unknown",
+]);
+
+export const restoreRunSchema = z.strictObject({
+  kind: z.enum(["task", "worktree", "new-worktree"]),
+  step: restoreStepSchema,
+  failure: z
+    .strictObject({
+      cause: restoreFailureCauseSchema,
+      detail: z.string().nullable(),
+    })
+    .nullable(),
+  sessionId: z.uuid().nullable(),
+  worktree: z.strictObject({
+    path: z.string(),
+    shown: z.string(),
+    branch: z.string(),
+    base: z.string().nullable(),
+  }),
+  documents: z.strictObject({
+    count: z.number().int().nonnegative().nullable(),
+    folder: z.string(),
+  }),
+  port: z.number().int().nullable(),
+});
+
+export const restoredTaskSchema = z.strictObject({
+  task: taskSchema,
+  sessionId: z.uuid().nullable(),
+});
+
+export const restoreRunSnapshotSchema = z.strictObject({
+  run: restoreRunSchema.nullable(),
+  next: z.number().int(),
+});
+
+export const restoreOutcomeSchema = z.strictObject({
+  outcome: z.enum(["done", "failed", "none"]),
+  path: z.string().nullable(),
+  shown: z.string().nullable(),
+  step: restoreStepSchema.nullable(),
+});
+
+export const restoreWorktreeInputSchema = z.object({
+  taskId: z.uuid(),
+  branch: z.enum(["kept", "new-from-base"]),
+});
+
+export const worktreePresenceSchema = z.strictObject({
+  kind: z.enum(["present", "missing"]),
+  shown: z.string().nullable(),
+  branch: z
+    .strictObject({
+      name: z.string(),
+      state: z.enum(["kept", "gone", "unknown"]),
+      base: z.string().nullable(),
+    })
+    .nullable(),
+});
+
+export const taskContract = {
+  list: oc.output(taskListSchema),
+  archived: oc.output(archivedListSchema),
+  move: oc.input(moveTaskInputSchema).output(taskDoneSchema),
+  create: oc.input(createTaskInputSchema).output(taskSchema),
+  rename: oc.input(renameTaskInputSchema).output(taskDoneSchema),
+  turn: oc.input(turnTaskInputSchema).output(taskDoneSchema),
+  pin: oc.input(pinTaskInputSchema).output(taskDoneSchema),
+  unpin: oc.input(unpinTaskInputSchema).output(taskDoneSchema),
+  archive: oc.input(archiveTaskInputSchema).output(taskDoneSchema),
+  archiveSettled: oc.input(archiveTaskInputSchema).output(archiveOutcomeSchema),
+  uncommitted: oc.input(archiveTaskInputSchema).output(taskUncommittedSchema),
+  restore: oc.input(restoreTaskInputSchema).output(restoredTaskSchema),
+  restoreRun: oc.input(restoreTaskInputSchema).output(restoreRunSnapshotSchema),
+  watchRestore: oc
+    .input(watchRestoreInputSchema)
+    .output(eventIterator(restoreRunSnapshotSchema)),
+  restoreSettled: oc.input(restoreTaskInputSchema).output(restoreOutcomeSchema),
+  worktreePresence: oc
+    .input(restoreTaskInputSchema)
+    .output(worktreePresenceSchema),
+  restoreWorktree: oc
+    .input(restoreWorktreeInputSchema)
+    .output(restoredTaskSchema),
+  watchRunning: oc.output(eventIterator(taskRunningChangesSchema)),
+};
+
+export type Task = z.infer<typeof taskSchema>;
+export type TaskList = z.infer<typeof taskListSchema>;
+export type ArchivedTask = z.infer<typeof archivedTaskSchema>;
+export type ArchivedSession = z.infer<typeof archivedSessionSchema>;
+export type ArchivedList = z.infer<typeof archivedListSchema>;
+export type WorktreeStatus = z.infer<typeof worktreeStatusSchema>;
+export type WorktreeFailure = z.infer<typeof worktreeFailureSchema>;
+export type Worktree = z.infer<typeof worktreeSchema>;
+export type MoveTaskInput = z.infer<typeof moveTaskInputSchema>;
+export type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
+export type TaskDone = z.infer<typeof taskDoneSchema>;
+export type RenameTaskInput = z.infer<typeof renameTaskInputSchema>;
+export type TaskState = z.infer<typeof taskStateSchema>;
+export type TaskRunning = z.infer<typeof taskRunningSchema>;
+export type TaskRunningChanges = z.infer<typeof taskRunningChangesSchema>;
+export type TurnTaskInput = z.infer<typeof turnTaskInputSchema>;
+export type PinTaskInput = z.infer<typeof pinTaskInputSchema>;
+export type UnpinTaskInput = z.infer<typeof unpinTaskInputSchema>;
+export type ArchiveTaskInput = z.infer<typeof archiveTaskInputSchema>;
+export type ArchiveOutcome = z.infer<typeof archiveOutcomeSchema>;
+export type UncommittedFile = z.infer<typeof uncommittedFileSchema>;
+export type Uncommitted = z.infer<typeof uncommittedSchema>;
+export type TaskUncommitted = z.infer<typeof taskUncommittedSchema>;
+export type RestoreTaskInput = z.infer<typeof restoreTaskInputSchema>;
+export type WatchRestoreInput = z.infer<typeof watchRestoreInputSchema>;
+export type RestoreStep = z.infer<typeof restoreStepSchema>;
+export type RestoreFailureCause = z.infer<typeof restoreFailureCauseSchema>;
+export type RestoreRun = z.infer<typeof restoreRunSchema>;
+export type RestoredTask = z.infer<typeof restoredTaskSchema>;
+export type RestoreRunSnapshot = z.infer<typeof restoreRunSnapshotSchema>;
+export type RestoreWorktreeInput = z.infer<typeof restoreWorktreeInputSchema>;
+export type WorktreePresence = z.infer<typeof worktreePresenceSchema>;
+export type RestoreOutcome = z.infer<typeof restoreOutcomeSchema>;

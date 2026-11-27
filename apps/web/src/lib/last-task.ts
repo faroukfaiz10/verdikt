@@ -42,15 +42,23 @@ function landingTaskOf(
   return kept ?? firstInSidebar(tasks ?? []) ?? null;
 }
 
+async function tasksToLandOn(
+  queryClient: QueryClient,
+): Promise<readonly Task[] | null> {
+  const listed = loadQuery(queryClient, taskListQuery()).then(
+    (list) => list.tasks,
+    () => null,
+  );
+  const cached = queryClient.getQueryData(taskListQuery().queryKey);
+  return cached === undefined ? listed : cached.tasks;
+}
+
 export async function landOnLastTask({
   context,
 }: {
   context: { queryClient: QueryClient };
 }): Promise<never> {
-  const tasks = await loadQuery(context.queryClient, taskListQuery()).then(
-    (list) => list.tasks,
-    () => null,
-  );
+  const tasks = await tasksToLandOn(context.queryClient);
   const lastTaskId = remembered(TASK_KEY);
   const task = landingTaskOf(tasks, lastTaskId);
   const taskId = tasks === null ? lastTaskId : (task?.id ?? null);

@@ -9,6 +9,7 @@ import {
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { taskListQuery } from "~/lib/host-queries";
 import { landOnLastTask, rememberLastPlace } from "~/lib/last-task";
 import { recentPlaces } from "~/lib/recent-places";
 
@@ -55,7 +56,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openApp(): Promise<string> {
+function newQueryClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+async function openApp(queryClient = newQueryClient()): Promise<string> {
   const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     {},
   );
@@ -87,11 +92,7 @@ async function openApp(): Promise<string> {
       newTaskRoute,
     ]),
     history: createMemoryHistory(),
-    context: {
-      queryClient: new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      }),
-    },
+    context: { queryClient },
   });
   const view = render(<RouterProvider router={router} />);
   await screen.findByText(/Task view|Session view|New task/);
@@ -191,4 +192,15 @@ it("opens as if no task was looked at when the storage refuses to be read or wri
   }).not.toThrow();
 
   await expect(openApp()).resolves.toBe(`/tasks/${FIRST}`);
+});
+
+it("lands from the task list already read, without waiting for the host to answer again", async () => {
+  const queryClient = newQueryClient();
+  host.list.mockResolvedValueOnce({ tasks: [task(FIRST), task(SECOND)] });
+  await queryClient.query(taskListQuery());
+  host.list.mockReturnValue(new Promise(() => undefined));
+  rememberLastPlace({ taskId: SECOND, sessionId: null });
+
+  await expect(openApp(queryClient)).resolves.toBe(`/tasks/${SECOND}`);
+  expect(host.list).toHaveBeenCalledTimes(2);
 });

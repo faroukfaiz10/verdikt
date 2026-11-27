@@ -1,4 +1,5 @@
-import { Module } from "@nestjs/common";
+import { type DynamicModule, Module } from "@nestjs/common";
+import type { ReleaseChannel } from "@repo/core/modules/config/config.config";
 import { CoreConfigService } from "@repo/core/modules/config/config.service";
 import { FakeReleaseAdapter } from "@repo/core/modules/release/adapters/release/fake-release.adapter";
 import { GithubReleaseAdapter } from "@repo/core/modules/release/adapters/release/github-release.adapter";
@@ -7,27 +8,58 @@ import {
   type ReleasePort,
 } from "@repo/core/modules/release/adapters/release/release.port";
 import { FindNewerReleaseQueryHandler } from "@repo/core/modules/release/queries/find-newer-release/find-newer-release.query-handler";
-import { ReleaseService } from "@repo/core/modules/release/release.service";
+import {
+  CHECKED_CHANNEL,
+  RELEASE_CHANNEL,
+  ReleaseService,
+} from "@repo/core/modules/release/release.service";
 
 const LATEST_RELEASE_URL =
   "https://api.github.com/repos/verdikt-sh/verdikt/releases/latest";
 const LATEST_RELEASE_TIMEOUT_MS = 10_000;
+const TEST_URL_CHANNELS: readonly ReleaseChannel[] = ["dev", "test"];
 
-@Module({
-  providers: [
-    {
-      provide: RELEASE_PORT,
-      useFactory: (config: CoreConfigService): ReleasePort =>
-        config.getAdapterMode() === "fake"
-          ? new FakeReleaseAdapter()
-          : new GithubReleaseAdapter({
-              url: LATEST_RELEASE_URL,
-              timeoutMs: LATEST_RELEASE_TIMEOUT_MS,
-            }),
-      inject: [CoreConfigService],
-    },
-    ReleaseService,
-    FindNewerReleaseQueryHandler,
-  ],
-})
-export class CoreReleaseModule {}
+export interface ReleaseModuleOptions {
+  testUrl: string | null;
+}
+
+function honoredTestUrl(
+  config: CoreConfigService,
+  testUrl: string | null,
+): string | null {
+  return TEST_URL_CHANNELS.includes(config.getReleaseChannel())
+    ? testUrl
+    : null;
+}
+
+@Module({})
+export class CoreReleaseModule {
+  public static forRoot({ testUrl }: ReleaseModuleOptions): DynamicModule {
+    return {
+      module: CoreReleaseModule,
+      providers: [
+        {
+          provide: RELEASE_PORT,
+          useFactory: (config: CoreConfigService): ReleasePort =>
+            config.getAdapterMode() === "fake"
+              ? new FakeReleaseAdapter()
+              : new GithubReleaseAdapter({
+                  url: honoredTestUrl(config, testUrl) ?? LATEST_RELEASE_URL,
+                  timeoutMs: LATEST_RELEASE_TIMEOUT_MS,
+                }),
+          inject: [CoreConfigService],
+        },
+        {
+          provide: RELEASE_CHANNEL,
+          useFactory: (config: CoreConfigService): ReleaseChannel =>
+            honoredTestUrl(config, testUrl) === null
+              ? config.getReleaseChannel()
+              : CHECKED_CHANNEL,
+          inject: [CoreConfigService],
+        },
+        ReleaseService,
+        FindNewerReleaseQueryHandler,
+      ],
+    };
+  }
+}

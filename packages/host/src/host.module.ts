@@ -48,6 +48,7 @@ export interface HostModuleOptions {
   cipher: SecretCipher;
   testServerFile: string | null;
   testSyncFile?: string | null;
+  testReleasesUrl?: string | null;
   onMigrating?: () => void;
   pickFolder?: () => Promise<string | null>;
 }
@@ -71,6 +72,7 @@ export class HostModule {
     cipher,
     testServerFile,
     testSyncFile,
+    testReleasesUrl,
     onMigrating,
     pickFolder,
   }: HostModuleOptions): DynamicModule {
@@ -100,7 +102,7 @@ export class HostModule {
           ...(onMigrating === undefined ? {} : { onMigrating }),
         }),
         CoreSystemModule,
-        CoreReleaseModule,
+        CoreReleaseModule.forRoot({ testUrl: testReleasesUrl ?? null }),
         CoreProcessModule.forRoot({ watchdogArgs: watchdogArgs() }),
         CorePtyModule,
         CoreTerminalModule.forRoot(),

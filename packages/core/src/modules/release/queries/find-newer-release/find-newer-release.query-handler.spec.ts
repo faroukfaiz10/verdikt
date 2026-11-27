@@ -24,12 +24,13 @@ describe("FindNewerReleaseQueryHandler", () => {
       VERDIKT_APP_VERSION: "0.2.1",
       VERDIKT_APP_CHANNEL: "stable",
     },
+    testUrl: string | null = null,
   ): Promise<QueryBus> {
     releases = new FakeReleaseAdapter();
     ({ module, clock } = await createCoreTestingModule({
       dialect: new InMemoryDatabaseDialectAdapter(),
       env: { VERDIKT_HOST_ADAPTERS: "fake", ...env },
-      imports: [CqrsModule.forRoot(), CoreReleaseModule],
+      imports: [CqrsModule.forRoot(), CoreReleaseModule.forRoot({ testUrl })],
       overrides: [{ provide: RELEASE_PORT, useValue: releases }],
     }));
     await module.init();
@@ -135,6 +136,28 @@ describe("FindNewerReleaseQueryHandler", () => {
         queryBus.execute(new FindNewerReleaseQuery()),
       ).resolves.toBeNull();
       expect(releases.asked).toBe(0);
+      await module.close();
+    }
+  });
+
+  it("checks as a stable build from a dev or test build given a test releases URL, and only from those", async () => {
+    for (const [channel, asked] of [
+      ["dev", 1],
+      ["test", 1],
+      ["beta", 0],
+    ] as const) {
+      const queryBus = await start(
+        { VERDIKT_APP_VERSION: "0.2.1", VERDIKT_APP_CHANNEL: channel },
+        "http://127.0.0.1:9/releases/latest",
+      );
+      releases.published = { version: "0.3.0", url: RELEASE_URL };
+
+      await expect(
+        queryBus.execute(new FindNewerReleaseQuery()),
+      ).resolves.toEqual(
+        asked === 1 ? { version: "0.3.0", url: RELEASE_URL } : null,
+      );
+      expect(releases.asked).toBe(asked);
       await module.close();
     }
   });

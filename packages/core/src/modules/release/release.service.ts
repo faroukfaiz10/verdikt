@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
+import type { ReleaseChannel } from "@repo/core/modules/config/config.config";
 import { CoreConfigService } from "@repo/core/modules/config/config.service";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import {
@@ -9,7 +10,8 @@ import {
 } from "@repo/core/modules/release/adapters/release/release.port";
 
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
-const CHECKED_CHANNEL = "stable";
+export const CHECKED_CHANNEL = "stable";
+export const RELEASE_CHANNEL = Symbol("RELEASE_CHANNEL");
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)/;
 
 interface Check {
@@ -43,13 +45,14 @@ export class ReleaseService {
 
   public constructor(
     @Inject(RELEASE_PORT) private readonly releases: ReleasePort,
+    @Inject(RELEASE_CHANNEL) private readonly channel: ReleaseChannel,
     private readonly config: CoreConfigService,
     private readonly clock: ClockService,
     private readonly logging: LoggingService,
   ) {}
 
   public async newer(): Promise<PublishedRelease | null> {
-    if (this.config.getReleaseChannel() !== CHECKED_CHANNEL) {
+    if (this.channel !== CHECKED_CHANNEL) {
       return null;
     }
     const latest = await this.latest();

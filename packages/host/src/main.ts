@@ -83,9 +83,12 @@ function describe(error: unknown): string {
     : String(error);
 }
 
-function readTestScriptFile(
+function readTestSeam(
   env: NodeJS.ProcessEnv,
-  key: typeof HOST_ENV.testServer | typeof HOST_ENV.testSync,
+  key:
+    | typeof HOST_ENV.testServer
+    | typeof HOST_ENV.testSync
+    | typeof HOST_ENV.testReleases,
 ): string | null {
   const file = env[key];
   return file === undefined || file === "" ? null : file;
@@ -197,8 +200,9 @@ async function main({
         env: null,
         run,
         cipher: secrets,
-        testServerFile: readTestScriptFile(process.env, HOST_ENV.testServer),
-        testSyncFile: readTestScriptFile(process.env, HOST_ENV.testSync),
+        testServerFile: readTestSeam(process.env, HOST_ENV.testServer),
+        testSyncFile: readTestSeam(process.env, HOST_ENV.testSync),
+        testReleasesUrl: readTestSeam(process.env, HOST_ENV.testReleases),
         onMigrating: () => channel.send({ type: HOST_MIGRATING }),
         pickFolder: () => folders.pick(),
       }),

@@ -377,8 +377,8 @@ describe("MarkdownReader with comments", () => {
     });
     await waitFor(() => {
       expect(paintedText()).toEqual(["counted in Redis"]);
+      expect(calls).toHaveLength(1);
     });
-    expect(calls).toHaveLength(1);
   });
 
   it("paints again when a row changes, dropping a quote its text no longer holds", async () => {

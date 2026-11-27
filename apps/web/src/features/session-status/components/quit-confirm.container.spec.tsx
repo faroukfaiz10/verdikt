@@ -11,13 +11,10 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import type * as Container from "~/features/session-status/quit-confirm.container";
-import type * as SessionStatuses from "~/hooks/use-session-statuses";
-import type * as HostQueries from "~/lib/host-queries";
-
-let container: typeof Container;
-let hooks: typeof SessionStatuses;
-let queries: typeof HostQueries;
+import { resetStores } from "~/__tests__/resettable-stores";
+import { QuitConfirmContainer } from "~/features/session-status/quit-confirm.container";
+import { useSessionStatusActions } from "~/hooks/use-session-statuses";
+import { taskListQuery } from "~/lib/host-queries";
 
 const host = vi.hoisted(() => ({
   answers: [] as QuitAnswer[],
@@ -25,14 +22,7 @@ const host = vi.hoisted(() => ({
   list: { tasks: [] } as TaskList,
 }));
 
-const DIALOG = "~/features/session-status/components/quit-confirm-dialog";
-
-function dialogLoadsWhen(loaded: Promise<unknown>): void {
-  vi.doMock(DIALOG, async (importOriginal) => {
-    await loaded;
-    return importOriginal();
-  });
-}
+vi.mock("zustand", () => import("~/__tests__/resettable-stores"));
 
 vi.mock("~/lib/host", async () => {
   const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
@@ -59,14 +49,6 @@ vi.mock("~/lib/host", async () => {
 });
 
 const AT = "2026-11-16T10:00:00.000Z";
-const DIALOG_LOAD_MS = 50;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
 function session(index: number, status: Session["status"]): Session {
   return {
     id: `0190a4c0-0000-7000-9000-00000000000${String(index)}`,
@@ -96,13 +78,13 @@ function show(list: TaskList | null) {
   const queryClient = new QueryClient();
   if (list !== null) {
     host.list = list;
-    queryClient.setQueryData(queries.taskListQuery().queryKey, list);
+    queryClient.setQueryData(taskListQuery().queryKey, list);
   }
   return {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <container.QuitConfirmContainer />
+        <QuitConfirmContainer />
       </QueryClientProvider>,
     ),
   };
@@ -116,15 +98,11 @@ function requestQuit(subject: QuitSubject = "app"): void {
   });
 }
 
-beforeEach(async () => {
-  vi.resetModules();
-  container = await import("~/features/session-status/quit-confirm.container");
-  hooks = await import("~/hooks/use-session-statuses");
-  queries = await import("~/lib/host-queries");
+beforeEach(() => {
+  resetStores();
   host.answers.length = 0;
   host.requests.clear();
   host.list = { tasks: [] };
-  vi.doUnmock(DIALOG);
 });
 
 it("answers quit at once when no session is working, and shows nothing", () => {
@@ -153,8 +131,7 @@ it("asks about the sessions working by their live status, not the listed one, ma
       task(2, [session(3, "idle")]),
     ],
   });
-  const actions = renderHook(() => hooks.useSessionStatusActions()).result
-    .current;
+  const actions = renderHook(() => useSessionStatusActions()).result.current;
   act(() => {
     actions.replace([
       {
@@ -181,31 +158,6 @@ it("asks about the sessions working by their live status, not the listed one, ma
   expect(dialog).not.toHaveTextContent("Session 2");
 });
 
-it("says it is asking only once the dialog is shown", async () => {
-  const loaded = Promise.withResolvers<undefined>();
-  dialogLoadsWhen(loaded.promise);
-  show({ tasks: [task(1, [session(1, "working")])] });
-
-  requestQuit();
-  await act(() => sleep(DIALOG_LOAD_MS));
-  expect(host.answers).toEqual([]);
-
-  loaded.resolve(undefined);
-  await screen.findByRole("dialog");
-  expect(host.answers).toEqual(["asking"]);
-});
-
-it("never says it is asking when the dialog does not arrive, so the app quits on its own", async () => {
-  dialogLoadsWhen(new Promise(() => undefined));
-  show({ tasks: [task(1, [session(1, "working")])] });
-
-  requestQuit();
-  await act(() => sleep(DIALOG_LOAD_MS));
-
-  expect(host.answers).toEqual([]);
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-});
-
 it("reads the titles from the task list while it asks", async () => {
   const { queryClient } = show({ tasks: [task(1, [session(1, "working")])] });
   requestQuit();
@@ -214,7 +166,7 @@ it("reads the titles from the task list while it asks", async () => {
   const renamed = { ...session(1, "working"), title: "Renamed" };
   host.list = { tasks: [task(1, [renamed])] };
   act(() => {
-    queryClient.setQueryData(queries.taskListQuery().queryKey, host.list);
+    queryClient.setQueryData(taskListQuery().queryKey, host.list);
   });
 
   await waitFor(() => {

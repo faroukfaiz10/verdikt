@@ -12,6 +12,8 @@ import {
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { resetStores } from "~/__tests__/resettable-stores";
+import { TaskShellContainer } from "~/features/terminal/task-shell.container";
 import { taskListQuery } from "~/lib/host-queries";
 
 const host = vi.hoisted(() => ({
@@ -19,6 +21,8 @@ const host = vi.hoisted(() => ({
   attach: vi.fn<(terminalId: string) => Promise<unknown>>(),
   never: vi.fn<() => Promise<unknown>>(() => new Promise(() => undefined)),
 }));
+
+vi.mock("zustand", () => import("~/__tests__/resettable-stores"));
 
 vi.mock("~/lib/host", async () => {
   const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
@@ -109,14 +113,14 @@ function fakeHandle(terminalId: string): FakeHandle {
 
 beforeEach(() => {
   sessionStorage.clear();
-  vi.resetModules();
+  resetStores();
   host.open.mockReset();
   host.attach.mockReset();
 });
 
-async function openShellRoute(): Promise<() => void> {
-  const { TaskShellContainer } =
-    await import("~/features/terminal/task-shell.container");
+function openShellRoute(
+  container: typeof TaskShellContainer = TaskShellContainer,
+): () => void {
   const rootRoute = createRootRoute();
   const app = createRoute({ getParentRoute: () => rootRoute, id: "_app" });
   const router = createRouter({
@@ -125,7 +129,7 @@ async function openShellRoute(): Promise<() => void> {
         createRoute({
           getParentRoute: () => app,
           path: "/tasks/$taskId/work",
-          component: TaskShellContainer,
+          component: container,
         }),
       ]),
     ]),
@@ -147,7 +151,7 @@ async function openShellRoute(): Promise<() => void> {
 it("opens the task's login shell when it mounts, and shows it", async () => {
   host.open.mockResolvedValue(fakeHandle("t1"));
 
-  await openShellRoute();
+  openShellRoute();
 
   expect(
     await screen.findByRole("main", { name: "Task shell" }),
@@ -166,7 +170,7 @@ it("opens the task's login shell when it mounts, and shows it", async () => {
 
 it("gives the terminal the paths of its task", async () => {
   host.open.mockResolvedValue(fakeHandle("t1"));
-  await openShellRoute();
+  openShellRoute();
 
   expect(
     await screen.findByRole("main", { name: "Task shell" }),
@@ -177,7 +181,7 @@ it("does not open again a shell that ended, and opens another when asked", async
   const first = fakeHandle("t1");
   host.open.mockResolvedValueOnce(first);
   host.open.mockResolvedValueOnce(fakeHandle("t2"));
-  await openShellRoute();
+  openShellRoute();
   await screen.findByText("terminal");
 
   act(() => {
@@ -199,7 +203,7 @@ it.each([
 ])("says how the shell ended: %o", async (exit, line) => {
   const handle = fakeHandle("t1");
   host.open.mockResolvedValue(handle);
-  await openShellRoute();
+  openShellRoute();
   await screen.findByText("terminal");
 
   act(() => {
@@ -212,7 +216,7 @@ it.each([
 it("says the shell was lost when its port went away", async () => {
   const handle = fakeHandle("t1");
   host.open.mockResolvedValue(handle);
-  await openShellRoute();
+  openShellRoute();
   await screen.findByText("terminal");
 
   act(() => {
@@ -234,7 +238,7 @@ it.each([
 ])("says why the host refused the shell (%s)", async (code, text) => {
   host.open.mockRejectedValue(new ORPCError(code));
 
-  await openShellRoute();
+  openShellRoute();
 
   expect(await screen.findByText(text)).toHaveRole("status");
   expect(
@@ -245,13 +249,13 @@ it.each([
 it("opens the shell again on the next visit after the host refused it", async () => {
   host.open.mockRejectedValueOnce(new ORPCError("TERMINAL.LIMIT_REACHED"));
   host.open.mockResolvedValueOnce(fakeHandle("t1"));
-  const leave = await openShellRoute();
+  const leave = openShellRoute();
   expect(await screen.findByText("Too many terminals are open.")).toHaveRole(
     "status",
   );
   leave();
 
-  await openShellRoute();
+  openShellRoute();
 
   expect(await screen.findByText("terminal")).toBeInTheDocument();
   expect(host.open).toHaveBeenCalledTimes(2);
@@ -260,7 +264,7 @@ it("opens the shell again on the next visit after the host refused it", async ()
 it("does not open again on the next visit a shell the user exited", async () => {
   const first = fakeHandle("t1");
   host.open.mockResolvedValueOnce(first);
-  const leave = await openShellRoute();
+  const leave = openShellRoute();
   await screen.findByText("terminal");
   act(() => {
     first.exit({ code: 0, signal: null });
@@ -268,7 +272,7 @@ it("does not open again on the next visit a shell the user exited", async () => 
   await screen.findByRole("button", { name: "Open a shell" });
   leave();
 
-  await openShellRoute();
+  openShellRoute();
 
   expect(
     await screen.findByRole("button", { name: "Open a shell" }),
@@ -280,7 +284,7 @@ it("opens a new shell on the next visit when the last one was stopped by a signa
   const first = fakeHandle("t1");
   host.open.mockResolvedValueOnce(first);
   host.open.mockResolvedValueOnce(fakeHandle("t2"));
-  const leave = await openShellRoute();
+  const leave = openShellRoute();
   await screen.findByText("terminal");
   act(() => {
     first.exit({ code: null, signal: "SIGTERM" });
@@ -288,7 +292,7 @@ it("opens a new shell on the next visit when the last one was stopped by a signa
   await screen.findByRole("button", { name: "Open a shell" });
   leave();
 
-  await openShellRoute();
+  openShellRoute();
 
   expect(await screen.findByText("terminal")).toBeInTheDocument();
   expect(host.open).toHaveBeenCalledTimes(2);
@@ -300,8 +304,10 @@ it("brings back the shell the last page left, rather than opening another", asyn
     JSON.stringify([{ terminalId: "t1", place: TASK_ID }]),
   );
   host.attach.mockResolvedValue(fakeHandle("t1"));
+  vi.resetModules();
+  const newPage = await import("~/features/terminal/task-shell.container");
 
-  await openShellRoute();
+  openShellRoute(newPage.TaskShellContainer);
 
   expect(await screen.findByText("terminal")).toBeInTheDocument();
   expect(host.attach).toHaveBeenCalledWith("t1");

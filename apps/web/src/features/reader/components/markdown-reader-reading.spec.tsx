@@ -6,16 +6,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MarkdownReader } from "~/features/reader/components/markdown-reader";
 import { createEngineHandler } from "~/features/reader/lib/engine/engine-handler";
 import type { EngineRequest } from "~/features/reader/lib/engine/engine-protocol";
 import type { LineRange } from "~/features/reader/lib/line-range";
@@ -327,10 +320,7 @@ function pause(ms: number): Promise<void> {
   });
 }
 
-async function openReader(document: ReaderDocument, opening: Opening = {}) {
-  vi.resetModules();
-  const { MarkdownReader } =
-    await import("~/features/reader/components/markdown-reader");
+function openReader(document: ReaderDocument, opening: Opening = {}) {
   return render(
     <MarkdownReader
       document={document}
@@ -352,10 +342,6 @@ function userScroll(element: HTMLElement, top: number): void {
 function readerWidth(width: number): void {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
 }
-
-beforeAll(async () => {
-  await import("~/features/reader/components/markdown-reader");
-}, 60_000);
 
 beforeEach(() => {
   vi.stubGlobal("Worker", FakeWorker);
@@ -390,7 +376,7 @@ afterEach(() => {
 describe("MarkdownReader reading position", () => {
   it("opens at its anchor, marks it in the outline, and reports nothing", async () => {
     const onAnchorChange = vi.fn();
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       initialAnchor: "rollout-starts-in-shadow-mode",
       onAnchorChange,
     });
@@ -417,7 +403,7 @@ describe("MarkdownReader reading position", () => {
 
   it("reports the heading the user scrolled to, 160 ms after they stop", async () => {
     const onAnchorChange = vi.fn();
-    await openReader(documentOf("research.md", research(3000)), {
+    openReader(documentOf("research.md", research(3000)), {
       onAnchorChange,
     });
     const document = await screen.findByRole("document", {
@@ -445,10 +431,9 @@ describe("MarkdownReader reading position", () => {
 
   it("reports a pending anchor when the reader closes before 160 ms", async () => {
     const onAnchorChange = vi.fn();
-    const { unmount } = await openReader(
-      documentOf("research.md", research(3000)),
-      { onAnchorChange },
-    );
+    const { unmount } = openReader(documentOf("research.md", research(3000)), {
+      onAnchorChange,
+    });
     const document = await screen.findByRole("document", {
       name: "research.md",
     });
@@ -464,17 +449,16 @@ describe("MarkdownReader reading position", () => {
 
   it("reports nothing on close when the anchor did not change", async () => {
     const onAnchorChange = vi.fn();
-    const { unmount } = await openReader(
-      documentOf("research.md", research(3000)),
-      { onAnchorChange },
-    );
+    const { unmount } = openReader(documentOf("research.md", research(3000)), {
+      onAnchorChange,
+    });
     await screen.findByRole("document", { name: "research.md" });
     unmount();
     expect(onAnchorChange).not.toHaveBeenCalled();
   });
 
   it("shows the title as the current place at the top of the document", async () => {
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       initialAnchor: "rollout-starts-in-shadow-mode",
     });
     const outline = await screen.findByRole("navigation", {
@@ -493,7 +477,7 @@ describe("MarkdownReader reading position", () => {
 
   it("marks the heading being read even when the scroll was not the user's", async () => {
     const onAnchorChange = vi.fn();
-    await openReader(documentOf("research.md", research(3000)), {
+    openReader(documentOf("research.md", research(3000)), {
       onAnchorChange,
     });
     const document = await screen.findByRole("document", {
@@ -514,7 +498,7 @@ describe("MarkdownReader reading position", () => {
   });
 
   it("marks the last heading when the document is scrolled to its end", async () => {
-    await openReader(documentOf("plan.md", PLAN));
+    openReader(documentOf("plan.md", PLAN));
     const document = await screen.findByRole("document", { name: "plan.md" });
     vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
       3000,
@@ -532,7 +516,7 @@ describe("MarkdownReader reading position", () => {
 
   it("reports the top of the document as no anchor", async () => {
     const onAnchorChange = vi.fn();
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       initialAnchor: "rollout-starts-in-shadow-mode",
       onAnchorChange,
     });
@@ -546,7 +530,7 @@ describe("MarkdownReader reading position", () => {
 
   it("follows the outline: a section scrolls to it, the title back to the top", async () => {
     const onAnchorChange = vi.fn();
-    await openReader(documentOf("plan.md", PLAN), { onAnchorChange });
+    openReader(documentOf("plan.md", PLAN), { onAnchorChange });
     const outline = await screen.findByRole("navigation", {
       name: "Table of contents",
     });
@@ -576,7 +560,7 @@ describe("MarkdownReader reading position", () => {
   });
 
   it("lists files by their name in the outline, and leaves the title out of it", async () => {
-    await openReader(documentOf("plan.md", PLAN));
+    openReader(documentOf("plan.md", PLAN));
     const outline = await screen.findByRole("navigation", {
       name: "Table of contents",
     });
@@ -596,7 +580,7 @@ describe("MarkdownReader reading position", () => {
 
   it("keeps the outline as a rail with its list in a narrow reader", async () => {
     readerWidth(600);
-    await openReader(documentOf("plan.md", PLAN));
+    openReader(documentOf("plan.md", PLAN));
     const rail = await screen.findByRole("button", {
       name: "Table of contents",
     });
@@ -629,7 +613,7 @@ describe("MarkdownReader reading position", () => {
         }
       },
     );
-    await openReader(documentOf("plan.md", PLAN));
+    openReader(documentOf("plan.md", PLAN));
     await screen.findByRole("button", { name: "Table of contents" });
     readerWidth(868);
     act(() => {
@@ -666,7 +650,7 @@ describe("MarkdownReader reading position", () => {
       },
     );
     const onAnchorChange = vi.fn();
-    await openReader(documentOf("plan.md", PLAN), { onAnchorChange });
+    openReader(documentOf("plan.md", PLAN), { onAnchorChange });
     const outline = await screen.findByRole("navigation", {
       name: "Table of contents",
     });
@@ -683,7 +667,7 @@ describe("MarkdownReader reading position", () => {
   });
 
   it("shows no outline for a document without sections", async () => {
-    await openReader(documentOf("task.md", "Add rate limiting.\n"));
+    openReader(documentOf("task.md", "Add rate limiting.\n"));
     await screen.findByText("Add rate limiting.");
     expect(
       screen.queryByRole("navigation", { name: "Table of contents" }),
@@ -694,7 +678,7 @@ describe("MarkdownReader reading position", () => {
 describe("MarkdownReader highlighted lines", () => {
   it("highlights the blocks that hold the lines, and opens on them", async () => {
     const from = lineOf(PLAN, "| Option");
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       lines: { from, to: from + 2 },
       initialAnchor: "rollout-starts-in-shadow-mode",
     });
@@ -712,7 +696,7 @@ describe("MarkdownReader highlighted lines", () => {
 
   it("opens one block above the first highlighted block, for context", async () => {
     const from = lineOf(PLAN, "| Option");
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       lines: { from, to: from + 2 },
     });
     await waitFor(() => {
@@ -737,7 +721,7 @@ describe("MarkdownReader highlighted lines", () => {
 
   it("marks the first and the last of several blocks", async () => {
     const from = lineOf(PLAN, "## A fixed window");
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       lines: { from, to: lineOf(PLAN, "| Option") },
     });
     await waitFor(() => {
@@ -748,7 +732,7 @@ describe("MarkdownReader highlighted lines", () => {
   });
 
   it("highlights nothing for lines past the end", async () => {
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       lines: { from: 9000, to: 9001 },
     });
     await screen.findByRole("heading", { level: 1 });
@@ -758,7 +742,7 @@ describe("MarkdownReader highlighted lines", () => {
 
 describe("MarkdownReader conventions", () => {
   it("renders the callouts, checkboxes, Before / After table and literal fence of plan.md", async () => {
-    await openReader(documentOf("plan.md", PLAN), {
+    openReader(documentOf("plan.md", PLAN), {
       initialAnchor: "phase-2-tells-clients-where-they-stand",
     });
     await screen.findByRole("heading", {
@@ -791,13 +775,13 @@ describe("MarkdownReader conventions", () => {
   });
 
   it("gives each callout its note role", async () => {
-    await openReader(documentOf("plan.md", PLAN));
+    openReader(documentOf("plan.md", PLAN));
     const notes = await screen.findAllByRole("note");
     expect(notes[0]).toHaveTextContent(/Ready for review/);
   });
 
   it("lets a wide table scroll sideways", async () => {
-    await openReader(
+    openReader(
       documentOf(
         "research.md",
         "| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 |\n",

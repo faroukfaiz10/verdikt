@@ -65,6 +65,16 @@ async function* snapshots(...sent: RestoreRunSnapshot[]) {
   await new Promise(() => undefined);
 }
 
+async function aMillisecondLater(): Promise<void> {
+  const asked = Date.now();
+  await vi.waitFor(
+    () => {
+      expect(Date.now()).toBeGreaterThan(asked);
+    },
+    { interval: 1 },
+  );
+}
+
 function wrapper({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -169,7 +179,10 @@ it("reads the restore again, and follows it from there, when its stream breaks",
 it("reads the restore again, and follows it from there, when its stream ends while the restore runs", async () => {
   host.restoreRun
     .mockResolvedValueOnce({ run: runAt("worktree"), next: 1 })
-    .mockResolvedValueOnce({ run: runAt("launch"), next: 4 });
+    .mockImplementationOnce(async () => {
+      await aMillisecondLater();
+      return { run: runAt("launch"), next: 4 };
+    });
   host.watchRestore
     .mockResolvedValueOnce(closing({ run: runAt("documents"), next: 2 }))
     .mockResolvedValueOnce(snapshots());

@@ -21,6 +21,7 @@ export function useTaskList() {
   });
   return useQuery({
     ...taskListQuery(),
+    refetchOnMount: false,
     refetchInterval: (query) =>
       creating === 0 && hasCreatingWorktree(query.state.data)
         ? REREAD_MS

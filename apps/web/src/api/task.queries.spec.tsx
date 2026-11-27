@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useCreateTask } from "~/api/task.mutations";
 import { useTaskList, useTaskListRereadWhile } from "~/api/task.queries";
+import { taskListQuery } from "~/lib/host-queries";
 
 const host = vi.hoisted(() => ({
   list: vi.fn<() => Promise<unknown>>(),
@@ -159,4 +160,48 @@ it("reads the tasks again every second while asked to, and stops once no longer 
   rerender({ waiting: false });
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(host.list).toHaveBeenCalledTimes(3);
+});
+
+it("lets a screen that opens read the tasks already read, without asking the host again", async () => {
+  host.list.mockResolvedValue({ tasks: [task("a", READY)] });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const shared = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const { result: shown } = renderHook(() => useTaskList(), {
+    wrapper: shared,
+  });
+  await vi.waitFor(() => {
+    expect(shown.current.data?.tasks).toHaveLength(1);
+  });
+
+  const { result: opened } = renderHook(() => useTaskList(), {
+    wrapper: shared,
+  });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+
+  expect(opened.current.data?.tasks).toHaveLength(1);
+  expect(host.list).toHaveBeenCalledOnce();
+});
+
+it("still reads the tasks again when they are marked out of date", async () => {
+  host.list.mockResolvedValue({ tasks: [task("a", READY)] });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const shared = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useTaskList(), { wrapper: shared });
+  await vi.waitFor(() => {
+    expect(result.current.data?.tasks).toHaveLength(1);
+  });
+
+  await act(() =>
+    queryClient.invalidateQueries({ queryKey: taskListQuery().queryKey }),
+  );
+
+  expect(host.list).toHaveBeenCalledTimes(2);
 });

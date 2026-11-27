@@ -1,0 +1,998 @@
+import type { MoveTaskInput, RenameTaskInput } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import type { SessionRename } from "~/api/session-title.mutations";
+import { useSyncMode } from "~/api/sync.queries";
+import { ToasterMount } from "~/components/app-shell/toaster-mount";
+import { toast } from "~/components/ui/sonner";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { SidebarContainer } from "~/features/sidebar/sidebar.container";
+import type { RowMenuPoint } from "~/features/sidebar/stores/sidebar";
+import { useSessionStatusActions } from "~/hooks/use-session-statuses";
+import { takeWake } from "~/lib/session-wake";
+
+const FIRST = "0190a4c0-0000-7000-8000-000000000001";
+const SECOND = "0190a4c0-0000-7000-8000-000000000002";
+const SESSION = "0190a4c0-0000-7000-9000-000000000001";
+const OTHER_SESSION = "0190a4c0-0000-7000-9000-000000000002";
+
+const host = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<unknown>>(),
+  move: vi.fn<(input: unknown) => Promise<null>>(),
+  find: vi.fn<() => Promise<unknown>>(),
+  syncMode: vi.fn<() => Promise<unknown>>(),
+  server: vi.fn<() => Promise<unknown>>(),
+  rename: vi.fn<(input: unknown) => Promise<null>>(),
+  renameTask: vi.fn<(input: unknown) => Promise<null>>(),
+  turnTask: vi.fn<(input: unknown) => Promise<null>>(),
+  pinTask: vi.fn<(input: unknown) => Promise<null>>(),
+  markUnread: vi.fn<(input: unknown) => Promise<null>>(),
+  worktreePresence: vi.fn<(input: unknown) => Promise<unknown>>(),
+}));
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: {
+      archive: () => new Promise(() => undefined),
+      archiveSettled: () => new Promise(() => undefined),
+      restore: () => new Promise(() => undefined),
+      restoreSettled: () => new Promise(() => undefined),
+      restoreWorktree: () => new Promise(() => undefined),
+      list: () => host.list(),
+      move: (input: unknown) => host.move(input),
+      create: (input: unknown) => host.move(input),
+      rename: (input: unknown) => host.renameTask(input),
+      turn: (input: unknown) => host.turnTask(input),
+      pin: (input: unknown) => host.pinTask(input),
+      unpin: (input: unknown) => host.pinTask(input),
+      worktreePresence: (input: unknown) => host.worktreePresence(input),
+    },
+    script: { get: () => new Promise(() => undefined) },
+    session: {
+      archive: () => new Promise(() => undefined),
+      restore: () => new Promise(() => undefined),
+      rename: (input: unknown) => host.rename(input),
+      turn: (input: unknown) => host.turnTask(input),
+      markUnread: (input: unknown) => host.markUnread(input),
+    },
+    sync: { mode: () => host.syncMode() },
+    team: { sharedFolders: () => Promise.resolve({ folders: [] }) },
+    server: { get: () => host.server() },
+    claudeCode: { find: () => host.find() },
+    openIn: {
+      list: () => new Promise(() => undefined),
+      openTask: () => new Promise(() => undefined),
+    },
+  };
+  return {
+    hostPlatform: "darwin",
+    orpc: createTanstackQueryUtils(client as never),
+  };
+});
+
+vi.mock("~/features/sidebar/components/claude-code-missing-notice", () => ({
+  ClaudeCodeMissingNotice: () => <p>Claude Code not found</p>,
+}));
+
+vi.mock("~/features/sidebar/components/task-tree", () => ({
+  TaskTree: ({
+    rows,
+    onMove,
+    onOpen,
+    selected,
+    renaming,
+    onRenameStart,
+    onRenameEnd,
+    onRename,
+    onSessionWake,
+    onSessionOpen,
+    menu,
+    onMenu,
+    onTaskRename,
+    onMarkUnread,
+  }: {
+    rows: readonly { key: string }[];
+    onMove: (move: MoveTaskInput) => void;
+    onOpen: (taskId: string) => void;
+    selected: string | null;
+    renaming: string | null;
+    onRenameStart: (key: string) => void;
+    onRenameEnd: (key: string) => void;
+    onRename: (rename: SessionRename) => void;
+    onSessionWake: (place: { taskId: string; sessionId: string }) => void;
+    onSessionOpen: (place: { taskId: string; sessionId: string }) => void;
+    menu: string | null;
+    onMenu: (point: RowMenuPoint) => void;
+    onTaskRename: (rename: RenameTaskInput) => void;
+    onMarkUnread: (key: string) => void;
+  }) => (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          onMarkUnread(`task:${FIRST}`);
+        }}
+      >
+        Press U on the first task
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onMarkUnread(`session:${FIRST}/${SESSION}`);
+        }}
+      >
+        Press U on the session
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onMarkUnread(`new-session:${FIRST}`);
+        }}
+      >
+        Press U on New session
+      </button>
+      <output aria-label="Menu row">{menu ?? "none"}</output>
+      <button
+        type="button"
+        onClick={() => {
+          onMenu({ key: `task:${FIRST}`, x: 40, y: 80 });
+        }}
+      >
+        Right-click the first task
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onTaskRename({ taskId: FIRST, title: "Fix the signup" });
+        }}
+      >
+        Rename the first task
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onSessionWake({ taskId: FIRST, sessionId: SESSION });
+        }}
+      >
+        Wake the session
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onSessionOpen({ taskId: FIRST, sessionId: SESSION });
+        }}
+      >
+        Open the session
+      </button>
+      <output aria-label="Renamed row">{renaming ?? "none"}</output>
+      <button
+        type="button"
+        onClick={() => {
+          onRenameStart(`session:${FIRST}/${SESSION}`);
+        }}
+      >
+        Start renaming the session
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onRename({ taskId: FIRST, sessionId: SESSION, title: "Safari" });
+          onRenameEnd(`session:${FIRST}/${SESSION}`);
+        }}
+      >
+        Rename the session
+      </button>
+      <output aria-label="Rows">{rows.map((row) => row.key).join(" ")}</output>
+      <button
+        type="button"
+        onClick={() => {
+          onOpen(SECOND);
+        }}
+      >
+        Open the second task
+      </button>
+      <output aria-label="Selected row">{selected ?? "none"}</output>
+      <button
+        type="button"
+        onClick={() => {
+          onMove({ taskId: SECOND, beforeTaskId: FIRST });
+        }}
+      >
+        Move the second task first
+      </button>
+    </>
+  ),
+}));
+
+function session(
+  id: string,
+  {
+    status = "idle",
+    state = "on",
+    lastActiveAt = "2026-11-16T10:00:00.000Z",
+  } = {},
+) {
+  return {
+    id,
+    title: "Plan",
+    status,
+    markedUnread: false,
+    state,
+    lastActiveAt,
+    conversationMissing: false,
+  };
+}
+
+function task(id: string, title: string) {
+  return { id, title, pinned: false, sessions: [], state: "on" };
+}
+
+function firstTaskWith(...sessions: ReturnType<typeof session>[]) {
+  return { ...task(FIRST, "First"), sessions };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  host.renameTask.mockReset();
+  host.turnTask.mockReset();
+  host.list.mockReset();
+  host.move.mockReset();
+  host.find.mockReset();
+  host.find.mockReturnValue(new Promise(() => undefined));
+  host.syncMode.mockReset();
+  host.syncMode.mockResolvedValue({ mode: "solo" });
+  host.server.mockReset();
+  host.rename.mockReset();
+  host.markUnread.mockReset();
+  host.markUnread.mockResolvedValue(null);
+  host.server.mockResolvedValue({ connection: null });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  takeWake(SESSION);
+  toast.dismiss();
+});
+
+function SyncModeProbe() {
+  const syncMode = useSyncMode();
+  return <output>{syncMode.data?.mode ?? "unknown"} sync mode</output>;
+}
+
+function renderSidebar(probe?: ReactNode, path = "/") {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <SidebarContainer footer={<footer>Northwind footer</footer>} />
+        <ToasterMount />
+        {probe}
+      </TooltipProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({ getParentRoute: () => rootRoute, path: "/" }),
+      createRoute({ getParentRoute: () => rootRoute, path: "/new-task" }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/tasks/$taskId/work",
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/tasks/$taskId/new-session",
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/tasks/$taskId/sessions/$sessionId",
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/tasks/$taskId/",
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/board/tasks/$taskId",
+        staticData: { memberTask: true },
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+it("says a refused move was not saved, with no action", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  host.move.mockRejectedValue(new Error("refused"));
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Move the second task first" }),
+  );
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Try again" }),
+  ).not.toBeInTheDocument();
+});
+
+it("renames the session the tree asks for, and ends the rename", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  host.rename.mockResolvedValue(null);
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Start renaming the session" }),
+  );
+  expect(screen.getByRole("status", { name: "Renamed row" })).toHaveTextContent(
+    `session:${FIRST}/${SESSION}`,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Rename the session" }));
+
+  await vi.waitFor(() => {
+    expect(host.rename).toHaveBeenCalledWith({
+      sessionId: SESSION,
+      title: "Safari",
+    });
+  });
+  expect(screen.getByRole("status", { name: "Renamed row" })).toHaveTextContent(
+    "none",
+  );
+});
+
+it("says a refused rename was not saved", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  host.rename.mockRejectedValue(new Error("refused"));
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Rename the session" }),
+  );
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+});
+
+it("asks for the wake of the session the tree wakes", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Wake the session" }),
+  );
+
+  expect(takeWake(SESSION)).toBe(true);
+});
+
+it("opens the session the tree asks for with Enter, and asks for its wake", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  const view = renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open the session" }),
+  );
+
+  await vi.waitFor(() => {
+    expect(view.state.location.pathname).toBe(
+      `/tasks/${FIRST}/sessions/${SESSION}`,
+    );
+  });
+  expect(takeWake(SESSION)).toBe(true);
+});
+
+const OFF_SESSION = {
+  id: SESSION,
+  title: "Plan",
+  status: "idle",
+  markedUnread: false,
+  state: "off",
+  lastActiveAt: "2026-11-16T10:00:00.000Z",
+  conversationMissing: false,
+};
+
+it("drops the wake asked for a session once another row is selected", async () => {
+  host.list.mockResolvedValue({
+    tasks: [
+      { ...task(FIRST, "First"), sessions: [OFF_SESSION] },
+      task(SECOND, "Second"),
+    ],
+  });
+  renderSidebar(undefined, `/tasks/${FIRST}/sessions/${SESSION}`);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Wake the session" }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Open the second task" }));
+
+  await vi.waitFor(() => {
+    expect(
+      screen.getByRole("status", { name: "Selected row" }),
+    ).toHaveTextContent(`task:${SECOND}`);
+  });
+  expect(takeWake(SESSION)).toBe(false);
+});
+
+it("keeps the wake asked for the session that stays selected", async () => {
+  host.list.mockResolvedValue({
+    tasks: [{ ...task(FIRST, "First"), sessions: [OFF_SESSION] }],
+  });
+  renderSidebar(undefined, `/tasks/${FIRST}/sessions/${SESSION}`);
+  await vi.waitFor(() => {
+    expect(screen.getByRole("status", { name: "Rows" })).toHaveTextContent(
+      `session:${FIRST}/${SESSION}`,
+    );
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Wake the session" }));
+  await act(() => Promise.resolve());
+
+  expect(takeWake(SESSION)).toBe(true);
+});
+
+it("asks for no wake when a session is only selected by the route", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  renderSidebar(undefined, `/tasks/${FIRST}/sessions/${SESSION}`);
+
+  expect(
+    await screen.findByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`session:${FIRST}/${SESSION}`);
+  expect(takeWake(SESSION)).toBe(false);
+});
+
+it("selects the row of the task whose work is open", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  renderSidebar(undefined, `/tasks/${SECOND}/work`);
+
+  expect(
+    await screen.findByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`task:${SECOND}`);
+});
+
+it("selects the row of the session that is open", async () => {
+  const sessionId = "0190a4c0-0000-7000-9000-000000000002";
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  renderSidebar(undefined, `/tasks/${SECOND}/sessions/${sessionId}`);
+
+  expect(
+    await screen.findByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`session:${SECOND}/${sessionId}`);
+});
+
+it("selects no row once the open session is left for New task", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  const view = renderSidebar(undefined, `/tasks/${FIRST}/sessions/${SESSION}`);
+  expect(
+    await screen.findByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`session:${FIRST}/${SESSION}`);
+
+  await act(async () => {
+    await view.navigate({ to: "/new-task" });
+  });
+
+  expect(
+    screen.getByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent("none");
+});
+
+it("selects and unfolds no row on a member's task, which is not one of mine", async () => {
+  const theirs = "0190a4c0-0000-7000-8000-0000000000f1";
+  host.list.mockResolvedValue({
+    tasks: [{ ...task(FIRST, "First"), sessions: [session(SESSION)] }],
+  });
+  const view = renderSidebar(undefined, `/tasks/${FIRST}/sessions/${SESSION}`);
+  expect(
+    await screen.findByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`session:${FIRST}/${SESSION}`);
+
+  await act(async () => {
+    await view.navigate({
+      to: "/board/tasks/$taskId",
+      params: { taskId: theirs },
+    });
+  });
+
+  expect(
+    screen.getByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent("none");
+  expect(screen.getByRole("status", { name: "Rows" })).not.toHaveTextContent(
+    theirs,
+  );
+});
+
+it("unfolds the task of a session the route opens from elsewhere, as a restore does", async () => {
+  const restored = "0190a4c0-0000-7000-8000-000000000003";
+  host.list.mockResolvedValue({
+    tasks: [{ ...task(restored, "Restored"), sessions: [session(SESSION)] }],
+  });
+  const view = renderSidebar(undefined, "/new-task");
+  await vi.waitFor(() => {
+    expect(screen.getByRole("status", { name: "Rows" })).toHaveTextContent(
+      `task:${restored}`,
+    );
+  });
+  expect(screen.getByRole("status", { name: "Rows" })).not.toHaveTextContent(
+    `session:${restored}/${SESSION}`,
+  );
+
+  await act(async () => {
+    await view.navigate({
+      to: "/tasks/$taskId/sessions/$sessionId",
+      params: { taskId: restored, sessionId: SESSION },
+    });
+  });
+
+  expect(screen.getByRole("status", { name: "Rows" })).toHaveTextContent(
+    `session:${restored}/${SESSION}`,
+  );
+});
+
+it("unfolds the task of an open New session and highlights no row, as the mockup does", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  renderSidebar(undefined, `/tasks/${SECOND}/new-session`);
+
+  await vi.waitFor(() => {
+    expect(screen.getByRole("status", { name: "Rows" })).toHaveTextContent(
+      `new-session:${SECOND}`,
+    );
+  });
+  expect(
+    screen.getByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent("none");
+});
+
+it.each([
+  ["New task", "/new-task"],
+  ["the work of a task", `/tasks/${FIRST}/work`],
+])(
+  "opens the task the arrows reach in a new history entry from %s",
+  async (_screen, path) => {
+    host.list.mockResolvedValue({
+      tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+    });
+    const view = renderSidebar(undefined, path);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open the second task" }),
+    );
+
+    await vi.waitFor(() => {
+      expect(view.state.location.pathname).toBe(`/tasks/${SECOND}`);
+    });
+    expect(view.history.length).toBe(2);
+    expect(
+      await screen.findByRole("status", { name: "Selected row" }),
+    ).toHaveTextContent(`task:${SECOND}`);
+  },
+);
+
+it("replaces the history entry when a task view is already open", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  const view = renderSidebar(undefined, `/tasks/${FIRST}`);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open the second task" }),
+  );
+
+  await vi.waitFor(() => {
+    expect(view.state.location.pathname).toBe(`/tasks/${SECOND}`);
+  });
+  expect(view.history.length).toBe(1);
+});
+
+it("says in a line that the tasks could not be loaded", async () => {
+  host.list.mockRejectedValue(new Error("refused"));
+  renderSidebar();
+
+  expect(
+    await screen.findByText("Tasks could not be loaded."),
+  ).toBeInTheDocument();
+});
+
+it("greys New task out and shows the notice when Claude Code is not installed", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  host.find.mockResolvedValue({ installation: null });
+  renderSidebar();
+
+  expect(await screen.findByText("Claude Code not found")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "New task" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "New task" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+
+it("greys nothing out while the search has not answered", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  renderSidebar();
+
+  await vi.waitFor(() => {
+    expect(host.find).toHaveBeenCalled();
+  });
+  expect(await screen.findByRole("link", { name: "New task" })).toHaveAttribute(
+    "href",
+    "/new-task",
+  );
+  expect(screen.queryByText("Claude Code not found")).not.toBeInTheDocument();
+});
+
+it("greys nothing out when Claude Code is installed", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  host.find.mockResolvedValue({
+    installation: { path: "/opt/homebrew/bin/claude", version: "2.4.1" },
+  });
+  renderSidebar();
+
+  await vi.waitFor(() => {
+    expect(host.find).toHaveBeenCalled();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.getByRole("link", { name: "New task" })).not.toHaveAttribute(
+    "aria-disabled",
+  );
+  expect(screen.queryByText("Claude Code not found")).not.toBeInTheDocument();
+});
+
+it("offers Board as a link with an organisation", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  host.syncMode.mockResolvedValue({ mode: "organisation" });
+  renderSidebar(<SyncModeProbe />);
+
+  expect(await screen.findByText("organisation sync mode")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Board" })).toHaveAttribute(
+    "href",
+    "/board",
+  );
+});
+
+it("leaves Board out of the page once the host says the app is solo", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  renderSidebar(<SyncModeProbe />);
+
+  expect(await screen.findByText("solo sync mode")).toBeInTheDocument();
+  expect(screen.queryByText("Board")).not.toBeInTheDocument();
+});
+
+it("puts the foot it is given at the bottom of the sidebar", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  renderSidebar();
+
+  expect(await screen.findByText("Northwind footer")).toBeInTheDocument();
+});
+
+async function openTheMenu() {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Right-click the first task" }),
+  );
+  return screen.findByRole("menu");
+}
+
+it("opens the menu of the row the tree aims at, without selecting it", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  renderSidebar(undefined, `/tasks/${SECOND}`);
+
+  const menu = await openTheMenu();
+
+  expect(
+    screen.getAllByRole("menuitem").map((item) => item.textContent),
+  ).toEqual(["Turn off", "Pin", "Rename", "Mark as unreadU", "Archive"]);
+  expect(screen.getByRole("status", { name: "Menu row" })).toHaveTextContent(
+    `task:${FIRST}`,
+  );
+  expect(
+    screen.getByRole("status", { name: "Selected row" }),
+  ).toHaveTextContent(`task:${SECOND}`);
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await vi.waitFor(() => {
+    expect(screen.getByRole("status", { name: "Menu row" })).toHaveTextContent(
+      "none",
+    );
+  });
+});
+
+it("turns the task the menu aims at off, where the user is", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  host.turnTask.mockResolvedValue(null);
+  const view = renderSidebar(undefined, `/tasks/${SECOND}`);
+  await openTheMenu();
+
+  fireEvent.click(screen.getByRole("menuitem", { name: "Turn off" }));
+
+  await vi.waitFor(() => {
+    expect(host.turnTask).toHaveBeenCalledWith({
+      taskId: FIRST,
+      state: "off",
+    });
+  });
+  expect(view.state.location.pathname).toBe(`/tasks/${SECOND}`);
+});
+
+it("pins the task the menu aims at, where the user is", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  host.pinTask.mockResolvedValue(null);
+  const view = renderSidebar(undefined, `/tasks/${SECOND}`);
+  await openTheMenu();
+
+  fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+
+  await vi.waitFor(() => {
+    expect(host.pinTask).toHaveBeenCalledWith({ taskId: FIRST });
+  });
+  expect(view.state.location.pathname).toBe(`/tasks/${SECOND}`);
+});
+
+it("greys the menu's Turn on out when Claude Code is not installed, as the task header does", async () => {
+  host.list.mockResolvedValue({
+    tasks: [{ ...task(FIRST, "First"), state: "off" }],
+  });
+  host.find.mockResolvedValue({ installation: null });
+  renderSidebar();
+  expect(await screen.findByText("Claude Code not found")).toBeInTheDocument();
+  await openTheMenu();
+
+  const turnOn = screen.getByRole("menuitem", { name: "Turn on" });
+  fireEvent.click(turnOn);
+
+  expect(turnOn).toHaveAttribute("aria-disabled", "true");
+  expect(host.turnTask).not.toHaveBeenCalled();
+});
+
+it("opens the rename field of the row the menu's Rename aims at", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  renderSidebar();
+  await openTheMenu();
+
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+
+  expect(screen.getByRole("status", { name: "Renamed row" })).toHaveTextContent(
+    `task:${FIRST}`,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Start renaming the session" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Rename the session" }));
+});
+
+it("renames the task the tree asks for, and says when it was not saved", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  host.renameTask.mockRejectedValue(new Error("refused"));
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Rename the first task" }),
+  );
+
+  await vi.waitFor(() => {
+    expect(host.renameTask).toHaveBeenCalledWith({
+      taskId: FIRST,
+      title: "Fix the signup",
+    });
+  });
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+});
+
+it.each(["idle", "working", "needs-input", "failed"] as const)(
+  "marks unread, on U, the %s session of the row the tree has selected",
+  async (status) => {
+    host.list.mockResolvedValue({
+      tasks: [firstTaskWith(session(SESSION, { status }))],
+    });
+    renderSidebar();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Press U on the session" }),
+    );
+
+    await vi.waitFor(() => {
+      expect(host.markUnread).toHaveBeenCalledWith({ sessionId: SESSION });
+    });
+  },
+);
+
+it("marks unread, on U, a session that is off", async () => {
+  host.list.mockResolvedValue({
+    tasks: [firstTaskWith(session(SESSION, { state: "off" }))],
+  });
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Press U on the session" }),
+  );
+
+  await vi.waitFor(() => {
+    expect(host.markUnread).toHaveBeenCalledWith({ sessionId: SESSION });
+  });
+});
+
+it("marks unread, on U on a task, the session of the task the page shows", async () => {
+  host.list.mockResolvedValue({
+    tasks: [
+      firstTaskWith(
+        session(SESSION, { lastActiveAt: "2026-11-16T11:00:00.000Z" }),
+        session(OTHER_SESSION),
+      ),
+    ],
+  });
+  renderSidebar(undefined, `/tasks/${FIRST}/sessions/${OTHER_SESSION}`);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Press U on the first task" }),
+  );
+
+  await vi.waitFor(() => {
+    expect(host.markUnread).toHaveBeenCalledWith({ sessionId: OTHER_SESSION });
+  });
+});
+
+it("marks nothing on U where Mark as unread is greyed out, or on a row with no session", async () => {
+  host.list.mockResolvedValue({
+    tasks: [firstTaskWith(session(SESSION, { status: "unread" }))],
+  });
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Press U on the session" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Press U on the first task" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Press U on New session" }),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  expect(host.markUnread).not.toHaveBeenCalled();
+});
+
+it("reads the status the session shows, a working session marked unread included, not the one the list was loaded with", async () => {
+  host.list.mockResolvedValue({
+    tasks: [firstTaskWith(session(SESSION))],
+  });
+  const statuses = renderHook(() => useSessionStatusActions()).result.current;
+  act(() => {
+    statuses.apply([
+      { sessionId: SESSION, status: "working", markedUnread: true },
+    ]);
+  });
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Press U on the session" }),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  expect(host.markUnread).not.toHaveBeenCalled();
+  act(() => {
+    statuses.replace([]);
+  });
+});
+
+it("says a refused Mark as unread was not saved", async () => {
+  host.list.mockResolvedValue({
+    tasks: [firstTaskWith(session(SESSION))],
+  });
+  host.markUnread.mockRejectedValue(new Error("refused"));
+  renderSidebar();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Press U on the session" }),
+  );
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+});
+
+it("marks unread on U in the menu what U on the tree would, then closes the menu", async () => {
+  host.list.mockResolvedValue({
+    tasks: [firstTaskWith(session(SESSION))],
+  });
+  renderSidebar();
+  const menu = await openTheMenu();
+
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU" });
+
+  await vi.waitFor(() => {
+    expect(host.markUnread).toHaveBeenCalledWith({ sessionId: SESSION });
+  });
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+  expect(screen.getByRole("status", { name: "Menu row" })).toHaveTextContent(
+    "none",
+  );
+});
+
+it("keeps the menu open on U where Mark as unread is greyed out, and marks nothing", async () => {
+  host.list.mockResolvedValue({
+    tasks: [firstTaskWith(session(SESSION, { status: "unread" }))],
+  });
+  renderSidebar();
+  const menu = await openTheMenu();
+
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU" });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  expect(host.markUnread).not.toHaveBeenCalled();
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+});
+
+it("reads no worktree's presence to show the tasks", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST, "First"), task(SECOND, "Second")],
+  });
+  renderSidebar(undefined, `/tasks/${FIRST}/`);
+
+  expect(
+    await screen.findByRole("button", { name: "Move the second task first" }),
+  ).toBeInTheDocument();
+  await act(() => Promise.resolve());
+
+  expect(host.worktreePresence).not.toHaveBeenCalled();
+});

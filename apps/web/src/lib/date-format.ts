@@ -1,0 +1,34 @@
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const MONTH_MS = 30 * DAY_MS;
+
+const DAY = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+});
+
+const AGO = new Intl.RelativeTimeFormat("en", {
+  style: "narrow",
+  numeric: "auto",
+});
+
+export function formatDay(time: number): string {
+  return DAY.format(time);
+}
+
+export function formatAgo(elapsedMs: number): string {
+  if (elapsedMs < MINUTE_MS) {
+    return AGO.format(0, "second");
+  }
+  if (elapsedMs < HOUR_MS) {
+    return AGO.format(-Math.floor(elapsedMs / MINUTE_MS), "minute");
+  }
+  if (elapsedMs < DAY_MS) {
+    return AGO.format(-Math.floor(elapsedMs / HOUR_MS), "hour");
+  }
+  if (elapsedMs < MONTH_MS) {
+    return AGO.format(-Math.floor(elapsedMs / DAY_MS), "day");
+  }
+  return AGO.format(-Math.floor(elapsedMs / MONTH_MS), "month");
+}

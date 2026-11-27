@@ -1,0 +1,212 @@
+import { useId, useRef } from "react";
+
+import { Input } from "~/components/ui/input";
+import { useRenameField } from "~/hooks/use-rename-field";
+import { cn } from "~/lib/cn";
+
+type PageProps = { children: React.ReactNode; width?: "default" | "wide" };
+
+type PageTitleProps = {
+  title: string;
+  fieldLabel: string;
+  maxLength: number;
+  renaming: boolean;
+  onRenamingChange: (renaming: boolean) => void;
+  onRename: (title: string) => void;
+};
+
+type PageHeaderProps = {
+  title: string;
+  description?: React.ReactNode;
+  scale?: "page" | "view" | "welcome" | "blocking" | "prompt";
+};
+
+type PageSectionProps = {
+  title: string;
+  titleRole?: "label" | "group" | "heading";
+  titleRef?: React.Ref<HTMLHeadingElement>;
+  description?: React.ReactNode;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+};
+
+const SECTION_TITLE_CLASSES = {
+  label: "text-row font-medium",
+  group: "text-group-title",
+  heading: "text-section-title",
+} as const;
+
+const PAGE_CLASSES = {
+  default: "max-w-160",
+  wide: "max-w-270 pt-7",
+} as const;
+
+const HEADER_TITLE_CLASSES = {
+  muted: "text-intro-muted",
+  current: "text-item-title",
+} as const;
+
+const HEADER_CLASSES = {
+  page: {
+    header: "mb-6",
+    title: "text-page-title",
+    description: "mt-1 text-intro-muted",
+  },
+  view: {
+    header: "",
+    title: "text-view-title",
+    description: "mt-1 text-intro-muted",
+  },
+  welcome: {
+    header: "mb-7",
+    title: "text-welcome-title",
+    description: "mt-1.5 text-intro-muted",
+  },
+  blocking: {
+    header: "mb-6",
+    title: "text-welcome-title text-balance",
+    description: "mt-1.5 text-body-muted",
+  },
+  prompt: {
+    header: "mb-6",
+    title: "text-prompt-title",
+    description: "mt-1 text-prompt-intro-muted",
+  },
+} as const;
+
+export function Page({ children, width = "default" }: PageProps) {
+  return (
+    <div className={`mx-auto w-full px-8 pb-16 ${PAGE_CLASSES[width]}`}>
+      {children}
+    </div>
+  );
+}
+
+export function PageTitle({
+  title,
+  fieldLabel,
+  maxLength,
+  renaming,
+  onRenamingChange,
+  onRename,
+}: PageTitleProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  const { ref, onBlur, onKeyDown } = useRenameField({
+    renaming,
+    onRename,
+    onClose: () => {
+      onRenamingChange(false);
+    },
+    owner: button,
+  });
+
+  if (renaming) {
+    return (
+      <Input
+        ref={ref}
+        variant="title"
+        aria-label={fieldLabel}
+        defaultValue={title}
+        maxLength={maxLength}
+        onBlur={onBlur}
+        onKeyDown={onKeyDown}
+      />
+    );
+  }
+  return (
+    <h1 className="-mx-1.5 text-view-title">
+      <button
+        ref={button}
+        type="button"
+        title="Click to rename"
+        className="block w-full cursor-text rounded-md px-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+        onClick={() => {
+          onRenamingChange(true);
+        }}
+      >
+        {title}
+      </button>
+    </h1>
+  );
+}
+
+export function PageHeader({
+  title,
+  description,
+  scale = "page",
+}: PageHeaderProps) {
+  const classes = HEADER_CLASSES[scale];
+  return (
+    <div className={classes.header}>
+      <h1 className={classes.title}>{title}</h1>
+      {description !== undefined && (
+        <p className={classes.description}>{description}</p>
+      )}
+    </div>
+  );
+}
+
+export function HeaderTitle({
+  children,
+  tone = "muted",
+}: {
+  children: React.ReactNode;
+  tone?: keyof typeof HEADER_TITLE_CLASSES;
+}) {
+  return (
+    <h1 className={cn("min-w-0 shrink truncate", HEADER_TITLE_CLASSES[tone])}>
+      {children}
+    </h1>
+  );
+}
+
+export function PanelTitle({
+  children,
+  title,
+}: {
+  children: React.ReactNode;
+  title: string;
+}) {
+  return (
+    <h2 className="min-w-0 shrink-[0.2] truncate text-item-title" title={title}>
+      {children}
+    </h2>
+  );
+}
+
+export function PageSection({
+  title,
+  titleRole = "label",
+  titleRef,
+  description,
+  action,
+  children,
+}: PageSectionProps) {
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId}>
+      <div
+        className={cn(
+          "flex gap-x-2",
+          action === undefined
+            ? "mb-2 flex-wrap items-baseline"
+            : "mb-3 items-center",
+        )}
+      >
+        <h2
+          ref={titleRef}
+          id={titleId}
+          tabIndex={titleRef === undefined ? undefined : -1}
+          className={SECTION_TITLE_CLASSES[titleRole]}
+        >
+          {title}
+        </h2>
+        {description !== undefined && (
+          <span className="text-item-detail-muted">{description}</span>
+        )}
+        {action !== undefined && <div className="ml-auto">{action}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}

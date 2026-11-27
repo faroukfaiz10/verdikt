@@ -1,0 +1,118 @@
+export type ArchiveCode =
+  | "ARCHIVED.NOT_LOADED"
+  | "TASK.ARCHIVED"
+  | "TASK.ARCHIVE_INCOMPLETE"
+  | "TASK.NOT_ARCHIVED"
+  | "SESSION.ARCHIVED"
+  | "SESSION.NOT_ARCHIVED"
+  | "SESSION.RESTORED"
+  | "TASK.RESTORED"
+  | "TASK.RESTORE_INCOMPLETE"
+  | "RESTORE.BRANCH_ELSEWHERE"
+  | "RESTORE.BRANCH_MISSING"
+  | "RESTORE.LOCKED_BY_OTHER"
+  | "RESTORE.INTERRUPTED"
+  | "RESTORE.UNKNOWN"
+  | "RESTORE.TASK"
+  | "RESTORE.WORKTREE"
+  | "RESTORE.NEW_WORKTREE"
+  | "WORKTREE.MISSING"
+  | "WORKTREE.MISSING_STATE"
+  | "WORKTREE.MISSING_NOTE"
+  | "WORKTREE.MISSING_BRANCH"
+  | "WORKTREE.MISSING_BRANCH_NOTE"
+  | "WORKTREE.PATH_NOT_FOUND"
+  | "WORKTREE.BRANCH_KEPT"
+  | "WORKTREE.BRANCH_DELETED"
+  | "WORKTREE.RESTORE"
+  | "WORKTREE.NEW_FROM_BASE";
+
+export const ARCHIVE_MESSAGES = {
+  "ARCHIVED.NOT_LOADED": { text: "Archived tasks could not be loaded." },
+  "TASK.ARCHIVED": {
+    text: "Task archived",
+    detail: "{title} · the branch is kept",
+    action: "Undo",
+  },
+  "TASK.ARCHIVE_INCOMPLETE": {
+    text: "Task archived, but its worktree could not be deleted",
+    detail: "Verdikt tries again at the next start.",
+  },
+  "TASK.NOT_ARCHIVED": {
+    text: "Couldn't archive the task",
+    detail: "{title} · try again in a moment.",
+    action: "Try again",
+  },
+  "SESSION.ARCHIVED": {
+    text: "Session archived",
+    detail: "{title}",
+    action: "Undo",
+  },
+  "SESSION.NOT_ARCHIVED": {
+    text: "Couldn't archive the session",
+    detail: "{title} · try again in a moment.",
+    action: "Try again",
+  },
+  "SESSION.RESTORED": {
+    text: "Session restored",
+    detail: "{title} · back under {task}",
+  },
+  "TASK.RESTORED": { text: "Task restored", detail: "Worktree back at {path}" },
+  "TASK.RESTORE_INCOMPLETE": {
+    text: "The task could not be restored",
+    detail: "It stopped at: {step}",
+  },
+  "RESTORE.BRANCH_ELSEWHERE": {
+    text: "Its branch is checked out at {path}.",
+  },
+  "RESTORE.BRANCH_MISSING": {
+    text: "Its branch no longer exists in the repository.",
+  },
+  "RESTORE.LOCKED_BY_OTHER": {
+    text: "Another Git process holds the repository.",
+  },
+  "RESTORE.INTERRUPTED": {
+    text: "Verdikt stopped before this step finished.",
+  },
+  "RESTORE.UNKNOWN": { text: "Git refused to recreate the worktree." },
+  "RESTORE.TASK": {
+    text: "Restoring the task",
+    detail:
+      "The same path as before, so the paths quoted in the conversation stay valid.",
+  },
+  "RESTORE.WORKTREE": {
+    text: "Restoring the worktree",
+    detail:
+      "The same path as before, so the paths quoted in the conversation stay valid.",
+  },
+  "RESTORE.NEW_WORKTREE": {
+    text: "Starting from {base}",
+    detail:
+      "A new worktree at the same path. The documents and the conversation are kept.",
+  },
+  "WORKTREE.MISSING": {
+    text: "The worktree of this task is missing",
+    detail:
+      "The folder was deleted or moved outside Verdikt. Restore recreates it at the same path from its branch, puts the documents back, runs {launch} and resumes the conversation.",
+  },
+  "WORKTREE.MISSING_NOTE": {
+    text: "Uncommitted changes that were in it are not brought back.",
+  },
+  "WORKTREE.MISSING_BRANCH": {
+    text: "The worktree and its branch are gone",
+    detail:
+      "The folder was deleted outside Verdikt, and the branch no longer exists in {repo}. Verdikt can start a new worktree on {base}. The task keeps its documents and its conversation.",
+  },
+  "WORKTREE.MISSING_BRANCH_NOTE": {
+    text: "Commits that were only on the deleted branch are not brought back.",
+  },
+  "WORKTREE.MISSING_STATE": { text: "Worktree missing" },
+  "WORKTREE.PATH_NOT_FOUND": { text: "Not found" },
+  "WORKTREE.BRANCH_KEPT": { text: "Kept, with its commits" },
+  "WORKTREE.BRANCH_DELETED": { text: "Deleted" },
+  "WORKTREE.RESTORE": { text: "Restore", detail: "Restore the worktree" },
+  "WORKTREE.NEW_FROM_BASE": { text: "New worktree on {base}" },
+} as const satisfies Record<
+  ArchiveCode,
+  { text: string; detail?: string; action?: string }
+>;

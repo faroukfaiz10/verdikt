@@ -1,0 +1,171 @@
+import { useDeferredValue, useState } from "react";
+
+import { useSearchedWorktreeFiles } from "~/features/reader/api/file.queries";
+import {
+  createFileSearch,
+  type FileSearch,
+  fuzzyMatch,
+} from "~/features/reader/lib/fuzzy-match";
+import { opensWhere } from "~/features/reader/lib/opens-where";
+import type { PathTarget } from "~/features/reader/lib/reader-document";
+
+export type TaskFile = { path: string; name: string; age: string };
+
+export type FileOption = {
+  path: string;
+  label: string;
+  positions: readonly number[];
+  age: string | null;
+  target: PathTarget;
+};
+
+type SearchedFiles = {
+  listId: string;
+  documents: readonly TaskFile[];
+  taskId: string;
+  ready: boolean;
+  onOpen: (option: FileOption) => void;
+  onWarm: () => void;
+};
+
+export type FileSearchState = {
+  query: string;
+  searched: string;
+  searching: boolean;
+  artifacts: readonly FileOption[];
+  worktree: readonly FileOption[];
+  total: number;
+  selected: number;
+  select: (index: number) => void;
+  change: (query: string) => void;
+  onKeyDown: (event: React.KeyboardEvent) => void;
+};
+
+type Indexed = { files: readonly string[]; key: string; search: FileSearch };
+
+const NO_FILES: readonly string[] = [];
+
+const NO_POSITIONS: readonly number[] = [];
+
+let indexed: Indexed | null = null;
+
+function worktreeSearch(
+  files: readonly string[],
+  documents: readonly TaskFile[],
+): FileSearch {
+  const key = documents.map((document) => document.path).join("\n");
+  if (indexed?.files === files && indexed.key === key) return indexed.search;
+  const excluded = new Set(documents.map((document) => document.path));
+  const search = createFileSearch(files.filter((path) => !excluded.has(path)));
+  indexed = { files, key, search };
+  return search;
+}
+
+function documentOptions(
+  documents: readonly TaskFile[],
+  query: string,
+): FileOption[] {
+  const option = (document: TaskFile, positions: readonly number[]) => ({
+    path: document.path,
+    label: document.name,
+    positions,
+    age: document.age,
+    target: opensWhere(document.path),
+  });
+  if (query === "") {
+    return documents.map((document) => option(document, NO_POSITIONS));
+  }
+  return documents
+    .flatMap((document) => {
+      const match = fuzzyMatch(query, document.name);
+      return match === null ? [] : [{ document, match }];
+    })
+    .toSorted((a, b) => b.match.score - a.match.score)
+    .map(({ document, match }) => option(document, match.positions));
+}
+
+export function optionId(listId: string, index: number): string {
+  return `${listId}-${index}`;
+}
+
+export function useFileSearch({
+  listId,
+  documents,
+  taskId,
+  ready,
+  onOpen,
+  onWarm,
+}: SearchedFiles): FileSearchState {
+  const [typed, setTyped] = useState("");
+  const [selected, setSelected] = useState(0);
+  const query = useDeferredValue(typed).trim();
+  const searching = query !== "";
+  const files = useSearchedWorktreeFiles({ taskId, ready }, searching);
+  const artifacts = documentOptions(documents, query);
+  const found = searching
+    ? worktreeSearch(files ?? NO_FILES, documents).search(query)
+    : { matches: [], total: 0 };
+  const worktree: FileOption[] = found.matches.map((match) => ({
+    path: match.path,
+    label: match.path,
+    positions: match.positions,
+    age: null,
+    target: opensWhere(match.path),
+  }));
+  const options = [...artifacts, ...worktree];
+  const shown = Math.min(selected, Math.max(0, options.length - 1));
+
+  const move = (step: number): void => {
+    if (options.length === 0) return;
+    const next = (shown + step + options.length) % options.length;
+    setSelected(next);
+    document
+      .getElementById(optionId(listId, next))
+      ?.scrollIntoView({ block: "nearest" });
+    onWarm();
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent): void => {
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp": {
+        event.preventDefault();
+        move(event.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
+      case "Enter": {
+        const option = options[searching ? shown : 0];
+        if (option === undefined) return;
+        event.preventDefault();
+        onOpen(option);
+        return;
+      }
+      case "Escape": {
+        if (typed === "") return;
+        event.preventDefault();
+        setTyped("");
+        setSelected(0);
+        return;
+      }
+      default: {
+        return;
+      }
+    }
+  };
+
+  return {
+    query: typed,
+    searched: query,
+    searching,
+    artifacts,
+    worktree,
+    total: found.total,
+    selected: shown,
+    select: setSelected,
+    change: (next) => {
+      setTyped(next);
+      setSelected(0);
+    },
+    onKeyDown,
+  };
+}

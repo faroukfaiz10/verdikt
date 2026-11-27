@@ -1,0 +1,255 @@
+import type {
+  MemberDocumentPathInput,
+  ScriptName,
+  WorktreePresence,
+} from "@repo/sdk";
+import {
+  type Query,
+  type QueryClient,
+  queryOptions,
+  skipToken,
+} from "@tanstack/react-query";
+
+import { orpc } from "~/lib/host";
+import { loadQuery } from "~/lib/load-query";
+import { isMissing } from "~/lib/missing-worktree";
+
+const PRESENCE_OF = "worktreePresenceOf";
+
+type PresenceRead = Query & {
+  state: { data: WorktreePresence | undefined };
+  meta: Record<typeof PRESENCE_OF, string>;
+};
+
+export function taskListQuery() {
+  return orpc.task.list.queryOptions();
+}
+
+export function archivedQuery() {
+  return orpc.task.archived.queryOptions({
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export async function invalidateArchived(
+  queryClient: QueryClient,
+): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: archivedQuery().queryKey });
+}
+
+export async function cancelRestoreReads(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: archivedQuery().queryKey }),
+    queryClient.cancelQueries({ queryKey: taskListQuery().queryKey }),
+  ]);
+}
+
+export function repoListQuery() {
+  return orpc.repo.list.queryOptions({ staleTime: Infinity });
+}
+
+export function syncModeQuery() {
+  return orpc.sync.mode.queryOptions();
+}
+
+export function syncStatusQuery() {
+  return orpc.sync.status.queryOptions({
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function syncAnnouncementQuery() {
+  return orpc.sync.announcement.queryOptions();
+}
+
+export function memberTaskQuery(taskId: string) {
+  return orpc.team.task.queryOptions({ input: { taskId } });
+}
+
+export function memberDocumentPathQuery(input: MemberDocumentPathInput) {
+  return orpc.team.documentPath.queryOptions({ input });
+}
+
+export function sharedFoldersQuery() {
+  return orpc.team.sharedFolders.queryOptions({ staleTime: Infinity });
+}
+
+export function serverQuery() {
+  return orpc.server.get.queryOptions();
+}
+
+export function accessLinkQuery() {
+  return orpc.server.getAccessLink.queryOptions({ staleTime: Infinity });
+}
+
+export function devicesQuery(enabled = true) {
+  return queryOptions({
+    queryKey: orpc.server.listDevices.queryKey(),
+    queryFn: ({ client }) =>
+      orpc.server.listDevices.call().finally(() => {
+        void invalidateServerState(client);
+      }),
+    enabled,
+  });
+}
+
+export function membersQuery(enabled = true) {
+  return queryOptions({
+    queryKey: orpc.server.listMembers.queryKey(),
+    queryFn: ({ client }) =>
+      orpc.server.listMembers.call().finally(() => {
+        void invalidateServerState(client);
+      }),
+    enabled,
+  });
+}
+
+export async function invalidateServerState(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: serverQuery().queryKey }),
+    queryClient.invalidateQueries({ queryKey: syncModeQuery().queryKey }),
+  ]);
+}
+
+export function hostInfoQuery() {
+  return orpc.system.info.queryOptions();
+}
+
+export function preferencesQuery() {
+  return orpc.preference.get.queryOptions({ staleTime: Infinity });
+}
+
+export function openInQuery() {
+  return queryOptions({
+    queryKey: orpc.openIn.list.queryKey(),
+    queryFn: () => orpc.openIn.list.call(),
+  });
+}
+
+export function claudeCodeQuery() {
+  return orpc.claudeCode.find.queryOptions({ staleTime: Infinity });
+}
+
+export function agentInstructionQuery() {
+  return orpc.session.agentInstruction.queryOptions({ staleTime: Infinity });
+}
+
+export function sessionScreenQuery(sessionId: string) {
+  return orpc.session.lastScreen.queryOptions({
+    input: { sessionId },
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function claudeModelsQuery() {
+  return queryOptions({
+    queryKey: orpc.claudeCode.models.queryKey(),
+    queryFn: async ({ client, queryKey }) => {
+      const kept = await orpc.claudeCode.models.call({ fresh: false });
+      void orpc.claudeCode.models.call({ fresh: true }).then(
+        (fresh) => {
+          client.setQueryData(queryKey, fresh);
+        },
+        () => null,
+      );
+      return kept;
+    },
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+}
+
+export function loadSettings(queryClient: QueryClient) {
+  void queryClient.query(openInQuery()).catch(() => null);
+  return Promise.all([
+    loadQuery(queryClient, { ...hostInfoQuery(), staleTime: "static" }),
+    loadQuery(queryClient, { ...serverQuery(), staleTime: "static" }),
+    loadQuery(queryClient, { ...preferencesQuery(), staleTime: "static" }),
+  ]);
+}
+
+export function scriptRunQuery(taskId: string, script: ScriptName) {
+  return orpc.script.get.queryOptions({
+    input: { taskId, script },
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function restoreRunQuery(taskId: string) {
+  return orpc.task.restoreRun.queryOptions({
+    input: { taskId },
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function worktreePresenceQuery(taskId: string) {
+  return orpc.task.worktreePresence.queryOptions({
+    input: { taskId },
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    meta: { [PRESENCE_OF]: taskId },
+  });
+}
+
+export async function invalidatePresence(
+  queryClient: QueryClient,
+  taskId: string,
+): Promise<void> {
+  await queryClient.invalidateQueries({
+    queryKey: worktreePresenceQuery(taskId).queryKey,
+  });
+}
+
+export function isPresenceRead(query: Query): query is PresenceRead {
+  return typeof query.meta?.[PRESENCE_OF] === "string";
+}
+
+export function missingWorktreeTaskIds(queryClient: QueryClient): string[] {
+  return queryClient
+    .getQueryCache()
+    .getAll()
+    .filter(isPresenceRead)
+    .filter((query) => isMissing(query.state.data))
+    .map((query) => query.meta[PRESENCE_OF]);
+}
+
+export function trustedReposQuery() {
+  return orpc.script.trusted.queryOptions();
+}
+
+export function documentListQuery(taskId: string) {
+  return orpc.document.list.queryOptions({ input: { taskId } });
+}
+
+export function uncommittedQuery(taskId: string) {
+  return orpc.task.uncommitted.queryOptions({
+    input: { taskId },
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function openCommentCountsQuery(taskId: string) {
+  return orpc.comment.countOpen.queryOptions({ input: { taskId } });
+}
+
+export function commentThreadsQuery(taskId: string, path: string) {
+  return orpc.comment.listThreads.queryOptions({ input: { taskId, path } });
+}
+
+export function commentAuthorQuery() {
+  return orpc.comment.author.queryOptions({ staleTime: Infinity });
+}
+
+export function skillListQuery(repoId: string | null) {
+  return orpc.skill.list.queryOptions({
+    input: repoId === null ? skipToken : { repoId },
+    staleTime: Infinity,
+  });
+}

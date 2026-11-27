@@ -1,0 +1,73 @@
+import { Link } from "@tanstack/react-router";
+import { FileText, MessageSquare } from "lucide-react";
+
+import { Card } from "~/components/ui/card";
+import { useBoardCard } from "~/features/board/stores/board";
+import { useNow } from "~/hooks/use-now";
+import { formatAgeOrDay } from "~/lib/age";
+import { formatCount } from "~/lib/count";
+
+type BoardCardProps = { taskId: string; mine: boolean };
+
+const LINK_CLASSES =
+  "block rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+
+function documentsOf(count: number): string {
+  return `${formatCount(count)} ${count === 1 ? "document" : "documents"}`;
+}
+
+function openCommentsOf(count: number): string {
+  return `${formatCount(count)} ${count === 1 ? "open comment" : "open comments"}`;
+}
+
+export function BoardCard({ taskId, mine }: BoardCardProps) {
+  const card = useBoardCard(taskId);
+  const now = useNow();
+  if (card === undefined) {
+    return null;
+  }
+  const changedAt = new Date(card.changedAt);
+  const body = (
+    <Card size="tile" edge="border" lift="hover">
+      <span className="line-clamp-2 text-item wrap-break-word">
+        {card.title}
+      </span>
+      <span className="flex items-center gap-2.5 text-detail-muted">
+        <span className="flex items-center gap-1">
+          <FileText aria-hidden="true" className="size-3" />
+          {documentsOf(card.documents)}
+        </span>
+        {card.openComments > 0 && (
+          <span
+            role="img"
+            aria-label={openCommentsOf(card.openComments)}
+            className="flex items-center gap-1 tabular-nums"
+          >
+            <MessageSquare aria-hidden="true" className="size-3" />
+            {formatCount(card.openComments)}
+          </span>
+        )}
+        <time
+          dateTime={card.changedAt}
+          title="Last modified"
+          className="ml-auto text-detail tabular-nums"
+        >
+          {formatAgeOrDay(changedAt, now)}
+        </time>
+      </span>
+    </Card>
+  );
+  return mine ? (
+    <Link to="/tasks/$taskId" params={{ taskId }} className={LINK_CLASSES}>
+      {body}
+    </Link>
+  ) : (
+    <Link
+      to="/board/tasks/$taskId"
+      params={{ taskId }}
+      className={LINK_CLASSES}
+    >
+      {body}
+    </Link>
+  );
+}

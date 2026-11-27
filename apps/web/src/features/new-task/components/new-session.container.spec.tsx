@@ -1,0 +1,671 @@
+import { ORPCError } from "@orpc/client";
+import type {
+  ClaudeModels,
+  Preferences,
+  RepoList,
+  SkillList,
+  Task,
+  TaskList,
+} from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import {
+  HeaderSlot,
+  HeaderSlotProvider,
+} from "~/components/app-shell/header-slot";
+import { ToasterMount } from "~/components/app-shell/toaster-mount";
+import { toast } from "~/components/ui/sonner";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { NewSessionContainer } from "~/features/new-task/new-session.container";
+import {
+  claudeModelsQuery,
+  preferencesQuery,
+  repoListQuery,
+  skillListQuery,
+  taskListQuery,
+} from "~/lib/host-queries";
+
+const host = vi.hoisted(() => ({
+  listTasks: vi.fn<() => Promise<unknown>>(),
+  createSession: vi.fn<(input: unknown) => Promise<unknown>>(),
+  listRepos: vi.fn<() => Promise<unknown>>(),
+  getPreferences: vi.fn<() => Promise<unknown>>(),
+  setPreference: vi.fn<(input: unknown) => Promise<unknown>>(),
+  listSkills: vi.fn<(input: unknown) => Promise<unknown>>(),
+  findClaudeCode: vi.fn<() => Promise<unknown>>(),
+  listModels: vi.fn<() => Promise<unknown>>(),
+  getScript: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: { list: () => host.listTasks(), create: () => host.listTasks() },
+    session: { create: (input: unknown) => host.createSession(input) },
+    repo: { list: () => host.listRepos() },
+    preference: {
+      get: () => host.getPreferences(),
+      set: (input: unknown) => host.setPreference(input),
+    },
+    skill: { list: (input: unknown) => host.listSkills(input) },
+    claudeCode: {
+      find: () => host.findClaudeCode(),
+      models: () => host.listModels(),
+    },
+    script: { get: () => host.getScript() },
+  };
+  return {
+    hostPlatform: "darwin",
+    orpc: createTanstackQueryUtils(client as never),
+  };
+});
+
+const TASK_ID = "0190a4c0-0000-7000-8000-000000000001";
+const OTHER_TASK_ID = "0190a4c0-0000-7000-8000-000000000002";
+const SESSION_ID = "0190a4c0-0000-7000-9000-000000000001";
+const PLATFORM = {
+  id: "0190a4c0-0000-7000-8000-0000000000aa",
+  name: "platform",
+  firstName: "ada",
+};
+const WIDGET = {
+  id: "0190a4c0-0000-7000-8000-0000000000bb",
+  name: "widget",
+  firstName: "ada",
+};
+const PREFERENCES: Preferences = {
+  theme: "system",
+  firstLaunch: "done",
+  lastRepo: null,
+  model: "opus",
+  effort: "high",
+  permissionMode: "own",
+  fastMode: false,
+};
+const MODELS: ClaudeModels = {
+  source: "aliases",
+  hooksOff: false,
+  models: [
+    {
+      value: "opus",
+      displayName: "Opus",
+      description: "For complex tasks",
+      effortLevels: ["low", "medium", "high", "xhigh", "max"],
+      supportsFastMode: true,
+      isDefault: false,
+      disabled: false,
+      version: null,
+      older: false,
+      resolvedModel: null,
+    },
+    {
+      value: "haiku",
+      displayName: "Haiku",
+      description: null,
+      effortLevels: [],
+      supportsFastMode: false,
+      isDefault: false,
+      disabled: false,
+      version: null,
+      older: false,
+      resolvedModel: null,
+    },
+  ],
+};
+const SKILLS: SkillList = {
+  skills: [
+    { name: "code-review", description: "Review a branch." },
+    { name: "tdd", description: null },
+  ],
+};
+const UUID_V7 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+function task({
+  id,
+  state,
+  title,
+}: Pick<Task, "id" | "state" | "title">): Task {
+  return {
+    id,
+    title,
+    pinned: false,
+    sessions: [
+      {
+        id: SESSION_ID,
+        title,
+        status: "idle",
+        markedUnread: false,
+        state: "off",
+        lastActiveAt: "2026-11-16T10:00:00.000Z",
+        conversationMissing: false,
+      },
+    ],
+    repoName: "widget",
+    branch: "ada/fix-the-login",
+    worktree: { status: "ready", path: "/tmp/w", failure: null },
+    state,
+  };
+}
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  for (const call of Object.values(host)) call.mockReset();
+  host.listTasks.mockReturnValue(new Promise(() => undefined));
+  host.listRepos.mockReturnValue(new Promise(() => undefined));
+  host.getPreferences.mockReturnValue(new Promise(() => undefined));
+  host.setPreference.mockResolvedValue(null);
+  host.listSkills.mockReturnValue(new Promise(() => undefined));
+  host.findClaudeCode.mockReturnValue(new Promise(() => undefined));
+  host.listModels.mockReturnValue(new Promise(() => undefined));
+  host.getScript.mockReturnValue(new Promise(() => undefined));
+  localStorage.clear();
+});
+
+afterEach(() => {
+  toast.dismiss();
+  vi.unstubAllGlobals();
+});
+
+type Opening = {
+  state?: Task["state"];
+  preferences?: Preferences;
+  models?: ClaudeModels | null;
+  at?: string;
+};
+
+async function openNewSession({
+  state = "on",
+  preferences = PREFERENCES,
+  models = MODELS,
+  at = TASK_ID,
+}: Opening = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  queryClient.setQueryData<TaskList>(taskListQuery().queryKey, {
+    tasks: [
+      task({ id: TASK_ID, state, title: "Fix the login" }),
+      task({ id: OTHER_TASK_ID, state: "on", title: "Dark mode" }),
+    ],
+  });
+  queryClient.setQueryData<RepoList>(repoListQuery().queryKey, {
+    repos: [PLATFORM, WIDGET],
+  });
+  queryClient.setQueryData(preferencesQuery().queryKey, preferences);
+  if (models !== null) {
+    queryClient.setQueryData(claudeModelsQuery().queryKey, models);
+  }
+  queryClient.setQueryData(skillListQuery(WIDGET.id).queryKey, SKILLS);
+  const router = routerAt(
+    () => (
+      <TooltipProvider>
+        <HeaderSlotProvider>
+          <ToasterMount />
+          <header>
+            <HeaderSlot name="title" />
+          </header>
+          <Outlet />
+        </HeaderSlotProvider>
+      </TooltipProvider>
+    ),
+    at,
+  );
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const prompt = await screen.findByRole("textbox", { name: "Prompt" });
+  fireEvent.change(prompt, { target: { value: "" } });
+  return {
+    prompt,
+    router,
+    pathname: () => router.state.location.pathname,
+    tasks: () => queryClient.getQueryData<TaskList>(taskListQuery().queryKey),
+  };
+}
+
+function routerAt(root: () => React.ReactNode, at: string) {
+  const rootRoute = createRootRoute({ component: root });
+  const app = createRoute({
+    getParentRoute: () => rootRoute,
+    id: "_app",
+    component: () => <Outlet />,
+  });
+  return createRouter({
+    routeTree: rootRoute.addChildren([
+      app.addChildren([
+        createRoute({
+          getParentRoute: () => app,
+          path: "/tasks/$taskId/new-session",
+          component: NewSessionContainer,
+        }),
+        createRoute({
+          getParentRoute: () => app,
+          path: "/tasks/$taskId/sessions/$sessionId",
+          component: () => <p>Session</p>,
+        }),
+        createRoute({
+          getParentRoute: () => app,
+          path: "/tasks/$taskId",
+          component: () => <p>Task view</p>,
+        }),
+      ]),
+    ]),
+    history: createMemoryHistory({
+      initialEntries: [`/tasks/${at}/new-session`],
+    }),
+  });
+}
+
+function pressConfirm(): void {
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+}
+
+it("asks for a new session in the task, with the prompt focused, and says where it runs", async () => {
+  const { prompt } = await openNewSession();
+
+  expect(
+    screen.getAllByRole("heading", { level: 1, name: "New session" }),
+  ).toHaveLength(2);
+  expect(screen.getByText(/^in/u)).toHaveTextContent("in Fix the login");
+  expect(screen.getByRole("link", { name: "Fix the login" })).toHaveAttribute(
+    "href",
+    `/tasks/${TASK_ID}`,
+  );
+  expect(prompt).toHaveFocus();
+  expect(prompt).toHaveAttribute("placeholder", "What should this session do?");
+  expect(
+    screen.getByText(
+      "Runs in the task's worktree, next to its other sessions.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /^Repository/u }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Model: Opus" }),
+  ).toBeInTheDocument();
+});
+
+it("says that launching turns a task that is off back on", async () => {
+  await openNewSession({ state: "off" });
+
+  const note = screen.getByText(
+    /This task is off\. Launching turns it back on:/u,
+    { selector: "p" },
+  );
+  expect(note).toHaveTextContent(
+    "This task is off. Launching turns it back on: launch, then Claude.",
+  );
+  expect(
+    within(note).getByText("launch", { selector: "p > span" }),
+  ).toBeInTheDocument();
+});
+
+it("launches with ⌘↵: the session is first under its task at once, the draft is emptied and the session opens", async () => {
+  host.createSession.mockReturnValue(new Promise(() => undefined));
+  const { prompt, pathname, tasks } = await openNewSession({
+    preferences: { ...PREFERENCES, effort: "max", permissionMode: "ask" },
+  });
+  fireEvent.change(prompt, { target: { value: "Add a test\nfor the expiry" } });
+
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.createSession).toHaveBeenCalledOnce();
+  });
+  const [input] = host.createSession.mock.calls[0] ?? [];
+  const { id } = input as { id: string };
+  expect(input).toEqual({
+    id: expect.stringMatching(UUID_V7),
+    taskId: TASK_ID,
+    prompt: "Add a test\nfor the expiry",
+    model: "opus",
+    effort: "max",
+    permissionMode: "ask",
+    fastMode: false,
+  });
+  expect(tasks()?.tasks[0]?.sessions.map((one) => one.id)).toEqual([
+    id,
+    SESSION_ID,
+  ]);
+  await vi.waitFor(() => {
+    expect(pathname()).toBe(`/tasks/${TASK_ID}/sessions/${id}`);
+  });
+  expect(localStorage.getItem("verdikt:new-session-drafts")).toBeNull();
+});
+
+it.each([
+  { model: "opus", sent: true },
+  { model: "haiku", sent: false },
+])(
+  "asks for fast mode only where $model supports it",
+  async ({ model, sent }) => {
+    host.createSession.mockReturnValue(new Promise(() => undefined));
+    const { prompt } = await openNewSession({
+      preferences: { ...PREFERENCES, model, fastMode: true },
+    });
+    fireEvent.change(prompt, { target: { value: "Add a test" } });
+
+    pressConfirm();
+
+    await vi.waitFor(() => {
+      expect(host.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ model, fastMode: sent }),
+      );
+    });
+  },
+);
+
+const LISTED: ClaudeModels = {
+  source: "claude-code",
+  hooksOff: false,
+  models: [
+    {
+      value: "claude-sonnet-4-6",
+      displayName: "Sonnet 4.6",
+      description: null,
+      effortLevels: ["low", "medium", "high"],
+      supportsFastMode: false,
+      isDefault: false,
+      disabled: false,
+      version: null,
+      older: false,
+      resolvedModel: null,
+    },
+    ...MODELS.models,
+  ],
+};
+
+it("launches with the effort picked for this launch, and leaves the default effort as it was", async () => {
+  host.createSession.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewSession();
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Effort: High" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
+  expect(screen.getByRole("button", { name: "Effort: Max" })).toBeVisible();
+
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ effort: "max" }),
+    );
+  });
+  expect(host.setPreference).not.toHaveBeenCalled();
+});
+
+it("sends the effort the model uses, not a kept level it lacks", async () => {
+  host.createSession.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewSession({
+    preferences: { ...PREFERENCES, model: "claude-sonnet-4-6", effort: "max" },
+    models: LISTED,
+  });
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+  expect(screen.getByRole("button", { name: "Effort: High" })).toBeVisible();
+
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "claude-sonnet-4-6", effort: "high" }),
+    );
+  });
+});
+
+it("turns fast mode on from its toggle, and sends it with ⌘↵ from the toggle", async () => {
+  host.createSession.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewSession();
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Fast mode, billed in usage credits" }),
+  );
+  await vi.waitFor(() => {
+    expect(host.setPreference).toHaveBeenCalledWith({
+      name: "fastMode",
+      value: true,
+    });
+  });
+  await vi.waitFor(() => {
+    expect(
+      screen.getByRole("button", {
+        name: "Fast mode, billed in usage credits",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: "Fast mode, billed in usage credits" }),
+    { key: "Enter", code: "Enter", metaKey: true },
+  );
+
+  await vi.waitFor(() => {
+    expect(host.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "opus", fastMode: true }),
+    );
+  });
+});
+
+it("refuses a kept model Claude Code no longer offers: says why, and Launch and ⌘↵ start nothing", async () => {
+  const { prompt } = await openNewSession({
+    preferences: { ...PREFERENCES, model: "claude-opus-4-1" },
+    models: LISTED,
+  });
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Claude Code no longer offers this session's model. Start a new session with another model.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Model: claude-opus-4-1" }),
+  ).toBeVisible();
+  pressConfirm();
+  fireEvent.click(screen.getByRole("button", { name: /^Launch/u }));
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(host.createSession).not.toHaveBeenCalled();
+});
+
+it("refuses no kept model while Claude Code gave no list", async () => {
+  host.createSession.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewSession({
+    preferences: { ...PREFERENCES, model: "claude-opus-4-1" },
+  });
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "claude-opus-4-1" }),
+    );
+  });
+});
+
+it("takes the session away, says why, comes back to New session and gives the prompt back when the host refuses it", async () => {
+  host.createSession.mockRejectedValue(
+    new ORPCError("TASK.OFF", { message: "TASK.OFF" }),
+  );
+  const { prompt, pathname, tasks } = await openNewSession();
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+
+  pressConfirm();
+
+  expect(
+    await screen.findByText(
+      "This task is off. Its worktree and branch are kept.",
+    ),
+  ).toBeInTheDocument();
+  await vi.waitFor(() => {
+    expect(pathname()).toBe(`/tasks/${TASK_ID}/new-session`);
+  });
+  await vi.waitFor(() => {
+    expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue(
+      "Add a test",
+    );
+  });
+  expect(tasks()?.tasks[0]?.sessions.map((one) => one.id)).toEqual([
+    SESSION_ID,
+  ]);
+});
+
+it("says the session could not be created when the host gives no reason", async () => {
+  host.createSession.mockRejectedValue(new Error("lost"));
+  const { prompt } = await openNewSession();
+  fireEvent.change(prompt, { target: { value: "Add a test" } });
+
+  pressConfirm();
+
+  expect(
+    await screen.findByText("The session could not be created."),
+  ).toBeInTheDocument();
+});
+
+it("keeps one draft per task, which comes back when the screen opens again", async () => {
+  const first = await openNewSession();
+  fireEvent.change(first.prompt, { target: { value: "Add a test" } });
+  expect(localStorage.getItem("verdikt:new-session-drafts") ?? "").toContain(
+    "Add a test",
+  );
+
+  await act(async () => {
+    await first.router.navigate({
+      to: "/tasks/$taskId/new-session",
+      params: { taskId: OTHER_TASK_ID },
+    });
+  });
+  expect(await screen.findByRole("textbox", { name: "Prompt" })).toHaveValue(
+    "",
+  );
+
+  await act(async () => {
+    await first.router.navigate({
+      to: "/tasks/$taskId/new-session",
+      params: { taskId: TASK_ID },
+    });
+  });
+  expect(await screen.findByRole("textbox", { name: "Prompt" })).toHaveValue(
+    "Add a test",
+  );
+});
+
+it("holds a prompt longer than 100 000 characters back, and says why", async () => {
+  const { prompt } = await openNewSession();
+  fireEvent.change(prompt, { target: { value: "x".repeat(100_001) } });
+
+  pressConfirm();
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "This prompt is too long to start Claude Code with.",
+  );
+  expect(host.createSession).not.toHaveBeenCalled();
+});
+
+it("says it needs Claude Code in place of its form when Claude Code is missing, and launches nothing", async () => {
+  host.findClaudeCode.mockResolvedValue({ installation: null });
+  const { prompt } = await openNewSession();
+
+  expect(
+    await screen.findByText(
+      "Needs Claude Code, which is not installed on this Mac.",
+    ),
+  ).toBeInTheDocument();
+  expect(prompt).not.toBeInTheDocument();
+  pressConfirm();
+  expect(host.createSession).not.toHaveBeenCalled();
+});
+
+it("lists the skills of the task's repo from what is loaded, without asking the host on opening", async () => {
+  const { prompt } = await openNewSession();
+  expect(host.listSkills).not.toHaveBeenCalled();
+
+  fireEvent.change(prompt, { target: { value: "/" } });
+
+  expect(
+    screen.getAllByRole("option").map((option) => option.textContent ?? ""),
+  ).toEqual(["/code-reviewReview a branch.", "/tdd"]);
+  expect(host.listSkills).toHaveBeenCalledWith({ repoId: WIDGET.id });
+});
+
+it("offers to load the models again when the host could not list them", async () => {
+  host.listModels.mockRejectedValueOnce(new Error("lost"));
+  await openNewSession({ models: null });
+  const menu = await screen.findByRole("button", { name: "Model: opus" });
+  host.listModels.mockResolvedValue(MODELS);
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
+
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Load the models again" }),
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Model: Opus" }),
+  ).toBeInTheDocument();
+});
+
+it("goes back to the task with Esc while the prompt is empty", async () => {
+  const { prompt, pathname } = await openNewSession();
+
+  fireEvent.keyDown(prompt, { key: "Escape", code: "Escape" });
+
+  await vi.waitFor(() => {
+    expect(pathname()).toBe(`/tasks/${TASK_ID}`);
+  });
+});
+
+it("says the task is not found when it is not in the list", async () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData<TaskList>(taskListQuery().queryKey, { tasks: [] });
+  const router = routerAt(() => <Outlet />, TASK_ID);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("Page not found")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "New session" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("textbox", { name: "Prompt" }),
+  ).not.toBeInTheDocument();
+});

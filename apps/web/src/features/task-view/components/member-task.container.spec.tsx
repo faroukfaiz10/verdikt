@@ -1,0 +1,429 @@
+import type { MemberDocument, MemberTaskView } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import {
+  HeaderSlot,
+  HeaderSlotProvider,
+} from "~/components/app-shell/header-slot";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { MemberTaskContainer } from "~/features/task-view/member-task.container";
+import {
+  taskViewSearchMiddlewares,
+  validateTaskViewSearch,
+} from "~/lib/task-view-search";
+
+type Incompatibility = {
+  outdated: "app" | "server";
+  version: string;
+  neededVersion: string;
+};
+
+const host = vi.hoisted(() => ({
+  mode: "organisation" as "organisation" | "solo",
+  incompatibility: null as Incompatibility | null,
+  claudeCode: { installation: { path: "/usr/local/bin/claude" } } as unknown,
+  task: vi.fn<(input: { taskId: string }) => Promise<unknown>>(),
+  watchTask:
+    vi.fn<
+      (
+        input: { taskId: string; after: number },
+        options: { signal?: AbortSignal },
+      ) => Promise<AsyncIterable<unknown>>
+    >(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    server: {
+      get: () =>
+        Promise.resolve({
+          connection:
+            host.mode === "solo"
+              ? null
+              : {
+                  organisation: { name: "Northwind" },
+                  incompatibility: host.incompatibility,
+                },
+        }),
+    },
+    sync: { mode: () => Promise.resolve({ mode: host.mode }) },
+    claudeCode: { find: () => Promise.resolve(host.claudeCode) },
+    team: {
+      task: (input: { taskId: string }) => host.task(input),
+      documentPath: () => Promise.resolve({ path: null }),
+      watchTask: (
+        input: { taskId: string; after: number },
+        options: { signal?: AbortSignal },
+      ) => host.watchTask(input, options),
+    },
+  };
+  return {
+    orpc: createTanstackQueryUtils(client as never),
+    hostPlatform: "darwin",
+    hostConnectionStatus: () => "connected",
+    onHostConnectionChange: () => () => undefined,
+  };
+});
+
+const TASK_ID = "0190a4c0-0000-7000-8000-000000000042";
+
+let router: ReturnType<typeof createRouter>;
+
+class WideResizeObserver {
+  private readonly report: ResizeObserverCallback;
+
+  public constructor(report: ResizeObserverCallback) {
+    this.report = report;
+  }
+
+  public observe(target: Element): void {
+    const entry = { target, contentRect: { width: 712, height: 900 } };
+    queueMicrotask(() => {
+      this.report([entry as never], this);
+    });
+  }
+
+  public unobserve(): void {}
+
+  public disconnect(): void {}
+}
+
+function memberDocument(
+  path: string,
+  fields: Partial<MemberDocument> = {},
+): MemberDocument {
+  return {
+    id: `id-${path}`,
+    path,
+    size: 100,
+    updatedAt: "2026-11-24T10:00:00.000Z",
+    openComments: 0,
+    title: null,
+    excerpt: null,
+    ...fields,
+  };
+}
+
+const VIEW: NonNullable<MemberTaskView> = {
+  task: {
+    taskId: TASK_ID,
+    title: "SSO for the console",
+    repoName: "platform",
+    branch: "lea/sso-for-the-console",
+    createdAt: "2026-11-20T10:00:00.000Z",
+    archivedAt: null,
+  },
+  member: { id: "lea", name: "Léa Moreau" },
+  documents: [
+    memberDocument("plan.md", { title: "Plan", openComments: 4 }),
+    memberDocument("task.md", { updatedAt: "2026-11-01T10:00:00.000Z" }),
+    memberDocument("research.md", { openComments: 2 }),
+  ],
+  next: 3,
+};
+
+function openTask(path = `/board/tasks/${TASK_ID}`) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <HeaderSlotProvider>
+          <header aria-label="Header">
+            <HeaderSlot name="title" />
+            <HeaderSlot name="actions" />
+          </header>
+          <Outlet />
+        </HeaderSlotProvider>
+      </TooltipProvider>
+    ),
+  });
+  const app = createRoute({
+    getParentRoute: () => rootRoute,
+    id: "_app",
+    component: () => <Outlet />,
+  });
+  router = createRouter({
+    routeTree: rootRoute.addChildren([
+      app.addChildren([
+        createRoute({
+          getParentRoute: () => app,
+          path: "/board",
+          component: () => <p>The Board</p>,
+        }),
+        createRoute({
+          getParentRoute: () => app,
+          path: "/board/tasks/$taskId/new-session",
+          component: () => <p>New session from the member</p>,
+        }),
+        createRoute({
+          getParentRoute: () => app,
+          path: "/board/tasks/$taskId",
+          validateSearch: validateTaskViewSearch,
+          search: { middlewares: taskViewSearchMiddlewares },
+          component: MemberTaskContainer,
+        }),
+      ]),
+    ]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+async function* pushed(title: string) {
+  yield await Promise.resolve({ ...VIEW, task: { ...VIEW.task, title } });
+  await new Promise(() => undefined);
+}
+
+async function* archivedView() {
+  yield await Promise.resolve({
+    ...VIEW,
+    task: { ...VIEW.task, archivedAt: "2026-11-25T10:00:00.000Z" },
+  });
+  await new Promise(() => undefined);
+}
+
+function header(): HTMLElement {
+  return screen.getByRole("banner", { name: "Header" });
+}
+
+beforeEach(() => {
+  host.mode = "organisation";
+  host.incompatibility = null;
+  host.claudeCode = { installation: { path: "/usr/local/bin/claude" } };
+  host.task.mockReset();
+  host.task.mockResolvedValue(VIEW);
+  host.watchTask.mockReset();
+  host.watchTask.mockReturnValue(new Promise(() => undefined));
+  vi.stubGlobal("ResizeObserver", WideResizeObserver);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(712);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("shows a member's task read only: owner, title, repository, branch, documents", async () => {
+  openTask();
+
+  const main = await screen.findByRole("main", { name: "Léa Moreau's task" });
+  expect(
+    within(main).getByRole("heading", {
+      level: 1,
+      name: "SSO for the console",
+    }),
+  ).toBeInTheDocument();
+  expect(within(main).getByText("Read only")).toBeInTheDocument();
+  expect(within(main).getByText("platform")).toBeInTheDocument();
+  expect(within(main).getByText("lea/sso-for-the-console")).toBeInTheDocument();
+  const documents = await within(main).findByRole("list", {
+    name: "Documents",
+  });
+  expect(
+    within(documents)
+      .getAllByRole("listitem")
+      .map((item) => within(item).getByRole("link").textContent),
+  ).toEqual([
+    expect.stringContaining("task.md"),
+    expect.stringContaining("plan.md"),
+    expect.stringContaining("research.md"),
+  ]);
+  expect(
+    within(main).getByRole("img", { name: "6 open comments" }),
+  ).toBeInTheDocument();
+});
+
+it("offers no rename, no menu and no Open in: its only control starts a session of mine", async () => {
+  openTask();
+
+  const main = await screen.findByRole("main", { name: "Léa Moreau's task" });
+  expect(
+    await within(main).findByRole("link", { name: "Start a session" }),
+  ).toBeInTheDocument();
+  expect(within(main).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(header()).queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("starts a session from the member's documents with the card's button", async () => {
+  openTask();
+
+  const card = await screen.findByRole("region", {
+    name: "Start from Léa's documents",
+  });
+  expect(card).toHaveTextContent(
+    "Starts a task of your own. Claude gets Léa's documents as read-only context, kept up to date.",
+  );
+  expect(card).toHaveTextContent(
+    "You only get the documents: Léa's conversations and code are never shared.",
+  );
+  expect(card).not.toHaveTextContent(/sees none/u);
+  const start = await within(card).findByRole("link", {
+    name: "Start a session",
+  });
+  expect(start).toHaveAttribute("href", `/board/tasks/${TASK_ID}/new-session`);
+  fireEvent.click(start);
+  expect(
+    await screen.findByText("New session from the member"),
+  ).toBeInTheDocument();
+});
+
+it("keeps the button without Claude Code, disabled, and says why on hover", async () => {
+  host.claudeCode = { installation: null };
+  openTask();
+
+  const card = await screen.findByRole("region", {
+    name: "Start from Léa's documents",
+  });
+  const start = await within(card).findByRole("button", {
+    name: "Start a session",
+  });
+  expect(start).toHaveAttribute("aria-disabled", "true");
+  expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+  fireEvent.focus(start);
+  expect(
+    await screen.findByRole("tooltip", {
+      name: "Needs Claude Code, which is not installed on this Mac.",
+    }),
+  ).toBeInTheDocument();
+});
+
+it("leads back to the Board from the breadcrumb, with the member and the title", async () => {
+  openTask();
+  await screen.findByRole("main", { name: "Léa Moreau's task" });
+
+  const breadcrumb = await within(header()).findByRole("navigation", {
+    name: "Breadcrumb",
+  });
+  expect(breadcrumb).toHaveTextContent("Board/Léa Moreau/SSO for the console");
+  fireEvent.click(within(breadcrumb).getByRole("link", { name: "Board" }));
+  expect(await screen.findByText("The Board")).toBeInTheDocument();
+});
+
+it("switches the documents between grid and list on its own route", async () => {
+  openTask();
+
+  const layout = await screen.findByRole("group", { name: "Layout" });
+  expect(within(layout).getByRole("link", { name: "List" })).toHaveAttribute(
+    "href",
+    `/board/tasks/${TASK_ID}?view=list`,
+  );
+  fireEvent.click(within(layout).getByRole("link", { name: "List" }));
+  await vi.waitFor(() => {
+    expect(router.state.location.search).toEqual({ view: "list" });
+  });
+});
+
+it("follows the task, and shows a newer view the host pushes", async () => {
+  host.watchTask.mockResolvedValueOnce(pushed("SSO for every console"));
+  openTask();
+
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "SSO for every console",
+    }),
+  ).toBeInTheDocument();
+  expect(host.watchTask.mock.calls[0]?.[0]).toEqual({
+    taskId: TASK_ID,
+    after: 0,
+  });
+});
+
+it("says the member archived the task while it is open, keeps its documents and starts nothing from it", async () => {
+  host.watchTask.mockResolvedValueOnce(archivedView());
+  openTask();
+
+  expect(await screen.findByText("Archived")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "Léa archived this task. Its documents stay readable here for 30 days.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Documents" })).toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Start a session" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("Start from Léa's documents"),
+  ).not.toBeInTheDocument();
+});
+
+it("renders not found for a task that is not a member's", async () => {
+  host.task.mockResolvedValue(null);
+  openTask();
+
+  expect(await screen.findByText("Page not found")).toBeInTheDocument();
+});
+
+it("renders not found in solo, and follows nothing", async () => {
+  host.mode = "solo";
+  openTask();
+
+  expect(await screen.findByText("Page not found")).toBeInTheDocument();
+  expect(host.watchTask).not.toHaveBeenCalled();
+});
+
+it("says the member's task is paused when this app is too old, keeps the breadcrumb, and follows nothing", async () => {
+  host.incompatibility = {
+    outdated: "app",
+    version: "1.0.0",
+    neededVersion: "2.0.0",
+  };
+  openTask();
+
+  expect(await screen.findByText("Léa's task is paused")).toBeInTheDocument();
+  expect(
+    screen.getByText(/Your colleagues' documents come from the server/u),
+  ).toBeInTheDocument();
+  expect(
+    within(header()).getByRole("navigation", { name: "Breadcrumb" }),
+  ).toHaveTextContent("Board/Léa Moreau/SSO for the console");
+  expect(
+    screen.queryByRole("list", { name: "Documents" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Start a session" }),
+  ).not.toBeInTheDocument();
+  expect(host.watchTask).not.toHaveBeenCalled();
+});
+
+it("says the member's task is paused when the server is too old", async () => {
+  host.incompatibility = {
+    outdated: "server",
+    version: "1.0.0",
+    neededVersion: "2.0.0",
+  };
+  openTask();
+
+  expect(await screen.findByText("Léa's task is paused")).toBeInTheDocument();
+  expect(
+    screen.getByText(/that server is too old for this Verdikt/u),
+  ).toBeInTheDocument();
+});
+
+it("says the page could not load when the task cannot be read", async () => {
+  host.task.mockRejectedValue(new Error("gone"));
+  openTask();
+
+  expect(
+    await screen.findByText("This page could not load"),
+  ).toBeInTheDocument();
+});

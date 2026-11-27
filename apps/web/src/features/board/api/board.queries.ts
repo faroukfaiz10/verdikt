@@ -1,0 +1,69 @@
+import type { BoardMember, Card } from "@repo/sdk";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { useServer } from "~/api/server.queries";
+import { useBoardWrites } from "~/features/board/stores/board";
+import { useHostConnectionStatus } from "~/hooks/use-host-connection-status";
+import { followAgainOnce } from "~/lib/follow-again-once";
+import { orpc } from "~/lib/host";
+
+type Writes = ReturnType<typeof useBoardWrites>;
+
+type Cursor = { after: number };
+
+const WHOLE_BOARD_UNFINISHED = 0;
+
+async function follow(
+  { writes, cursor }: { writes: Writes; cursor: Cursor },
+  signal: AbortSignal,
+): Promise<void> {
+  const changes = await orpc.team.watchBoard.call(
+    { after: cursor.after },
+    { signal },
+  );
+  let members: readonly BoardMember[] | null = null;
+  let cards: Card[] = [];
+  for await (const change of changes) {
+    if (change.members !== null) {
+      members = change.members;
+      cards = [];
+    }
+    if (members === null) {
+      writes.apply(change);
+      cursor.after = change.next;
+      continue;
+    }
+    cards.push(...change.cards);
+    if (change.next !== WHOLE_BOARD_UNFINISHED) {
+      writes.replace({ members, cards });
+      members = null;
+      cards = [];
+      cursor.after = change.next;
+    }
+  }
+}
+
+export function useFollowBoard(following: boolean): void {
+  const queryClient = useQueryClient();
+  const writes = useBoardWrites();
+  const connection = useHostConnectionStatus();
+  const organisation = useServer().data?.connection?.organisation.name ?? null;
+  useEffect(() => {
+    if (!following || connection !== "connected" || organisation === null) {
+      return;
+    }
+    writes.reset(organisation);
+    const stop = new AbortController();
+    const cursor: Cursor = { after: 0 };
+    void followAgainOnce(queryClient, {
+      name: "Board",
+      signal: stop.signal,
+      follow: (signal) => follow({ writes, cursor }, signal),
+      rereads: orpc.team.board.key(),
+    });
+    return () => {
+      stop.abort();
+    };
+  }, [following, connection, organisation, queryClient, writes]);
+}

@@ -1,0 +1,194 @@
+import { QueryClient } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { landOnLastTask, rememberLastPlace } from "~/lib/last-task";
+import { recentPlaces } from "~/lib/recent-places";
+
+const host = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = { task: { list: () => host.list() } };
+  return { orpc: createTanstackQueryUtils(client as never) };
+});
+
+const FIRST = "0190a4c0-0000-7000-8000-0000000000a1";
+const SECOND = "0190a4c0-0000-7000-8000-0000000000a2";
+const PINNED = "0190a4c0-0000-7000-8000-0000000000a3";
+const GONE = "0190a4c0-0000-7000-8000-0000000000ff";
+const SESSION = "0190a4c0-0000-7000-8000-0000000000b1";
+const SESSION_GONE = "0190a4c0-0000-7000-8000-0000000000bf";
+
+function task(id: string, pinned = false) {
+  return {
+    id,
+    title: id,
+    pinned,
+    sessions: [] as { id: string }[],
+    repoName: null,
+    branch: null,
+    worktree: null,
+    state: "on",
+  };
+}
+
+function taskWithSession(id: string, sessionId: string) {
+  return { ...task(id), sessions: [{ id: sessionId }] };
+}
+
+beforeEach(() => {
+  host.list.mockReset();
+  localStorage.clear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+async function openApp(): Promise<string> {
+  const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()(
+    {},
+  );
+  const homeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    loader: landOnLastTask,
+  });
+  const taskRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/tasks/$taskId",
+    component: () => <p>Task view</p>,
+  });
+  const sessionRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/tasks/$taskId/sessions/$sessionId",
+    component: () => <p>Session view</p>,
+  });
+  const newTaskRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/new-task",
+    component: () => <p>New task</p>,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      homeRoute,
+      taskRoute,
+      sessionRoute,
+      newTaskRoute,
+    ]),
+    history: createMemoryHistory(),
+    context: {
+      queryClient: new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      }),
+    },
+  });
+  const view = render(<RouterProvider router={router} />);
+  await screen.findByText(/Task view|Session view|New task/);
+  const opened = router.state.location.pathname;
+  view.unmount();
+  return opened;
+}
+
+it("opens the task view of the task looked at last", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST), task(SECOND)] });
+  rememberLastPlace({ taskId: SECOND, sessionId: null });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${SECOND}`);
+});
+
+it("opens the session looked at last, in its task", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST), taskWithSession(SECOND, SESSION)],
+  });
+  rememberLastPlace({ taskId: SECOND, sessionId: SESSION });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${SECOND}/sessions/${SESSION}`);
+});
+
+it("also adds each place it remembers to the recent places", () => {
+  rememberLastPlace({ taskId: SECOND, sessionId: SESSION });
+  rememberLastPlace({ taskId: FIRST, sessionId: null });
+
+  expect(recentPlaces()).toEqual([
+    { taskId: FIRST, sessionId: null },
+    { taskId: SECOND, sessionId: SESSION },
+  ]);
+  expect(localStorage.getItem("verdikt:last-task")).toBe(FIRST);
+  expect(localStorage.getItem("verdikt:last-session")).toBeNull();
+});
+
+it("opens the task view when the task view was looked at after a session", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST), taskWithSession(SECOND, SESSION)],
+  });
+  rememberLastPlace({ taskId: SECOND, sessionId: SESSION });
+  rememberLastPlace({ taskId: SECOND, sessionId: null });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${SECOND}`);
+});
+
+it("opens the task view when the session looked at last is no longer in the task", async () => {
+  host.list.mockResolvedValue({
+    tasks: [task(FIRST), taskWithSession(SECOND, SESSION)],
+  });
+  rememberLastPlace({ taskId: SECOND, sessionId: SESSION_GONE });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${SECOND}`);
+});
+
+it("opens the first task of the sidebar, pinned ones first, when none was looked at", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST), task(PINNED, true)] });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${PINNED}`);
+});
+
+it("opens the first task of the sidebar when the task looked at last no longer exists", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST), task(SECOND)] });
+  rememberLastPlace({ taskId: GONE, sessionId: null });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${FIRST}`);
+});
+
+it("opens New task when there is no task", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  rememberLastPlace({ taskId: GONE, sessionId: null });
+
+  await expect(openApp()).resolves.toBe("/new-task");
+});
+
+it("opens the task looked at last, else New task, when the tasks cannot be read", async () => {
+  host.list.mockRejectedValue(new Error("host lost"));
+
+  await expect(openApp()).resolves.toBe("/new-task");
+
+  rememberLastPlace({ taskId: SECOND, sessionId: null });
+
+  await expect(openApp()).resolves.toBe(`/tasks/${SECOND}`);
+});
+
+it("opens as if no task was looked at when the storage refuses to be read or written", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("storage refused");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("storage refused");
+  });
+  host.list.mockResolvedValue({ tasks: [task(FIRST), task(SECOND)] });
+
+  expect(() => {
+    rememberLastPlace({ taskId: SECOND, sessionId: null });
+  }).not.toThrow();
+
+  await expect(openApp()).resolves.toBe(`/tasks/${FIRST}`);
+});

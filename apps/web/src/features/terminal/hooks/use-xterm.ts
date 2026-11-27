@@ -1,0 +1,156 @@
+import type { TerminalHandle } from "@repo/sdk/terminal-channel";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { usePageVisibility } from "~/features/terminal/hooks/use-page-visibility";
+import { Acknowledger } from "~/features/terminal/lib/acknowledger";
+import {
+  isTypingOutside,
+  reportFocusWithin,
+} from "~/features/terminal/lib/focus-within";
+import type { PastePart } from "~/features/terminal/lib/paste-safety";
+import type { TerminalSurface } from "~/features/terminal/lib/terminal-surface";
+import { createXterm } from "~/features/terminal/lib/xterm-factory";
+import type {
+  Xterm,
+  XtermCallbacks,
+} from "~/features/terminal/lib/xterm-factory";
+import { takeXterm } from "~/features/terminal/lib/xterm-keep";
+import type { HeldXterm } from "~/features/terminal/lib/xterm-keep";
+import type { HoveredLink } from "~/features/terminal/lib/xterm-links";
+import { xtermTheme } from "~/features/terminal/lib/xterm-theme";
+import type { OpenPath } from "~/hooks/use-open-path";
+import { hostPlatform, reportTerminalFocus } from "~/lib/host";
+import { showTerminalOf } from "~/lib/terminal-focus";
+
+type PendingPaste = { shown: readonly PastePart[]; paste(): void };
+
+type XtermView = {
+  resizeRefused: boolean;
+  hoveredLink: HoveredLink | undefined;
+  pendingPaste: PendingPaste | undefined;
+  settlePaste: (confirmed: boolean) => void;
+  focusTerminal: () => void;
+};
+
+type XtermPlace = {
+  container: HTMLElement | null;
+  keep: string | null;
+  surface: TerminalSurface;
+};
+
+function heldXterm(
+  {
+    container,
+    keep,
+    surface,
+    terminalId,
+  }: XtermPlace & { container: HTMLElement; terminalId: string },
+  callbacks: XtermCallbacks,
+): HeldXterm {
+  const theme = () => xtermTheme(undefined, { surface });
+  if (keep === null) {
+    const xterm = createXterm(container, {
+      ...callbacks,
+      theme,
+      platform: hostPlatform,
+    });
+    return {
+      xterm,
+      leave: () => {
+        xterm.dispose();
+      },
+    };
+  }
+  return takeXterm(
+    { place: keep, into: container, terminalId, callbacks },
+    (element, relayed) =>
+      createXterm(element, { ...relayed, theme, platform: hostPlatform }),
+  );
+}
+
+export function useXterm(
+  handle: TerminalHandle | undefined,
+  { container, keep, surface, paths }: XtermPlace & { paths: OpenPath },
+): XtermView {
+  const [resizeRefused, setResizeRefused] = useState(false);
+  const [hoveredLink, setHoveredLink] = useState<HoveredLink | undefined>();
+  const [pendingPaste, setPendingPaste] = useState<PendingPaste | undefined>();
+  const terminal = useRef<Xterm | undefined>(undefined);
+  const latestPaths = useRef(paths);
+  const visible = usePageVisibility();
+  useLayoutEffect(() => {
+    latestPaths.current = paths;
+  });
+  useLayoutEffect(() => {
+    if (handle === undefined || container === null) {
+      return undefined;
+    }
+    const stopFocusReports = reportFocusWithin(container, reportTerminalFocus);
+    const { xterm, leave } = heldXterm(
+      { container, keep, surface, terminalId: handle.terminalId },
+      {
+        resize: async (grid) => handle.resize(grid),
+        onResizeResult(accepted) {
+          setResizeRefused(!accepted);
+        },
+        input(data) {
+          handle.input(data);
+        },
+        onLinkHover: setHoveredLink,
+        onPasteUnsafe(shown, paste) {
+          setPendingPaste({ shown, paste });
+        },
+        pathLinks: () => latestPaths.current,
+      },
+    );
+    const acknowledger = new Acknowledger(handle);
+    const stopSnapshots = handle.onSnapshot((snapshot) => {
+      acknowledger.restart();
+      xterm.writeSnapshot(snapshot);
+    });
+    const stopOutput = handle.onOutput((text) => {
+      acknowledger.write(xterm, text);
+    });
+    terminal.current = xterm;
+    if (!isTypingOutside(container)) {
+      xterm.focus();
+    }
+    const stopFocusRequests =
+      keep === null
+        ? () => undefined
+        : showTerminalOf(keep, () => {
+            xterm.focus();
+          });
+    return () => {
+      stopFocusRequests();
+      stopFocusReports();
+      terminal.current = undefined;
+      handle.setVisible(false);
+      stopSnapshots();
+      stopOutput();
+      leave();
+      setResizeRefused(false);
+      setHoveredLink(undefined);
+      setPendingPaste(undefined);
+    };
+  }, [handle, container, keep, surface]);
+  useEffect(() => {
+    if (handle !== undefined && container !== null) {
+      handle.setVisible(visible);
+    }
+  }, [handle, container, visible]);
+  return {
+    resizeRefused,
+    hoveredLink,
+    pendingPaste,
+    settlePaste: (confirmed) => {
+      if (confirmed) {
+        pendingPaste?.paste();
+      }
+      setPendingPaste(undefined);
+    },
+    focusTerminal: () => {
+      terminal.current?.focus();
+    },
+  };
+}

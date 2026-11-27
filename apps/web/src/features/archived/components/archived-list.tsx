@@ -1,0 +1,73 @@
+import { VirtualList } from "~/components/virtual-list";
+import {
+  ArchivedRow,
+  type RowRestore,
+} from "~/features/archived/components/archived-row";
+import {
+  archivedRowHeight,
+  type ArchivedRow as ListRow,
+} from "~/features/archived/lib/archived-rows";
+import { cn } from "~/lib/cn";
+import { formatCount } from "~/lib/number-format";
+
+const SECTIONS = {
+  tasks: { text: "Tasks", name: "Archived tasks", slot: "" },
+  sessions: { text: "Sessions", name: "Archived sessions", slot: "pt-3" },
+} as const;
+
+const NOTHING_KEPT: readonly string[] = [];
+
+function rowKey(row: ListRow): string {
+  switch (row.kind) {
+    case "label":
+      return `label-${row.section}`;
+    case "task":
+      return `task-${row.task.id}`;
+    case "session":
+      return `session-${row.session.id}`;
+  }
+}
+
+function renderRow(row: ListRow, restore: RowRestore): React.ReactNode {
+  if (row.kind !== "label") {
+    return <ArchivedRow row={row} restore={restore} />;
+  }
+  const section = SECTIONS[row.section];
+  return (
+    <div role="listitem" className={cn("h-full border-b", section.slot)}>
+      <div
+        role="heading"
+        aria-level={2}
+        aria-label={section.name}
+        className="flex h-full items-end gap-1.5 px-4 pb-1.5 text-label text-muted-foreground"
+      >
+        {section.text}{" "}
+        <span className="font-normal text-muted-foreground/70 tabular-nums">
+          {formatCount(row.count)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function ArchivedList({
+  rows,
+  restore,
+}: {
+  rows: readonly ListRow[];
+  restore: RowRestore;
+}) {
+  return (
+    <VirtualList
+      rows={rows}
+      rowKey={rowKey}
+      rowHeight={archivedRowHeight}
+      keepMounted={NOTHING_KEPT}
+      keepVisible={null}
+      renderRow={(row) => renderRow(row, restore)}
+      role="list"
+      aria-label="Archived"
+      className="min-h-0 flex-1 overflow-y-auto pb-10"
+    />
+  );
+}

@@ -1,0 +1,146 @@
+import type { Session, SessionStatus, SessionStatusChange } from "@repo/sdk";
+import { create } from "zustand";
+
+import { SESSION_STATUS_LOOK } from "~/lib/session-status";
+
+type SessionStatusActions = {
+  replace: (changes: readonly SessionStatusChange[]) => void;
+  apply: (changes: readonly SessionStatusChange[]) => void;
+  view: (sessionId: string | null, opened?: boolean) => void;
+};
+
+type ViewedSession = { sessionId: string; heard: boolean; opened: boolean };
+
+type MarkedStatus = Pick<Session, "status" | "markedUnread">;
+
+export type ListedSession = Pick<Session, "id" | "status" | "markedUnread">;
+
+type SessionStatusState = {
+  statuses: ReadonlyMap<string, MarkedStatus>;
+  viewed: ViewedSession | null;
+  epoch: number;
+  actions: SessionStatusActions;
+};
+
+const useSessionStatusStore = create<SessionStatusState>()((set) => ({
+  statuses: new Map(),
+  viewed: null,
+  epoch: 0,
+  actions: {
+    replace: (changes) => {
+      set((state) => ({
+        statuses: statusesOf(changes),
+        viewed:
+          state.viewed === null
+            ? null
+            : {
+                sessionId: state.viewed.sessionId,
+                heard: false,
+                opened: false,
+              },
+        epoch: state.epoch + 1,
+      }));
+    },
+    apply: (changes) => {
+      if (changes.length === 0) {
+        return;
+      }
+      set((state) => ({
+        statuses: statusesOf(changes, state.statuses),
+        viewed: heardOf(state.viewed, changes),
+      }));
+    },
+    view: (sessionId, opened = false) => {
+      set((state) => {
+        const { viewed } = state;
+        if (sessionId === null) {
+          return viewed === null ? state : { viewed: null };
+        }
+        if (viewed?.sessionId === sessionId && (viewed.opened || !opened)) {
+          return state;
+        }
+        return { viewed: { sessionId, heard: false, opened } };
+      });
+    },
+  },
+}));
+
+function statusesOf(
+  changes: readonly SessionStatusChange[],
+  from: ReadonlyMap<string, MarkedStatus> = new Map(),
+): Map<string, MarkedStatus> {
+  const statuses = new Map(from);
+  for (const { sessionId, status, markedUnread } of changes) {
+    statuses.set(sessionId, { status, markedUnread });
+  }
+  return statuses;
+}
+
+function heardOf(
+  viewed: ViewedSession | null,
+  changes: readonly SessionStatusChange[],
+): ViewedSession | null {
+  if (
+    viewed === null ||
+    viewed.heard ||
+    !changes.some(({ sessionId }) => sessionId === viewed.sessionId)
+  ) {
+    return viewed;
+  }
+  return { ...viewed, heard: true };
+}
+
+function latestIn(
+  state: SessionStatusState,
+  session: ListedSession,
+): MarkedStatus {
+  return state.statuses.get(session.id) ?? session;
+}
+
+function statusIn(
+  state: SessionStatusState,
+  session: ListedSession,
+): SessionStatus {
+  const { status, markedUnread } = latestIn(state, session);
+  const { viewed } = state;
+  const unheard = viewed?.sessionId === session.id && !viewed.heard;
+  const under = unheard && status === "unread" ? "idle" : status;
+  const marked = markedUnread && !(unheard && viewed.opened);
+  return marked && (under === "idle" || under === "working") ? "unread" : under;
+}
+
+export function useSessionStatus(session: ListedSession): SessionStatus {
+  return useSessionStatusStore((state) => statusIn(state, session));
+}
+
+export function readSessionStatus(session: ListedSession): SessionStatus {
+  return statusIn(useSessionStatusStore.getState(), session);
+}
+
+export function readSessionWorking(session: ListedSession): boolean {
+  return (
+    latestIn(useSessionStatusStore.getState(), session).status === "working"
+  );
+}
+
+export function useSessionsNeedYou(sessions: readonly Session[]): boolean {
+  return useSessionStatusStore((state) =>
+    sessions.some(
+      (session) => SESSION_STATUS_LOOK[statusIn(state, session)].needsYou,
+    ),
+  );
+}
+
+export function useSessionsFailed(sessions: readonly Session[]): boolean {
+  return useSessionStatusStore((state) =>
+    sessions.some((session) => statusIn(state, session) === "failed"),
+  );
+}
+
+export function useSessionStatusEpoch(): number {
+  return useSessionStatusStore((state) => state.epoch);
+}
+
+export function useSessionStatusActions(): SessionStatusActions {
+  return useSessionStatusStore((state) => state.actions);
+}

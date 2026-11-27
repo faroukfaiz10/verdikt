@@ -1,0 +1,103 @@
+import type { RestoreRun, Task } from "@repo/sdk";
+import { RotateCw } from "lucide-react";
+
+import { Button } from "~/components/ui/button";
+import { useScriptRun } from "~/features/task-work/api/script.queries";
+import { RestoreProgress } from "~/features/task-work/components/restore-progress";
+import { ScriptLog } from "~/features/task-work/components/script-log";
+import { restoreStepsOf } from "~/lib/restore-steps";
+
+type RestoringWorkProps = {
+  task: Task;
+  run: RestoreRun;
+  onTryAgain: () => void;
+  launchScreen: React.ReactNode;
+};
+
+function LaunchRestoring({
+  taskId,
+  restore,
+  sessionTitle,
+  launchScreen,
+}: {
+  taskId: string;
+  restore: RestoreRun;
+  sessionTitle: string | null;
+  launchScreen: React.ReactNode;
+}) {
+  const launch = useScriptRun(taskId, "launch");
+  const run = launch.data;
+  const steps = restoreStepsOf(
+    { ...restore, port: restore.port ?? run?.port ?? null },
+    sessionTitle,
+  );
+  switch (run?.state.status) {
+    case "waiting":
+    case "declined":
+    case "failed":
+      return launchScreen;
+    case "running":
+      return (
+        <RestoreProgress
+          variant={restore.kind}
+          base={restore.worktree.base}
+          steps={steps}
+          log={<ScriptLog inset run={run} />}
+        />
+      );
+    case undefined:
+    case "absent":
+    case "idle":
+    case "passed":
+    case "starting":
+      return (
+        <RestoreProgress
+          variant={restore.kind}
+          base={restore.worktree.base}
+          steps={steps}
+        />
+      );
+  }
+}
+
+export function RestoringWork({
+  task,
+  run,
+  onTryAgain,
+  launchScreen,
+}: RestoringWorkProps) {
+  const sessionTitle =
+    task.sessions.find(({ id }) => id === run.sessionId)?.title ?? null;
+  if (run.failure !== null) {
+    return (
+      <RestoreProgress
+        variant={run.kind}
+        base={run.worktree.base}
+        steps={restoreStepsOf(run, sessionTitle)}
+        actions={
+          <Button size="sm" variant="outline" onClick={onTryAgain}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        }
+      />
+    );
+  }
+  if (run.step === "launch") {
+    return (
+      <LaunchRestoring
+        taskId={task.id}
+        restore={run}
+        sessionTitle={sessionTitle}
+        launchScreen={launchScreen}
+      />
+    );
+  }
+  return (
+    <RestoreProgress
+      variant={run.kind}
+      base={run.worktree.base}
+      steps={restoreStepsOf(run, sessionTitle)}
+    />
+  );
+}

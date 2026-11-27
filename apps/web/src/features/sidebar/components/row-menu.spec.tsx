@@ -1,0 +1,351 @@
+import type { Session, SessionStatus, Task } from "@repo/sdk";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { useRef, useState } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import { Input } from "~/components/ui/input";
+import { RowMenu } from "~/features/sidebar/components/row-menu";
+import type { RowMenuPoint } from "~/features/sidebar/stores/sidebar";
+import type { RunRowAction } from "~/hooks/use-row-actions";
+import { rowActions, type RowTarget } from "~/lib/row-actions";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  return () => {
+    vi.unstubAllGlobals();
+  };
+});
+
+const SESSION: Session = {
+  id: "0190a4c0-0000-7000-9000-000000000001",
+  title: "Plan",
+  status: "idle",
+  markedUnread: false,
+  state: "off",
+  lastActiveAt: "2026-11-16T10:00:00.000Z",
+  conversationMissing: false,
+};
+
+const TASK: Task = {
+  id: "0190a4c0-0000-7000-8000-000000000001",
+  title: "Fix the login",
+  pinned: false,
+  sessions: [SESSION],
+  repoName: null,
+  branch: null,
+  worktree: null,
+  state: "on",
+};
+
+const ON_TASK: RowTarget = { kind: "task", task: TASK };
+const ON_SESSION: RowTarget = { kind: "session", task: TASK, session: SESSION };
+
+type Aim = {
+  menu: RowMenuPoint | null;
+  target: RowTarget | null;
+  status?: SessionStatus;
+};
+
+const CLOSED: Aim = { menu: null, target: null };
+const AT_TASK: Aim = { menu: { key: "task:t", x: 40, y: 80 }, target: ON_TASK };
+const AT_SESSION: Aim = {
+  menu: { key: "session:t/s", x: 40, y: 108 },
+  target: ON_SESSION,
+};
+
+type Spies = {
+  onRun: RunRowAction<void>;
+  onClose: () => void;
+};
+
+function Harness({ aim, spies }: { aim: Aim; spies: Spies }) {
+  const field = useRef<HTMLInputElement>(null);
+  const [closed, setClosed] = useState<Aim | null>(null);
+  const shown = closed === aim ? CLOSED : aim;
+  return (
+    <>
+      <Input aria-label="Terminal" />
+      <Input ref={field} aria-label="Row title" />
+      <RowMenu
+        menu={shown.menu}
+        target={shown.target}
+        actions={
+          shown.target === null
+            ? []
+            : rowActions(shown.target, {
+                agentLaunchBlock: null,
+                shownSessionId: null,
+                statusOf: (session) => aim.status ?? session.status,
+                runningOf: () => undefined,
+                surface: "row-menu",
+                openIn: null,
+              })
+        }
+        onRun={(target, action) => {
+          const ran = spies.onRun(target, action);
+          if (action === "rename") {
+            setTimeout(() => {
+              field.current?.focus();
+            }, 0);
+          }
+          return ran;
+        }}
+        onClose={() => {
+          spies.onClose();
+          setClosed(aim);
+        }}
+      />
+    </>
+  );
+}
+
+function renderMenu(aim: Aim) {
+  const spies = {
+    onRun: vi
+      .fn<Spies["onRun"]>()
+      .mockImplementation((_target, action) =>
+        action === "rename"
+          ? { kind: "renamed", renamed: undefined }
+          : { kind: "ran" },
+      ),
+    onClose: vi.fn<Spies["onClose"]>(),
+  };
+  const view = render(<Harness aim={aim} spies={spies} />);
+  return {
+    ...spies,
+    aimAt: (next: Aim) => {
+      view.rerender(<Harness aim={next} spies={spies} />);
+    },
+  };
+}
+
+function itemNames(): string[] {
+  return screen.getAllByRole("menuitem").map((item) => item.textContent);
+}
+
+it("stays closed until a row is aimed at, then opens with its actions", async () => {
+  const { aimAt } = renderMenu(CLOSED);
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+  aimAt(AT_TASK);
+
+  expect(await screen.findByRole("menu")).toBeInTheDocument();
+  expect(itemNames()).toEqual([
+    "Turn off",
+    "Pin",
+    "Rename",
+    "Mark as unreadU",
+    "Archive",
+  ]);
+});
+
+it("puts Archive last, after a separator, with an archive box", async () => {
+  renderMenu(AT_TASK);
+  const menu = await screen.findByRole("menu");
+
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  expect(screen.getByRole("menuitem", { name: "Archive" }).innerHTML).toContain(
+    'class="lucide lucide-archive"',
+  );
+});
+
+it("puts Archive session last on a session row, after a separator, with an archive box", async () => {
+  renderMenu(AT_SESSION);
+  const menu = await screen.findByRole("menu");
+
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  expect(
+    screen.getByRole("menuitem", { name: "Archive session" }).innerHTML,
+  ).toContain('class="lucide lucide-archive"');
+});
+
+it("draws Pin with a pin, and Unpin with a crossed-out pin, as the mockup does", async () => {
+  const { aimAt } = renderMenu(AT_TASK);
+  await screen.findByRole("menu");
+  expect(screen.getByRole("menuitem", { name: "Pin" }).innerHTML).toContain(
+    'class="lucide lucide-pin"',
+  );
+
+  aimAt({
+    menu: { key: "task:t", x: 40, y: 90 },
+    target: { kind: "task", task: { ...TASK, pinned: true } },
+  });
+
+  await waitFor(() => {
+    expect(screen.getByRole("menuitem", { name: "Unpin" }).innerHTML).toContain(
+      "lucide-pin-off",
+    );
+  });
+});
+
+it("moves to another row when it is aimed at while open", async () => {
+  const { aimAt } = renderMenu(AT_TASK);
+  await screen.findByRole("menu");
+
+  aimAt(AT_SESSION);
+
+  await waitFor(() => {
+    expect(itemNames()).toEqual([
+      "Resume",
+      "Rename",
+      "Mark as unreadU",
+      "Archive session",
+    ]);
+  });
+});
+
+it("closes when the sidebar closes it, and opens again on the next row aimed at", async () => {
+  const { aimAt } = renderMenu(AT_TASK);
+  await screen.findByRole("menu");
+
+  aimAt(CLOSED);
+
+  await waitFor(() => {
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  aimAt(AT_SESSION);
+
+  expect(await screen.findByRole("menu")).toBeInTheDocument();
+  expect(itemNames()).toEqual([
+    "Resume",
+    "Rename",
+    "Mark as unreadU",
+    "Archive session",
+  ]);
+});
+
+it("runs the chosen action on its row, then closes", async () => {
+  const { onRun, onClose } = renderMenu(AT_TASK);
+
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Turn off" }));
+
+  expect(onRun).toHaveBeenCalledWith(ON_TASK, "turn");
+  await waitFor(() => {
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+it("closes on Escape without running anything", async () => {
+  const { onRun, onClose } = renderMenu(AT_TASK);
+  const menu = await screen.findByRole("menu");
+
+  fireEvent.keyDown(menu, { key: "Escape" });
+
+  await waitFor(() => {
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  expect(onRun).not.toHaveBeenCalled();
+});
+
+it("leaves the focus in the rename field Rename opens", async () => {
+  const { aimAt } = renderMenu(CLOSED);
+  screen.getByRole("textbox", { name: "Terminal" }).focus();
+  aimAt(AT_TASK);
+
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+
+  await waitFor(() => {
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.getByRole("textbox", { name: "Row title" })).toHaveFocus();
+});
+
+it("gives the focus back to where it was when it closes otherwise", async () => {
+  const { aimAt } = renderMenu(CLOSED);
+  const field = screen.getByRole("textbox", { name: "Terminal" });
+  field.focus();
+  aimAt(AT_TASK);
+  const menu = await screen.findByRole("menu");
+
+  fireEvent.keyDown(menu, { key: "Escape" });
+
+  await waitFor(() => {
+    expect(field).toHaveFocus();
+  });
+});
+
+it("draws Mark as unread with a dotted circle and its U key, as the mockup does", async () => {
+  renderMenu(AT_TASK);
+
+  const item = await screen.findByRole("menuitem", { name: /^Mark as unread/ });
+
+  expect(item.innerHTML).toContain("lucide-circle-dot");
+  expect(within(item).getByText("U")).toHaveAttribute(
+    "data-slot",
+    "context-menu-shortcut",
+  );
+});
+
+it("marks its row unread on U, then closes", async () => {
+  const { onRun, onClose } = renderMenu(AT_SESSION);
+  const menu = await screen.findByRole("menu");
+
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU" });
+
+  expect(onRun).toHaveBeenCalledExactlyOnceWith(ON_SESSION, "mark-unread");
+  await waitFor(() => {
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("stays open on U when the sidebar does not run its action", async () => {
+  const { onRun, onClose } = renderMenu({ ...AT_SESSION, status: "unread" });
+  onRun.mockReturnValue({ kind: "refused" });
+  const menu = await screen.findByRole("menu");
+  expect(
+    screen.getByRole("menuitem", { name: /^Mark as unread/ }),
+  ).toHaveAttribute("data-disabled");
+
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU" });
+
+  expect(onRun).toHaveBeenCalledExactlyOnceWith(ON_SESSION, "mark-unread");
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+});
+
+it("leaves a key no action of the row has to the menu", async () => {
+  const { onRun } = renderMenu(AT_SESSION);
+  const menu = await screen.findByRole("menu");
+
+  const pressed = fireEvent.keyDown(menu, { key: "r", code: "KeyR" });
+
+  expect(pressed).toBe(true);
+  expect(onRun).not.toHaveBeenCalled();
+});
+
+it("leaves U held down or with a modifier to the menu", async () => {
+  const { onRun } = renderMenu(AT_SESSION);
+  const menu = await screen.findByRole("menu");
+
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU", repeat: true });
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU", metaKey: true });
+  fireEvent.keyDown(menu, { key: "u", code: "KeyU", isComposing: true });
+
+  expect(onRun).not.toHaveBeenCalled();
+});

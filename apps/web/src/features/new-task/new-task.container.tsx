@@ -1,0 +1,75 @@
+import { useNavigate } from "@tanstack/react-router";
+
+import { useAgentLaunchBlock } from "~/api/claude-code.queries";
+import { useCreateTask } from "~/api/task.mutations";
+import { PageHeader } from "~/components/app-shell/page";
+import { NewTaskUnavailable } from "~/features/new-task/components/new-task-unavailable";
+import { PromptBlock } from "~/features/new-task/components/prompt-block";
+import { useComposer } from "~/features/new-task/hooks/use-composer";
+import { useSessionArrival } from "~/features/new-task/hooks/use-session-arrival";
+import { useDraft, useDraftActions } from "~/features/new-task/stores/draft";
+import { pathOfFile } from "~/lib/dropped-file";
+import { notify } from "~/lib/notify";
+
+export function NewTaskContainer() {
+  const agentLaunchBlock = useAgentLaunchBlock();
+  return agentLaunchBlock === null ? (
+    <NewTaskForm />
+  ) : (
+    <NewTaskUnavailable reason={agentLaunchBlock} />
+  );
+}
+
+function NewTaskForm() {
+  const navigate = useNavigate();
+  const arrive = useSessionArrival();
+  const createTask = useCreateTask();
+  const prompt = useDraft();
+  const draft = useDraftActions();
+  const composer = useComposer({
+    prompt,
+    onLaunch: (start) => {
+      draft.clear();
+      arrive({
+        at: { taskId: start.id, sessionId: start.session.id },
+        send: async () => createTask.mutateAsync(start),
+        refused: {
+          code: "TASK.NOT_CREATED",
+          restore: () => {
+            draft.restore(prompt);
+          },
+          back: () => {
+            void navigate({ to: "/new-task", replace: true });
+          },
+        },
+      });
+    },
+    onClose: () => {
+      void navigate({ to: "/" });
+    },
+  });
+
+  return (
+    <div className="flex flex-1 items-start justify-center overflow-y-auto px-8 pt-welcome">
+      <div className="w-full max-w-170 pb-16">
+        <div className="text-center">
+          <PageHeader scale="prompt" title="What are we working on?" />
+        </div>
+        <PromptBlock
+          prompt={prompt}
+          onPromptChange={draft.change}
+          skills={composer.skills.skills}
+          onSkillListOpen={composer.skills.reread}
+          pathOfFile={pathOfFile}
+          onNoPath={() => {
+            notify("DROP.NO_PATH");
+          }}
+          canLaunch={composer.canLaunch}
+          onLaunch={composer.launch}
+          menus={composer.menus}
+        />
+        {composer.note}
+      </div>
+    </div>
+  );
+}

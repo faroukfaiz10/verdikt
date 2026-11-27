@@ -1,0 +1,169 @@
+import type { CommentThread } from "@repo/sdk";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { CommentsMenu } from "~/features/comments/components/menu/comments-menu";
+
+const TASK_ID = "0190a4c0-0000-7000-8000-000000000001";
+const NOW = new Date("2026-11-20T12:00:00.000Z");
+
+type MenuOptions = {
+  open?: readonly CommentThread[];
+  outdated?: readonly CommentThread[];
+  resolved?: readonly CommentThread[];
+  selected?: string | null;
+};
+
+function threadOf(
+  id: string,
+  { quote, bodies }: { quote: string; bodies: readonly string[] },
+): CommentThread {
+  return {
+    id,
+    taskId: TASK_ID,
+    path: "plan.md",
+    anchor: { unit: "block", exact: quote, prefix: null, suffix: null },
+    createdAt: "2026-11-20T10:00:00.000Z",
+    resolvedAt: null,
+    comments: bodies.map((body, index) => ({
+      id: `${id}-${index}`,
+      author: { id: "0190a4c0-0000-7000-8000-0000000000a1", name: "Ada" },
+      body,
+      createdAt: "2026-11-20T10:00:00.000Z",
+      editedAt: null,
+      deleted: false,
+    })),
+  };
+}
+
+const NEAR = threadOf("t1", {
+  quote: "the window",
+  bodies: ["Too short", "Agreed", "Fixed"],
+});
+const FAR = threadOf("t2", { quote: "the retry", bodies: ["Why three?"] });
+const GONE = threadOf("t3", {
+  quote: "a sentence now gone",
+  bodies: ["Still true?"],
+});
+const DONE = {
+  ...threadOf("t4", { quote: "the budget", bodies: ["Done"] }),
+  resolvedAt: "x",
+};
+
+function menu({
+  open = [NEAR, FAR],
+  outdated = [GONE],
+  resolved = [DONE],
+  selected = null,
+}: MenuOptions = {}) {
+  const calls = {
+    onChoose: vi.fn<(thread: CommentThread) => void>(),
+    onReopen: vi.fn<(thread: CommentThread) => void>(),
+    onPasteAll: vi.fn<() => void>(),
+  };
+  render(
+    <TooltipProvider>
+      <CommentsMenu
+        open={open}
+        outdated={outdated}
+        resolved={resolved}
+        selected={selected}
+        now={NOW}
+        {...calls}
+      />
+    </TooltipProvider>,
+  );
+  return calls;
+}
+
+it("lists the open threads, then the outdated ones, then the resolved ones", () => {
+  menu();
+
+  expect(screen.getByText("Comments")).toBeInTheDocument();
+  expect(screen.getByText("3")).toBeInTheDocument();
+  expect(
+    screen.getAllByRole("list").map((list) => list.getAttribute("aria-label")),
+  ).toEqual(["Open comments", "Outdated comments", "Resolved comments"]);
+  const open = within(screen.getByRole("list", { name: "Open comments" }));
+  expect(open.getAllByRole("button").map((row) => row.textContent)).toEqual([
+    "AAda2h2 repliesthe windowToo short",
+    "AAda2hthe retryWhy three?",
+  ]);
+  expect(screen.getByText("· the quoted text changed")).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("list", { name: "Resolved comments" })).getByText(
+      "the budget",
+    ),
+  ).toBeInTheDocument();
+});
+
+it("strikes the quote of an outdated thread", () => {
+  menu();
+
+  expect(screen.getByText("a sentence now gone")).toHaveClass("line-through");
+  expect(screen.getByText("the window")).not.toHaveClass("line-through");
+});
+
+it("marks the selected thread and chooses the one clicked", () => {
+  const { onChoose } = menu({ selected: FAR.id });
+
+  const chosen = screen.getByRole("button", { name: /the retry/ });
+  expect(chosen).toHaveAttribute("aria-current", "true");
+  expect(chosen).toHaveAttribute("data-open");
+  expect(
+    screen.getByRole("button", { name: /the window/ }),
+  ).not.toHaveAttribute("aria-current");
+
+  fireEvent.click(screen.getByRole("button", { name: /a sentence now gone/ }));
+
+  expect(onChoose).toHaveBeenCalledWith(GONE);
+});
+
+it("offers only Reopen on a resolved thread", () => {
+  const { onChoose, onReopen } = menu();
+  const resolved = within(
+    screen.getByRole("list", { name: "Resolved comments" }),
+  );
+
+  expect(resolved.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(
+    resolved.getByRole("button", { name: 'Reopen the thread on "the budget"' }),
+  );
+
+  expect(onReopen).toHaveBeenCalledWith(DONE);
+  expect(onChoose).not.toHaveBeenCalled();
+});
+
+it("pastes all comments from the header", () => {
+  const { onPasteAll } = menu();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Paste all comments to agent" }),
+  );
+
+  expect(onPasteAll).toHaveBeenCalledOnce();
+});
+
+it("hides Paste all and the outdated group with no open thread", () => {
+  menu({ open: [], outdated: [] });
+
+  expect(screen.getByText("0")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Paste all comments to agent" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("list", { name: "Outdated comments" }),
+  ).not.toBeInTheDocument();
+});
+
+it("says how to comment when the document has no thread", () => {
+  menu({ open: [], outdated: [], resolved: [] });
+
+  expect(
+    screen.getByText(
+      "No comments yet. Select a passage in the document, then Comment.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("list")).not.toBeInTheDocument();
+});

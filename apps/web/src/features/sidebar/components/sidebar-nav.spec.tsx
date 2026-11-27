@@ -1,0 +1,174 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { SidebarNav } from "~/features/sidebar/components/sidebar-nav";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  return () => {
+    vi.unstubAllGlobals();
+  };
+});
+
+async function renderNav(
+  newTaskDisabledReason: string | null,
+  {
+    showBoard = false,
+    path = "/",
+  }: { showBoard?: boolean; path?: string } = {},
+) {
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <SidebarNav
+          newTaskDisabledReason={newTaskDisabledReason}
+          showBoard={showBoard}
+        />
+      </TooltipProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({ getParentRoute: () => rootRoute, path: "/" }),
+      createRoute({ getParentRoute: () => rootRoute, path: "/new-task" }),
+      createRoute({ getParentRoute: () => rootRoute, path: "/board" }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/board/tasks/$taskId",
+      }),
+      createRoute({ getParentRoute: () => rootRoute, path: "/archived" }),
+    ]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("navigation", { name: "Main" });
+  return { pathname: () => router.state.location.pathname };
+}
+
+it("lists New task and Archived in the main navigation", async () => {
+  await renderNav(null);
+
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  expect(nav).toContainElement(screen.getByRole("link", { name: "New task" }));
+  expect(nav).toContainElement(screen.getByRole("link", { name: "Archived" }));
+});
+
+it("leads to the Archived page, marked as the current page there", async () => {
+  const { pathname } = await renderNav(null);
+
+  fireEvent.click(screen.getByRole("link", { name: "Archived" }));
+
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/archived");
+  });
+  expect(screen.getByRole("link", { name: "Archived" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+it("offers New task as a link to its screen, with its shortcut in the tooltip", async () => {
+  const { pathname } = await renderNav(null);
+  const newTask = screen.getByRole("link", { name: "New task" });
+
+  act(() => {
+    newTask.focus();
+  });
+
+  expect(newTask).not.toHaveAttribute("aria-disabled");
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(/^New task⌘N$/);
+  fireEvent.click(newTask);
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/new-task");
+  });
+});
+
+it("marks New task as the current page on its screen", async () => {
+  await renderNav(null, { path: "/new-task" });
+
+  expect(screen.getByRole("link", { name: "New task" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+it("greys New task out, still focusable, does not lead anywhere, and gives only the reason in its tooltip", async () => {
+  const { pathname } = await renderNav(
+    "Needs Claude Code, which is not installed on this Mac.",
+  );
+  const newTask = screen.getByRole("button", { name: "New task" });
+
+  act(() => {
+    newTask.focus();
+  });
+
+  expect(newTask).toHaveAttribute("aria-disabled", "true");
+  expect(newTask).toHaveFocus();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    /^Needs Claude Code, which is not installed on this Mac\.$/,
+  );
+  fireEvent.click(newTask);
+  expect(pathname()).toBe("/");
+});
+
+it("shows Board between New task and Archived when asked to", async () => {
+  await renderNav(null, { showBoard: true });
+
+  expect(screen.getByRole("navigation", { name: "Main" })).toHaveTextContent(
+    /^New taskBoardArchived$/u,
+  );
+});
+
+it("leads to the Board, marked as the current page there", async () => {
+  const { pathname } = await renderNav(null, { showBoard: true });
+
+  fireEvent.click(screen.getByRole("link", { name: "Board" }));
+
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/board");
+  });
+  expect(screen.getByRole("link", { name: "Board" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+it("does not mark Board as the current page on a member's task", async () => {
+  await renderNav(null, { showBoard: true, path: "/board/tasks/t-1" });
+
+  expect(screen.getByRole("link", { name: "Board" })).not.toHaveAttribute(
+    "aria-current",
+  );
+});
+
+it("leaves Board out of the page when not asked to", async () => {
+  await renderNav(null, { showBoard: false });
+
+  expect(screen.queryByRole("link", { name: "Board" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Board")).not.toBeInTheDocument();
+  expect(screen.getByRole("navigation", { name: "Main" })).toHaveTextContent(
+    /^New taskArchived$/u,
+  );
+});

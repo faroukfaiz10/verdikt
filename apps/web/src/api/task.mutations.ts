@@ -1,0 +1,236 @@
+import type {
+  ArchiveTaskInput,
+  RenameTaskInput,
+  RestoredTask,
+  RestoreTaskInput,
+  RestoreWorktreeInput,
+  TaskList,
+  TurnTaskInput,
+} from "@repo/sdk";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { orpc } from "~/lib/host";
+import {
+  archivedQuery,
+  cancelRestoreReads,
+  invalidateArchived,
+  invalidatePresence,
+  restoreRunQuery,
+  taskListQuery,
+} from "~/lib/host-queries";
+import { optimisticMutation } from "~/lib/optimistic-mutation";
+import {
+  creatingTask,
+  forgetScriptRuns,
+  withoutArchivedTask,
+  withoutTask,
+  withPinned,
+  withTask,
+  withTaskBack,
+  withTaskOnTop,
+  withTaskState,
+  type NewTask,
+} from "~/lib/task-cache";
+import { withNewTitle, withOldTitle } from "~/lib/title-cache";
+
+export type TaskPin = { taskId: string; pinned: boolean };
+
+export function useCreateTask() {
+  const queryClient = useQueryClient();
+  return useMutation(
+    optimisticMutation(queryClient, {
+      queryKey: taskListQuery().queryKey,
+      mutationKey: orpc.task.create.mutationKey(),
+      call: ({ id, prompt, repoId, session }: NewTask) =>
+        orpc.task.create.call({ id, prompt, repoId, session }),
+      apply: (list: TaskList, task) => ({
+        tasks: [creatingTask(task), ...list.tasks],
+      }),
+      revert: (list, { input }) => ({
+        tasks: list.tasks.filter((task) => task.id !== input.id),
+      }),
+    }),
+  );
+}
+
+export function useRenameTask() {
+  const queryClient = useQueryClient();
+  return useMutation(
+    optimisticMutation(queryClient, {
+      queryKey: taskListQuery().queryKey,
+      mutationKey: orpc.task.rename.mutationKey(),
+      call: (rename: RenameTaskInput) => orpc.task.rename.call(rename),
+      apply: (list: TaskList, { taskId, title }) =>
+        withNewTitle(list, { taskId, sessionId: null, title }),
+      revert: (list, { input, before }) =>
+        withOldTitle(list, { input: { ...input, sessionId: null }, before }),
+    }),
+  );
+}
+
+export function useTurnTask() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...optimisticMutation(queryClient, {
+      queryKey: taskListQuery().queryKey,
+      mutationKey: orpc.task.turn.mutationKey(),
+      serialized: true,
+      call: (turn: TurnTaskInput) => orpc.task.turn.call(turn),
+      apply: (list: TaskList, { taskId, state }) =>
+        withTaskState(list, { taskId, from: null, to: state }),
+      revert: (list, { input, before }) => {
+        const old = before.tasks.find((task) => task.id === input.taskId);
+        return old === undefined
+          ? list
+          : withTaskState(list, {
+              taskId: input.taskId,
+              from: input.state,
+              to: old.state,
+            });
+      },
+    }),
+    onSuccess: (_answer: null, { taskId }: TurnTaskInput) => {
+      forgetScriptRuns(queryClient, taskId);
+    },
+  });
+}
+
+export function usePinTask() {
+  const queryClient = useQueryClient();
+  return useMutation(
+    optimisticMutation(queryClient, {
+      queryKey: taskListQuery().queryKey,
+      mutationKey: orpc.task.pin.mutationKey(),
+      serialized: true,
+      call: ({ taskId, pinned }: TaskPin) =>
+        pinned
+          ? orpc.task.pin.call({ taskId })
+          : orpc.task.unpin.call({ taskId }),
+      apply: (list: TaskList, pin) => withPinned(list, pin),
+      revert: (list, { input }) =>
+        withPinned(list, { taskId: input.taskId, pinned: !input.pinned }),
+    }),
+  );
+}
+
+export function useArchiveTask() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...optimisticMutation(queryClient, {
+      queryKey: taskListQuery().queryKey,
+      mutationKey: orpc.task.archive.mutationKey(),
+      call: ({ taskId }: ArchiveTaskInput) =>
+        orpc.task.archive.call({ taskId }),
+      apply: (list: TaskList, { taskId }) => withoutTask(list, taskId),
+      revert: (list, { input, before }) =>
+        withTaskBack(list, { taskId: input.taskId, before }),
+    }),
+    onSuccess: (_answer: null, { taskId }: ArchiveTaskInput) => {
+      void invalidateArchived(queryClient);
+      forgetScriptRuns(queryClient, taskId);
+    },
+  });
+}
+
+export function useArchiveSettled() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: orpc.task.archiveSettled.mutationKey(),
+    mutationFn: ({ taskId }: ArchiveTaskInput) =>
+      orpc.task.archiveSettled.call({ taskId }),
+    onSettled: () => invalidateArchived(queryClient),
+  });
+}
+
+export function useRestoreTask() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: orpc.task.restore.mutationKey(),
+    mutationFn: ({ taskId }: RestoreTaskInput) =>
+      orpc.task.restore.call({ taskId }),
+    onMutate: async ({ taskId }: RestoreTaskInput) => {
+      await cancelRestoreReads(queryClient);
+      queryClient.setQueryData(archivedQuery().queryKey, (list) =>
+        list === undefined ? list : withoutArchivedTask(list, taskId),
+      );
+    },
+    onSuccess: async ({ task }: RestoredTask) => {
+      await cancelRestoreReads(queryClient);
+      queryClient.setQueryData(taskListQuery().queryKey, (list) =>
+        list === undefined ? list : withTaskOnTop(list, task),
+      );
+      forgetScriptRuns(queryClient, task.id);
+      void queryClient.resetQueries({
+        queryKey: restoreRunQuery(task.id).queryKey,
+      });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({
+        queryKey: taskListQuery().queryKey,
+      });
+    },
+    onSettled: () => invalidateArchived(queryClient),
+  });
+}
+
+export function useRestoreWorktree() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: orpc.task.restoreWorktree.mutationKey(),
+    mutationFn: ({ taskId, branch }: RestoreWorktreeInput) =>
+      orpc.task.restoreWorktree.call({ taskId, branch }),
+    onSuccess: async ({ task }: RestoredTask) => {
+      await queryClient.cancelQueries({ queryKey: taskListQuery().queryKey });
+      queryClient.setQueryData(taskListQuery().queryKey, (list) =>
+        list === undefined ? list : withTask(list, task),
+      );
+      forgetScriptRuns(queryClient, task.id);
+      void queryClient.resetQueries({
+        queryKey: restoreRunQuery(task.id).queryKey,
+      });
+      void invalidatePresence(queryClient, task.id);
+    },
+    onError: (_error, { taskId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: taskListQuery().queryKey,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: restoreRunQuery(taskId).queryKey,
+      });
+      void invalidatePresence(queryClient, taskId);
+    },
+  });
+}
+
+function restoresTask(variables: unknown, taskId: string): boolean {
+  return (
+    typeof variables === "object" &&
+    variables !== null &&
+    "taskId" in variables &&
+    variables.taskId === taskId
+  );
+}
+
+export function useTaskRestoring(): (taskId: string) => boolean {
+  const queryClient = useQueryClient();
+  return (taskId) =>
+    [orpc.task.restore.mutationKey(), orpc.task.restoreWorktree.mutationKey()]
+      .map((mutationKey) =>
+        queryClient.isMutating({
+          mutationKey,
+          predicate: ({ state }) => restoresTask(state.variables, taskId),
+        }),
+      )
+      .some((count) => count > 0);
+}
+
+export function useRestoreSettled() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: orpc.task.restoreSettled.mutationKey(),
+    mutationFn: ({ taskId }: RestoreTaskInput) =>
+      orpc.task.restoreSettled.call({ taskId }),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: taskListQuery().queryKey }),
+  });
+}

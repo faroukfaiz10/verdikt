@@ -1,0 +1,7 @@
+node_modules
+dist
+test-results
+playwright-report
+
+# Generated from the options of cn-tables.mts, by the cn plugin of vite.config.ts and by postinstall
+src/config/cn-tables.gen.ts

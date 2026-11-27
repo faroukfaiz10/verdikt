@@ -1,0 +1,510 @@
+import type { Session, Task, TaskRunning } from "@repo/sdk";
+import { describe, expect, it } from "vitest";
+
+import type { OpenInMenu } from "~/lib/open-in-menu";
+import {
+  canArchive,
+  sessionToMark,
+  type RowContext,
+  rowActions,
+} from "~/lib/row-actions";
+
+const TASK_ID = "0190a4c0-0000-7000-8000-000000000001";
+const SESSION_ID = "0190a4c0-0000-7000-9000-000000000001";
+const OTHER_SESSION_ID = "0190a4c0-0000-7000-9000-000000000002";
+const READY: RowContext = {
+  agentLaunchBlock: null,
+  shownSessionId: null,
+  statusOf: (listed) => listed.status,
+  runningOf: () => undefined,
+  surface: "row-menu",
+  openIn: null,
+};
+const BLOCKED: RowContext = {
+  ...READY,
+  agentLaunchBlock: "Claude Code is not installed",
+};
+const MARK_UNREAD = {
+  id: "mark-unread",
+  label: "Mark as unread",
+  shortcut: "mark-unread",
+  disabled: false,
+  detail: "Plan",
+};
+
+const OPEN_IN: OpenInMenu = {
+  editorShortcutId: "zed",
+  editorShortcutName: "Zed",
+  editorShortcutKind: "editor",
+  finderShortcutId: "finder",
+  defaultEditorId: "zed",
+  defaultEditorName: "Zed",
+};
+
+const PALETTE: RowContext = {
+  ...READY,
+  surface: "command-menu",
+  openIn: OPEN_IN,
+  shownSessionId: SESSION_ID,
+};
+
+const ARCHIVE = {
+  id: "archive",
+  label: "Archive",
+  shortcut: null,
+  disabled: false,
+  detail: null,
+};
+
+function session(change: Partial<Session> = {}): Session {
+  return {
+    id: SESSION_ID,
+    title: "Plan",
+    status: "idle",
+    markedUnread: false,
+    state: "on",
+    lastActiveAt: "2026-11-16T10:00:00.000Z",
+    conversationMissing: false,
+    ...change,
+  };
+}
+
+function task(change: Partial<Task> = {}): Task {
+  return {
+    id: TASK_ID,
+    title: "Fix the login",
+    pinned: false,
+    sessions: [session()],
+    repoName: null,
+    branch: null,
+    worktree: null,
+    state: "on",
+    ...change,
+  };
+}
+
+function labels(actions: ReturnType<typeof rowActions>): string[] {
+  return actions.map((action) => action.label);
+}
+
+function markUnreadOf(
+  actions: ReturnType<typeof rowActions>,
+): ReturnType<typeof rowActions>[number] | undefined {
+  return actions.find((action) => action.id === "mark-unread");
+}
+
+function turnOf(running: TaskRunning | undefined): string | undefined {
+  return labels(
+    rowActions(
+      { kind: "task", task: task() },
+      { ...READY, runningOf: () => running },
+    ),
+  )[0];
+}
+
+it("offers a task Turn off, Pin, Rename, Mark as unread then Archive, in the mockup's order", () => {
+  expect(rowActions({ kind: "task", task: task() }, READY)).toEqual([
+    {
+      id: "turn",
+      label: "Turn off",
+      shortcut: null,
+      disabled: false,
+      detail: null,
+    },
+    { id: "pin", label: "Pin", shortcut: null, disabled: false, detail: null },
+    {
+      id: "rename",
+      label: "Rename",
+      shortcut: null,
+      disabled: false,
+      detail: null,
+    },
+    MARK_UNREAD,
+    ARCHIVE,
+  ]);
+});
+
+it("offers Unpin for a pinned task", () => {
+  expect(
+    labels(rowActions({ kind: "task", task: task({ pinned: true }) }, READY)),
+  ).toEqual(["Turn off", "Unpin", "Rename", "Mark as unread", "Archive"]);
+});
+
+it("offers Turn on for a task that is off", () => {
+  expect(
+    labels(rowActions({ kind: "task", task: task({ state: "off" }) }, READY)),
+  ).toEqual(["Turn on", "Pin", "Rename", "Mark as unread", "Archive"]);
+});
+
+it("offers Turn on for a task left on whose launch is stopped, and Turn off while it runs or before any reading", () => {
+  expect(turnOf("stopped")).toBe("Turn on");
+  expect(turnOf("running")).toBe("Turn off");
+  expect(turnOf("ready")).toBe("Turn off");
+  expect(turnOf(undefined)).toBe("Turn off");
+});
+
+it("offers a session Turn off, Rename, Mark as unread then Archive session, and no Pin, even in a pinned task", () => {
+  expect(
+    labels(
+      rowActions({ kind: "session", task: task(), session: session() }, READY),
+    ),
+  ).toEqual(["Turn off", "Rename", "Mark as unread", "Archive session"]);
+  expect(
+    labels(
+      rowActions(
+        { kind: "session", task: task({ pinned: true }), session: session() },
+        READY,
+      ),
+    ),
+  ).toEqual(["Turn off", "Rename", "Mark as unread", "Archive session"]);
+});
+
+it("offers Resume for a session that is off", () => {
+  const off = session({ state: "off" });
+
+  expect(
+    rowActions({ kind: "session", task: task(), session: off }, READY)[0],
+  ).toEqual({
+    id: "turn",
+    label: "Resume",
+    shortcut: null,
+    disabled: false,
+    detail: null,
+  });
+});
+
+it("greys Resume out when the session's conversation is missing", () => {
+  const lost = session({ state: "off", conversationMissing: true });
+
+  expect(
+    rowActions({ kind: "session", task: task(), session: lost }, READY)[0]
+      ?.disabled,
+  ).toBe(true);
+});
+
+it("greys Turn on out when the agent cannot start, as the task header does", () => {
+  const actions = rowActions(
+    { kind: "task", task: task({ state: "off" }) },
+    BLOCKED,
+  );
+
+  expect(actions[0]).toEqual({
+    id: "turn",
+    label: "Turn on",
+    shortcut: null,
+    disabled: true,
+    detail: null,
+  });
+});
+
+it("greys Resume out when the agent cannot start, as the session bar does", () => {
+  const off = session({ state: "off" });
+
+  expect(
+    rowActions({ kind: "session", task: task(), session: off }, BLOCKED)[0]
+      ?.disabled,
+  ).toBe(true);
+});
+
+it("keeps Turn off, Pin, Rename, Mark as unread and both archives when the agent cannot start", () => {
+  const actions = [
+    ...rowActions({ kind: "task", task: task() }, BLOCKED),
+    ...rowActions(
+      { kind: "session", task: task(), session: session() },
+      BLOCKED,
+    ),
+  ];
+
+  expect(actions.map((action) => action.disabled)).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+});
+
+it.each(["idle", "working", "needs-input", "failed"] as const)(
+  "offers Mark as unread on a session that is %s",
+  (status) => {
+    const target = {
+      kind: "session" as const,
+      task: task(),
+      session: session({ status }),
+    };
+
+    expect(rowActions(target, READY).at(-1)?.disabled).toBe(false);
+  },
+);
+
+it("offers Mark as unread on a session that is off", () => {
+  const target = {
+    kind: "session" as const,
+    task: task(),
+    session: session({ state: "off" }),
+  };
+
+  expect(rowActions(target, READY).at(-1)?.disabled).toBe(false);
+});
+
+it("greys Mark as unread out on a session that already shows as unread, where it would do nothing", () => {
+  const target = {
+    kind: "session" as const,
+    task: task(),
+    session: session({ status: "unread" }),
+  };
+
+  expect(markUnreadOf(rowActions(target, READY))?.disabled).toBe(true);
+});
+
+it("reads the status the session shows, not the one the list was loaded with", () => {
+  const target = { kind: "session" as const, task: task(), session: session() };
+
+  expect(
+    markUnreadOf(rowActions(target, { ...READY, statusOf: () => "unread" }))
+      ?.disabled,
+  ).toBe(true);
+});
+
+it("greys Mark as unread out on a task with no session", () => {
+  expect(
+    markUnreadOf(
+      rowActions({ kind: "task", task: task({ sessions: [] }) }, READY),
+    )?.disabled,
+  ).toBe(true);
+});
+
+it.each([
+  { verb: "offers", status: "working", disabled: false },
+  { verb: "greys out", status: "unread", disabled: true },
+] as const)(
+  "$verb Mark as unread on a task whose current session is $status, whatever its other sessions are",
+  ({ status, disabled }) => {
+    const current = task({
+      sessions: [
+        session({
+          id: OTHER_SESSION_ID,
+          status: status === "unread" ? "idle" : "unread",
+        }),
+        session({ status, lastActiveAt: "2026-11-16T11:00:00.000Z" }),
+      ],
+    });
+
+    expect(
+      markUnreadOf(rowActions({ kind: "task", task: current }, READY))
+        ?.disabled,
+    ).toBe(disabled);
+  },
+);
+
+describe("the session Mark as unread aims at", () => {
+  const older = session({
+    id: OTHER_SESSION_ID,
+    lastActiveAt: "2026-11-16T09:00:00.000Z",
+  });
+  const newer = session({ lastActiveAt: "2026-11-16T11:00:00.000Z" });
+
+  it("is the session of a session row", () => {
+    expect(
+      sessionToMark(
+        {
+          kind: "session",
+          task: task({ sessions: [newer, older] }),
+          session: older,
+        },
+        SESSION_ID,
+      ),
+    ).toBe(older);
+  });
+
+  it("is, on a task row, the session the page shows when it belongs to the task", () => {
+    expect(
+      sessionToMark(
+        { kind: "task", task: task({ sessions: [newer, older] }) },
+        OTHER_SESSION_ID,
+      ),
+    ).toBe(older);
+  });
+
+  it("is otherwise the task's most recently active session", () => {
+    expect(
+      sessionToMark(
+        { kind: "task", task: task({ sessions: [older, newer] }) },
+        "0190a4c0-0000-7000-9000-0000000000ff",
+      ),
+    ).toBe(newer);
+    expect(
+      sessionToMark(
+        { kind: "task", task: task({ sessions: [newer, older] }) },
+        null,
+      ),
+    ).toBe(newer);
+  });
+
+  it("is none on a task with no session", () => {
+    expect(
+      sessionToMark({ kind: "task", task: task({ sessions: [] }) }, null),
+    ).toBe(null);
+  });
+});
+
+describe("in the command menu", () => {
+  it("offers the eight actions of the task on screen, in the mockup's order", () => {
+    expect(
+      rowActions(
+        { kind: "task", task: task({ branch: "fix-login" }) },
+        PALETTE,
+      ),
+    ).toEqual([
+      {
+        id: "open-in",
+        label: "Open in Zed",
+        shortcut: "open-in-editor",
+        disabled: false,
+        detail: null,
+      },
+      {
+        id: "open-in-finder",
+        label: "Open in Finder",
+        shortcut: "open-in-finder",
+        disabled: false,
+        detail: null,
+      },
+      {
+        id: "turn",
+        label: "Turn off",
+        shortcut: null,
+        disabled: false,
+        detail: null,
+      },
+      {
+        id: "pin",
+        label: "Pin",
+        shortcut: null,
+        disabled: false,
+        detail: null,
+      },
+      {
+        id: "rename",
+        label: "Rename",
+        shortcut: null,
+        disabled: false,
+        detail: null,
+      },
+      MARK_UNREAD,
+      {
+        id: "copy-branch",
+        label: "Copy branch name",
+        shortcut: null,
+        disabled: false,
+        detail: "fix-login",
+      },
+      { ...ARCHIVE, label: "Archive…" },
+    ]);
+  });
+
+  it("greys out Copy branch name for a task with no branch", () => {
+    expect(
+      rowActions({ kind: "task", task: task() }, PALETTE).find(
+        (action) => action.id === "copy-branch",
+      )?.disabled,
+    ).toBe(true);
+  });
+
+  it("greys out both Open in until the list is read, and Open in Finder when no Finder follows the first item", () => {
+    const target = { kind: "task" as const, task: task() };
+    const unread = rowActions(target, { ...PALETTE, openIn: null });
+    const finderFirst = rowActions(target, {
+      ...PALETTE,
+      openIn: {
+        ...OPEN_IN,
+        editorShortcutId: "finder",
+        editorShortcutName: "Finder",
+        editorShortcutKind: "finder",
+        finderShortcutId: null,
+      },
+    });
+
+    expect(unread.slice(0, 2)).toMatchObject([
+      { label: "Open in", disabled: true },
+      { label: "Open in Finder", disabled: true },
+    ]);
+    expect(finderFirst.slice(0, 2)).toMatchObject([
+      { label: "Open in Finder", disabled: false },
+      { label: "Open in Finder", disabled: true },
+    ]);
+  });
+
+  it("marks only the session on screen as unread, never one the page does not show", () => {
+    const target = { kind: "task" as const, task: task() };
+
+    expect(
+      rowActions(target, PALETTE).find(({ id }) => id === "mark-unread"),
+    ).toMatchObject({ disabled: false, detail: "Plan" });
+    expect(
+      rowActions(target, { ...PALETTE, shownSessionId: null }).find(
+        ({ id }) => id === "mark-unread",
+      ),
+    ).toMatchObject({ disabled: true, detail: null });
+  });
+});
+
+describe("Archive", () => {
+  it("is offered last on a task whose worktree is ready, failed or missing", () => {
+    for (const worktree of [
+      null,
+      { status: "ready" as const, path: "/w", failure: null },
+      { status: "failed" as const, path: null, failure: "unknown" as const },
+    ]) {
+      expect(
+        rowActions({ kind: "task", task: task({ worktree }) }, READY).at(-1),
+      ).toEqual(ARCHIVE);
+    }
+  });
+
+  it("is not offered while the worktree is being created, on any surface", () => {
+    const creating = task({
+      worktree: { status: "creating", path: null, failure: null },
+    });
+
+    expect(canArchive(creating)).toBe(false);
+    for (const context of [READY, PALETTE]) {
+      expect(
+        rowActions({ kind: "task", task: creating }, context).map(
+          (action) => action.id,
+        ),
+      ).not.toContain("archive");
+    }
+  });
+
+  it("is offered last on a session row as Archive session, even while the task's worktree is being created", () => {
+    for (const worktree of [
+      null,
+      { status: "creating" as const, path: null, failure: null },
+    ]) {
+      expect(
+        rowActions(
+          {
+            kind: "session",
+            task: task({ worktree }),
+            session: session({ state: "off" }),
+          },
+          READY,
+        ).at(-1),
+      ).toEqual({ ...ARCHIVE, label: "Archive session" });
+    }
+  });
+
+  it("is not offered for a session in the command menu", () => {
+    expect(
+      rowActions(
+        { kind: "session", task: task(), session: session() },
+        PALETTE,
+      ).map((action) => action.id),
+    ).not.toContain("archive");
+  });
+});

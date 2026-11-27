@@ -1,0 +1,749 @@
+import type { OpenInList, Session, Task } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  useRouter,
+} from "@tanstack/react-router";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { CommandMenu } from "~/features/command-menu/components/command-menu";
+import { useSessionStatusActions } from "~/hooks/use-session-statuses";
+import {
+  claudeCodeQuery,
+  openInQuery,
+  taskListQuery,
+} from "~/lib/host-queries";
+import type { Place } from "~/lib/recent-places";
+
+const host = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<unknown>>(),
+  openInList: vi.fn<() => Promise<unknown>>(),
+  find: vi.fn<() => Promise<unknown>>(),
+  turnTask: vi.fn<(input: unknown) => Promise<unknown>>(),
+  pinTask: vi.fn<(input: unknown) => Promise<unknown>>(),
+  copy: vi.fn<(text: string) => Promise<void>>(),
+  notify: vi.fn<(code: string, values?: Record<string, string>) => void>(),
+}));
+
+vi.mock("~/lib/notify", () => ({
+  notify: host.notify,
+  notifySaveRefused: vi.fn(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    server: { get: () => new Promise(() => undefined) },
+    task: {
+      archive: () => new Promise(() => undefined),
+      archiveSettled: () => new Promise(() => undefined),
+      restore: () => new Promise(() => undefined),
+      restoreSettled: () => new Promise(() => undefined),
+      restoreWorktree: () => new Promise(() => undefined),
+      list: () => host.list(),
+      turn: (input: unknown) => host.turnTask(input),
+      pin: (input: unknown) => host.pinTask(input),
+      unpin: (input: unknown) => host.pinTask(input),
+    },
+    session: {
+      archive: () => new Promise(() => undefined),
+      restore: () => new Promise(() => undefined),
+      turn: () => new Promise(() => undefined),
+      markUnread: () => new Promise(() => undefined),
+    },
+    openIn: {
+      list: () => host.openInList(),
+      openTask: () => new Promise(() => undefined),
+    },
+    claudeCode: { find: () => host.find() },
+  };
+  return {
+    orpc: createTanstackQueryUtils(client as never),
+    hostPlatform: null,
+  };
+});
+
+type MenuOptions = {
+  tasks?: Task[] | null;
+  onScreen?: Place | null;
+  recent?: Place[];
+  opener?: HTMLElement | null;
+  agentMissing?: boolean;
+};
+
+const scrollIntoView = Object.getOwnPropertyDescriptor(
+  Element.prototype,
+  "scrollIntoView",
+);
+
+const OPEN_IN: OpenInList = {
+  items: [
+    { id: "zed", kind: "editor", name: "Zed", hidden: false },
+    { id: "finder", kind: "finder", name: "Finder", hidden: false },
+  ],
+  detected: true,
+};
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+function session([id, title]: [string, string]): Session {
+  return {
+    id,
+    title,
+    status: "idle",
+    markedUnread: false,
+    state: "on",
+    lastActiveAt: "2026-11-01T09:00:00.000Z",
+    conversationMissing: false,
+  };
+}
+
+function task([id, title]: [string, string], sessions: Session[] = []): Task {
+  return {
+    id,
+    title,
+    pinned: false,
+    sessions,
+    repoName: "platform",
+    branch: id === "t1" ? "verdikt/rate-limiting" : null,
+    worktree: null,
+    state: "on",
+  };
+}
+
+const TASKS: Task[] = [
+  task(
+    ["t1", "Rate limiting on the public API"],
+    [
+      session(["s1", "Implement the middleware"]),
+      session(["s2", "Rate limit options"]),
+    ],
+  ),
+  ...Array.from({ length: 6 }, (_, index) =>
+    task(
+      [`r${index}`, `Rate card ${index}`],
+      [session([`r${index}s`, `Rate check ${index}`])],
+    ),
+  ),
+];
+
+beforeEach(() => {
+  for (const mock of Object.values(host)) mock.mockReset();
+  host.turnTask.mockResolvedValue(null);
+  host.pinTask.mockResolvedValue(null);
+  host.copy.mockResolvedValue();
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: host.copy },
+  });
+  localStorage.clear();
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  if (scrollIntoView === undefined) {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  } else {
+    Object.defineProperty(Element.prototype, "scrollIntoView", scrollIntoView);
+  }
+});
+
+function OpenMenu({
+  open,
+  onOpenChange,
+  onScreen,
+  opener,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onScreen: Place | null;
+  opener: HTMLElement | null;
+}) {
+  const router = useRouter();
+  return (
+    <CommandMenu
+      open={open}
+      opener={opener}
+      onOpenChange={onOpenChange}
+      router={router}
+      onScreen={onScreen}
+      documentOnScreen={null}
+      archived={null}
+      onSearch={() => undefined}
+    />
+  );
+}
+
+async function renderMenu({
+  tasks = [],
+  onScreen = null,
+  recent = [],
+  opener = null,
+  agentMissing = false,
+}: MenuOptions = {}) {
+  const shown = { open: true };
+  const onOpenChange = vi.fn((open: boolean) => {
+    shown.open = open;
+  });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  if (tasks !== null) {
+    queryClient.setQueryData(taskListQuery().queryKey, { tasks });
+  }
+  queryClient.setQueryData(openInQuery().queryKey, OPEN_IN);
+  queryClient.setQueryData(claudeCodeQuery().queryKey, {
+    installation: agentMissing
+      ? null
+      : { path: "/usr/local/bin/claude", version: "2.1.0" },
+  });
+  localStorage.setItem("verdikt:recent-places", JSON.stringify(recent));
+  const rootRoute = createRootRoute({
+    component: () => (
+      <>
+        <ShownMenu
+          shown={shown}
+          onOpenChange={onOpenChange}
+          onScreen={onScreen}
+          opener={opener}
+        />
+        <Outlet />
+      </>
+    ),
+  });
+  const home = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => null,
+  });
+  const section = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/$section",
+    component: () => null,
+  });
+  const taskView = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/tasks/$taskId",
+    component: () => null,
+  });
+  const sessionView = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/tasks/$taskId/sessions/$sessionId",
+    component: () => null,
+  });
+  const newTask = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/new-task",
+    component: () => null,
+  });
+  const newSession = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/tasks/$taskId/new-session",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      home,
+      section,
+      taskView,
+      sessionView,
+      newTask,
+      newSession,
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const field = await screen.findByRole("combobox");
+  await screen.findByRole("group", { name: "Go to" });
+  return {
+    field,
+    onOpenChange,
+    pathname: () => router.state.location.pathname,
+    href: () => router.state.location.href,
+  };
+}
+
+function ShownMenu({
+  shown,
+  ...props
+}: {
+  shown: { open: boolean };
+  onOpenChange: (open: boolean) => void;
+  onScreen: Place | null;
+  opener: HTMLElement | null;
+}) {
+  const [open, setOpen] = useState(shown.open);
+  return (
+    <OpenMenu
+      {...props}
+      open={open}
+      onOpenChange={(next) => {
+        props.onOpenChange(next);
+        setOpen(next);
+      }}
+    />
+  );
+}
+
+function expectGroups(names: string[]): void {
+  const groups = names.map((name) => screen.getByRole("group", { name }));
+  expect(screen.getAllByRole("group", { name: /./u })).toEqual(groups);
+}
+
+function type(field: HTMLElement, value: string): void {
+  fireEvent.change(field, { target: { value } });
+}
+
+function rows(): (string | null)[] {
+  return screen.getAllByRole("option").map((option) => option.textContent);
+}
+
+function groupRows(name: string): (string | null)[] {
+  return within(screen.getByRole("group", { name }))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+}
+
+function selected(): string | null {
+  return (
+    screen
+      .getAllByRole("option")
+      .find((option) => option.getAttribute("aria-selected") === "true")
+      ?.textContent ?? null
+  );
+}
+
+it("offers Archived and Settings under Go to before anything is typed, the first selected", async () => {
+  const { field } = await renderMenu();
+
+  expect(field).toHaveAttribute(
+    "placeholder",
+    "Go to a task, a session, a document, or run a command…",
+  );
+  expect(screen.getByRole("group", { name: "Go to" })).toBeInTheDocument();
+  expect(rows()).toEqual(["Archived", "Settings", "New task"]);
+  expect(selected()).toBe("Archived");
+  expect(screen.getByText("Navigate")).toBeInTheDocument();
+  expect(screen.getByText("Close")).toBeInTheDocument();
+});
+
+it("finds the sections of the settings, four at most, the typed letters in bold", async () => {
+  const { field } = await renderMenu();
+
+  type(field, "sett");
+
+  expect(rows()).toEqual([
+    "Settings",
+    "AppearanceSettings",
+    "Default editorSettings",
+    "ShortcutsSettings",
+  ]);
+  const [settings, appearance] = screen.getAllByRole("option");
+  expect(
+    within(settings ?? document.body).getByText("Sett", { selector: "mark" }),
+  ).toBeInTheDocument();
+  expect(
+    within(appearance ?? document.body).queryAllByText(
+      (_, element) => element?.tagName === "MARK",
+    ),
+  ).toEqual([]);
+});
+
+it("finds a section through a typo", async () => {
+  const { field } = await renderMenu();
+
+  type(field, "shrtcuts");
+
+  expect(rows()).toEqual(["ShortcutsSettings"]);
+  expect(
+    screen.getByText("Shortcuts", { selector: "mark" }),
+  ).toBeInTheDocument();
+});
+
+it("says what found nothing, and what the menu searches", async () => {
+  const { field } = await renderMenu();
+
+  type(field, "zzgl ");
+
+  expect(screen.queryAllByRole("option")).toEqual([]);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "No results for “zzgl”⌘K searches the names of tasks, sessions, documents and pages.",
+  );
+});
+
+it("selects the first row again at each keystroke, and wraps from the first to the last", async () => {
+  const { field } = await renderMenu();
+  type(field, "sett");
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(selected()).toBe("AppearanceSettings");
+
+  type(field, "setti");
+  expect(selected()).toBe("Settings");
+
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(selected()).toBe("ShortcutsSettings");
+});
+
+it("opens the selected page on Enter and closes", async () => {
+  const { field, onOpenChange, pathname } = await renderMenu();
+  type(field, "shrtcuts");
+
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/settings/shortcuts");
+  });
+});
+
+it("lists the recent places but the one on screen and the ones gone, before Go to", async () => {
+  await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+    recent: [
+      { taskId: "t1", sessionId: "s1" },
+      { taskId: "gone", sessionId: null },
+      { taskId: "t1", sessionId: "s2" },
+      { taskId: "t1", sessionId: null },
+    ],
+  });
+
+  const recentGroup = screen.getByRole("group", { name: "Recent" });
+  const goTo = screen.getByRole("group", { name: "Go to" });
+  expect(
+    recentGroup.compareDocumentPosition(goTo) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(groupRows("Recent")).toEqual([
+    "Rate limit optionsRate limiting on the public API",
+    "Rate limiting on the public APIplatform",
+  ]);
+  expect(groupRows("Go to")).toEqual(["Archived", "Settings"]);
+});
+
+it("leaves Recent out before any visit", async () => {
+  await renderMenu({ tasks: TASKS });
+
+  expect(
+    screen.queryByRole("group", { name: "Recent" }),
+  ).not.toBeInTheDocument();
+  expect(rows()).toEqual(["Archived", "Settings", "New task"]);
+});
+
+it("searches tasks then sessions, five and four at most, the found letters in bold", async () => {
+  const { field } = await renderMenu({ tasks: TASKS });
+
+  type(field, "rate limt");
+
+  expect(groupRows("Tasks")).toEqual([
+    "Rate limiting on the public APIplatform",
+  ]);
+  expect(groupRows("Sessions")).toEqual([
+    "Rate limit optionsRate limiting on the public API",
+    "Implement the middlewareRate limiting on the public API",
+  ]);
+  expect(selected()).toBe("Rate limiting on the public APIplatform");
+
+  type(field, "rate");
+
+  expect(groupRows("Tasks")).toHaveLength(5);
+  expect(groupRows("Sessions")).toHaveLength(4);
+  expect(
+    within(screen.getByRole("group", { name: "Tasks" })).getAllByText("Rate", {
+      selector: "mark",
+    }),
+  ).toHaveLength(5);
+});
+
+it("opens the task chosen on Enter", async () => {
+  const { field, onOpenChange, pathname } = await renderMenu({
+    tasks: TASKS,
+  });
+  type(field, "rate limt");
+
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/tasks/t1");
+  });
+});
+
+it("opens the session chosen on Enter", async () => {
+  const { field, pathname } = await renderMenu({ tasks: TASKS });
+  type(field, "middleware");
+
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/tasks/t1/sessions/s1");
+  });
+});
+
+it("asks the host nothing when the task list and Open in are already in the cache", async () => {
+  await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+  });
+
+  expect(host.list).not.toHaveBeenCalled();
+  expect(host.openInList).not.toHaveBeenCalled();
+  expect(host.find).not.toHaveBeenCalled();
+});
+
+it("reads the task list once when the cache is empty, and searches it", async () => {
+  host.list.mockResolvedValue({ tasks: TASKS });
+  const { field } = await renderMenu({ tasks: null });
+
+  type(field, "middleware");
+
+  expect(
+    await screen.findByRole("group", { name: "Sessions" }),
+  ).toBeInTheDocument();
+  expect(host.list).toHaveBeenCalledOnce();
+});
+
+it("offers Create and the actions of the session's task, named after it, after Go to", async () => {
+  await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+  });
+
+  expectGroups(["Go to", "Create", "Rate limiting on the public API"]);
+  expect(groupRows("Create")).toEqual([
+    "New task",
+    "New sessionin Rate limiting on the public API",
+  ]);
+  expect(groupRows("Rate limiting on the public API")).toEqual([
+    "Open in Zed",
+    "Open in Finder",
+    "Turn off",
+    "Pin",
+    "Rename",
+    "Mark as unreadImplement the middleware",
+    "Copy branch nameverdikt/rate-limiting",
+    "Archive…",
+  ]);
+});
+
+it("greys New task and New session with Needs Claude Code when the agent is missing, and runs neither", async () => {
+  const { field, onOpenChange, pathname } = await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+    agentMissing: true,
+  });
+
+  expect(groupRows("Create")).toEqual([
+    "New taskNeeds Claude Code",
+    "New sessionin Rate limiting on the public APINeeds Claude Code",
+  ]);
+  expect(
+    within(screen.getByRole("group", { name: "Create" }))
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("aria-disabled")),
+  ).toEqual(["true", "true"]);
+
+  type(field, "new task");
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: /New task/u }));
+
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(pathname()).toBe("/");
+});
+
+it("draws New task with the sidebar's pen, and Open in with the icon of the editor it opens", async () => {
+  await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+  });
+
+  expect(screen.getByRole("option", { name: "New task" }).innerHTML).toContain(
+    "lucide-square-pen",
+  );
+  expect(
+    screen.getByRole("option", { name: "Open in Zed" }).innerHTML,
+  ).toContain("lucide-app-window");
+  expect(
+    screen.getByRole("option", { name: "Open in Finder" }).innerHTML,
+  ).toContain("lucide-folder-open");
+});
+
+it.each([
+  { verb: "offers", state: "works", markedUnread: false, disabled: "false" },
+  {
+    verb: "greys",
+    state: "works and is already marked unread",
+    markedUnread: true,
+    disabled: "true",
+  },
+] as const)(
+  "$verb Mark as unread when the session on screen $state",
+  async ({ markedUnread, disabled }) => {
+    const statuses = renderHook(() => useSessionStatusActions()).result.current;
+    act(() => {
+      statuses.replace([{ sessionId: "s1", status: "working", markedUnread }]);
+    });
+
+    await renderMenu({
+      tasks: TASKS,
+      onScreen: { taskId: "t1", sessionId: "s1" },
+    });
+
+    expect(
+      screen.getByRole("option", { name: /^Mark as unread/u }),
+    ).toHaveAttribute("aria-disabled", disabled);
+    act(() => {
+      statuses.replace([]);
+    });
+  },
+);
+
+it("leaves Mark as unread out on the task view, and Copy branch name for a task with no branch", async () => {
+  await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "r0", sessionId: null },
+  });
+
+  expect(groupRows("Rate card 0")).toEqual([
+    "Open in Zed",
+    "Open in Finder",
+    "Turn off",
+    "Pin",
+    "Rename",
+    "Archive…",
+  ]);
+});
+
+it("offers neither New session nor the task's actions outside a task", async () => {
+  await renderMenu({ tasks: TASKS });
+
+  expect(groupRows("Create")).toEqual(["New task"]);
+  expectGroups(["Go to", "Create"]);
+});
+
+it.each([
+  ["zed", ["Open in Zed"]],
+  ["sesion", ["New sessionin Rate limiting on the public API"]],
+  ["copy brnch", ["Copy branch nameverdikt/rate-limiting"]],
+])(
+  "finds the create and action rows by their label: %s",
+  async (query, found) => {
+    const { field } = await renderMenu({
+      tasks: TASKS,
+      onScreen: { taskId: "t1", sessionId: "s1" },
+    });
+
+    type(field, query);
+
+    expect(rows()).toEqual(found);
+  },
+);
+
+it("runs an action that stays, closes, and gives the focus back to what had it", async () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  const { field, pathname } = await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+    opener,
+  });
+  type(field, "copy brnch");
+
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect(host.copy).toHaveBeenCalledWith("verdikt/rate-limiting");
+  await vi.waitFor(() => {
+    expect(opener).toHaveFocus();
+  });
+  expect(pathname()).toBe("/");
+  opener.remove();
+});
+
+it("turns the task off from the menu, and says so", async () => {
+  const { field } = await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+  });
+  type(field, "turn");
+
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  await vi.waitFor(() => {
+    expect(host.turnTask).toHaveBeenCalledWith({ taskId: "t1", state: "off" });
+  });
+  expect(host.notify).toHaveBeenCalledWith("TASK.TURNED_OFF");
+});
+
+it("opens the task view to rename the task, and leaves the focus to it", async () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  const { field, href } = await renderMenu({
+    tasks: TASKS,
+    onScreen: { taskId: "t1", sessionId: "s1" },
+    opener,
+  });
+  type(field, "rename");
+
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  await vi.waitFor(() => {
+    expect(href()).toBe("/tasks/t1?rename=true");
+  });
+  expect(opener).not.toHaveFocus();
+  opener.remove();
+});
+
+it.each([
+  ["new task", "/new-task"],
+  ["new session", "/tasks/t1/new-session"],
+])(
+  "opens the page of %s, without giving the focus back",
+  async (query, path) => {
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    const { field, pathname } = await renderMenu({
+      tasks: TASKS,
+      onScreen: { taskId: "t1", sessionId: "s1" },
+      opener,
+    });
+    type(field, query);
+
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await vi.waitFor(() => {
+      expect(pathname()).toBe(path);
+    });
+    expect(opener).not.toHaveFocus();
+    opener.remove();
+  },
+);

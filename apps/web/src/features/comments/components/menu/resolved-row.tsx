@@ -1,0 +1,49 @@
+import type { CommentThread } from "@repo/sdk";
+import { RotateCcw } from "lucide-react";
+
+import { MemberAvatar } from "~/components/member-avatar";
+import { Button } from "~/components/ui/button";
+import { formatAge } from "~/lib/age";
+
+type ResolvedRowProps = {
+  thread: CommentThread;
+  now: Date;
+  onReopen: () => void;
+};
+
+export function ResolvedRow({ thread, now, onReopen }: ResolvedRowProps) {
+  const first = thread.comments[0];
+  return (
+    <li className="flex items-start gap-2 rounded-md px-2 py-1.5">
+      <span className="mt-0.5 flex">
+        <MemberAvatar name={first?.author.name ?? "Someone"} size="sm" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-1.5">
+          <span className="truncate text-row-muted font-medium">
+            {first?.author.name ?? "Someone"}
+          </span>
+          <span className="shrink-0 text-detail-muted tabular-nums">
+            {formatAge(new Date(thread.createdAt), now)}
+          </span>
+        </span>
+        <span className="mt-0.5 block truncate border-l-2 pl-1.5 text-note-muted">
+          {thread.anchor.exact}
+        </span>
+        <span className="mt-0.5 line-clamp-1 block text-row-muted">
+          {first?.body}
+        </span>
+      </span>
+      <Button
+        variant="ghost-muted"
+        size="xs"
+        className="shrink-0"
+        aria-label={`Reopen the thread on "${thread.anchor.exact}"`}
+        onClick={onReopen}
+      >
+        <RotateCcw aria-hidden="true" />
+        Reopen
+      </Button>
+    </li>
+  );
+}

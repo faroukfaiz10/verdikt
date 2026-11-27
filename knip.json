@@ -25,7 +25,7 @@
       "oxlint": {
         "config": ["config/oxlint/*.json"]
       },
-      "ignoreDependencies": ["@playwright/test", "@xterm/xterm"]
+      "ignoreDependencies": ["@playwright/test"]
     },
     "oxlint-plugins": {
       "entry": ["**/*.spec.js", "*/*/index.js"]
@@ -42,6 +42,11 @@
     },
     "packages/host": {
       "entry": ["scripts/*.ts", "test/*.mts"]
+    },
+    "apps/web": {
+      "entry": ["e2e/**/*.spec.ts", "index.html", "src/components/ui/*.tsx!"],
+      "project": ["**/*.{ts,tsx,css}!", "!e2e/**!", "!vitest.setup.ts!"],
+      "ignoreDependencies": ["@playwright/test"]
     }
   }
 }

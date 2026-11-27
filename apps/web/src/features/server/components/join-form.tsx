@@ -1,0 +1,272 @@
+import { accessLinkPasswordSchema } from "@repo/sdk";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import { PageHeader } from "~/components/app-shell/page";
+import { ErrorLine } from "~/components/error-line";
+import { ShortcutHint } from "~/components/shortcut-hint";
+import { Button } from "~/components/ui/button";
+import { Field, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { useConfirm } from "~/hooks/use-confirm";
+
+export type JoinValues = { email: string | null; password: string };
+
+export type JoinError = {
+  field: "email" | "form";
+  text: string;
+  offline: boolean;
+};
+
+type JoinFormProps = {
+  kind: "invitation" | "first-admin" | "reset";
+  organisation: string;
+  host: string;
+  invitedBy: string | null;
+  email: string | null;
+  pending: boolean;
+  error: JoinError | null;
+  announcement: ReactNode;
+  onSubmit: (values: JoinValues) => void;
+  onNotNow: () => void;
+};
+
+type JoinFieldProps = {
+  id: string;
+  label: string;
+  error: string | undefined;
+  inputRef?: React.Ref<HTMLInputElement> | undefined;
+  type: "email" | "password";
+  autoComplete: string;
+  placeholder: string | undefined;
+  readOnly?: boolean;
+  value: string;
+  onChange: (value: string) => void;
+};
+
+type Problems = { email?: string; password?: string; confirm?: string };
+
+const FORM_ERROR_ID = "join-form-error";
+
+const MIN_PASSWORD = accessLinkPasswordSchema.minLength ?? 0;
+
+function JoinField({
+  id,
+  label,
+  error,
+  inputRef,
+  onChange,
+  ...input
+}: JoinFieldProps) {
+  const errorId = `${id}-error`;
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Input
+        ref={inputRef}
+        id={id}
+        aria-invalid={error !== undefined || undefined}
+        aria-describedby={error === undefined ? undefined : errorId}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+        {...input}
+      />
+      {error !== undefined && <ErrorLine id={errorId} text={error} />}
+    </Field>
+  );
+}
+
+function headerOf({
+  kind,
+  organisation,
+  host,
+  invitedBy,
+  email,
+}: Pick<
+  JoinFormProps,
+  "kind" | "organisation" | "host" | "invitedBy" | "email"
+>): { title: string; description: React.ReactNode } {
+  const server = (
+    <span className="font-mono text-command leading-5">{host}</span>
+  );
+  if (kind === "reset") {
+    return {
+      title: "Choose a new password",
+      description: (
+        <>
+          For {email ?? "your account"} in {organisation} on {server}. Your old
+          password no longer works.
+        </>
+      ),
+    };
+  }
+  const who =
+    kind === "first-admin"
+      ? "You are the owner of"
+      : invitedBy === null
+        ? "You are invited to"
+        : `${invitedBy} invited you to`;
+  return {
+    title: `Join ${organisation}`,
+    description: (
+      <>
+        {who} {organisation} on {server}. Create your password to sign in.
+      </>
+    ),
+  };
+}
+
+function problemsOf({
+  typesEmail,
+  email,
+  password,
+  confirm,
+}: {
+  typesEmail: boolean;
+  email: string;
+  password: string;
+  confirm: string;
+}): Problems {
+  const problems: Problems = {};
+  if (typesEmail && email.trim() === "") {
+    problems.email = "Enter your email.";
+  }
+  if (!accessLinkPasswordSchema.safeParse(password).success) {
+    problems.password =
+      password.length < MIN_PASSWORD
+        ? `Use at least ${String(MIN_PASSWORD)} characters.`
+        : "Use a shorter password.";
+  } else if (confirm !== password) {
+    problems.confirm = "The two passwords don't match.";
+  }
+  return problems;
+}
+
+export function JoinForm({
+  kind,
+  organisation,
+  host,
+  invitedBy,
+  email,
+  pending,
+  error,
+  announcement,
+  onSubmit,
+  onNotNow,
+}: JoinFormProps) {
+  const showsEmail = kind !== "reset";
+  const typesEmail = showsEmail && email === null;
+  const [typedEmail, setTypedEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [problems, setProblems] = useState<Problems>({});
+  const firstField = useRef<HTMLInputElement>(null);
+  const emailError =
+    problems.email ?? (error?.field === "email" ? error.text : undefined);
+  const formError = error?.field === "form" ? error : null;
+
+  useEffect(() => {
+    firstField.current?.focus();
+  }, []);
+
+  const submit = (): void => {
+    if (pending) {
+      return;
+    }
+    const found = problemsOf({
+      typesEmail,
+      email: typedEmail,
+      password,
+      confirm,
+    });
+    setProblems(found);
+    if (Object.keys(found).length > 0) {
+      return;
+    }
+    onSubmit({ email: typesEmail ? typedEmail.trim() : null, password });
+  };
+
+  useConfirm(submit, true);
+  const header = headerOf({ kind, organisation, host, invitedBy, email });
+
+  return (
+    <>
+      <PageHeader
+        scale="blocking"
+        title={header.title}
+        description={header.description}
+      />
+      <form
+        aria-label={
+          kind === "reset" ? "Choose a new password" : "Create your password"
+        }
+        className="flex flex-col gap-3"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        {showsEmail && (
+          <JoinField
+            id="join-email"
+            label="Email"
+            error={emailError}
+            inputRef={typesEmail ? firstField : undefined}
+            type="email"
+            autoComplete="email"
+            placeholder={typesEmail ? "you@your-company.com" : undefined}
+            readOnly={!typesEmail}
+            value={email ?? typedEmail}
+            onChange={setTypedEmail}
+          />
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <JoinField
+            id="join-password"
+            label="Password"
+            error={problems.password}
+            inputRef={typesEmail ? undefined : firstField}
+            type="password"
+            autoComplete="new-password"
+            placeholder={`At least ${String(MIN_PASSWORD)} characters`}
+            value={password}
+            onChange={setPassword}
+          />
+          <JoinField
+            id="join-confirm"
+            label="Confirm password"
+            error={problems.confirm}
+            type="password"
+            autoComplete="new-password"
+            placeholder="Once more"
+            value={confirm}
+            onChange={setConfirm}
+          />
+        </div>
+        <div className="pt-1">{announcement}</div>
+        {formError !== null && (
+          <ErrorLine
+            id={FORM_ERROR_ID}
+            text={formError.text}
+            offline={formError.offline}
+          />
+        )}
+        <div className="flex items-center gap-3 pt-2">
+          <Button type="submit" size="sm" disabled={pending}>
+            {kind === "reset"
+              ? "Save password and sign in"
+              : "Create password and join"}
+            <ShortcutHint id="confirm" tone="on-primary" className="ml-1" />
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/" onClick={onNotNow}>
+              Not now
+            </Link>
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+}

@@ -1,0 +1,42 @@
+import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
+
+import { BannerSlot } from "~/components/app-shell/banner-slot";
+import { SettingsNav } from "~/features/settings/components/settings-nav";
+import { useClose } from "~/hooks/use-close";
+import { useSharingPause } from "~/hooks/use-sharing-pause";
+import {
+  rememberSettingsSection,
+  settingsSectionAt,
+} from "~/lib/settings-section";
+
+export function SettingsContainer() {
+  const navigate = useNavigate();
+  const paused = useSharingPause() !== null;
+  const section = useLocation({
+    select: (location) => settingsSectionAt(location.pathname),
+  });
+
+  useEffect(() => {
+    if (section !== null) {
+      rememberSettingsSection(section);
+    }
+  }, [section]);
+
+  useClose(() => {
+    void navigate({ to: "/" });
+  });
+
+  return (
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background sm:flex-row">
+      <SettingsNav />
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="app-drag h-4 sm:h-11" />
+        <div className={paused ? "-my-2 mb-6" : undefined}>
+          <BannerSlot />
+        </div>
+        <Outlet />
+      </main>
+    </div>
+  );
+}

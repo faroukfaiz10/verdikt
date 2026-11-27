@@ -1,0 +1,186 @@
+import { cva } from "class-variance-authority";
+import { ArrowUpRight, LoaderCircle } from "lucide-react";
+import * as React from "react";
+
+import { Button } from "~/components/ui/button";
+import { cn } from "~/lib/cn";
+
+type BannerTone = "muted" | "destructive" | "warning";
+
+type BannerFit = "line" | "wrap";
+
+type BannerEdge = "top" | "bottom";
+
+type BannerAction = {
+  label: string;
+  onClick: () => void;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+  external?: boolean;
+  busy?: boolean;
+};
+
+type BannerProps = {
+  tone: BannerTone;
+  fit?: BannerFit;
+  role?: "status" | "alert";
+  edge?: BannerEdge;
+  icon: React.ReactNode;
+  title: string;
+  detail?: string | undefined;
+  aside?: React.ReactNode;
+  actions?: BannerAction[];
+};
+
+const bannerVariants = cva(
+  "flex shrink-0 items-center px-4 text-row [&>svg]:shrink-0 [&>svg:not([class*='size-'])]:size-4",
+  {
+    variants: {
+      tone: {
+        muted: "",
+        destructive: "border-destructive/25 bg-destructive/8",
+        warning: "border-warning/25 bg-warning/8",
+      },
+      edge: {
+        top: "gap-2.5 border-b",
+        bottom: "gap-3 border-t",
+      },
+      fit: {
+        line: "",
+        wrap: "@container py-1.5",
+      },
+    },
+    compoundVariants: [
+      { tone: "muted", edge: "top", className: "bg-muted/60" },
+      { tone: "muted", edge: "bottom", className: "bg-muted/40" },
+      { edge: "top", fit: "line", className: "h-9" },
+      { edge: "top", fit: "wrap", className: "min-h-9" },
+      { edge: "bottom", fit: "line", className: "h-11" },
+      { edge: "bottom", fit: "wrap", className: "min-h-11" },
+    ],
+  },
+);
+
+const textVariants = cva("min-w-0 flex-1", {
+  variants: { fit: { line: "truncate", wrap: "" } },
+});
+
+const detailVariants = cva("text-muted-foreground", {
+  variants: { fit: { line: "", wrap: "hidden @min-[720px]:inline" } },
+});
+
+const buttonVariants = cva("", {
+  variants: {
+    edge: { top: "", bottom: "" },
+    fit: { line: "", wrap: "" },
+    first: { true: "", false: "" },
+  },
+  compoundVariants: [
+    { edge: "top", fit: "line", className: "leading-compact" },
+    { edge: "top", fit: "wrap", className: "leading-4.5" },
+    { edge: "top", first: true, className: "bg-background" },
+  ],
+});
+
+const ACTION_SIZE = { top: "xs", bottom: "sm" } as const;
+
+const titleVariants = cva("", {
+  variants: {
+    tone: {
+      muted: "text-muted-foreground",
+      destructive: "font-medium",
+      warning: "font-medium",
+    },
+  },
+});
+
+function BannerButton({
+  action,
+  edge,
+  fit,
+  first,
+}: {
+  action: BannerAction;
+  edge: BannerEdge;
+  fit: BannerFit;
+  first: boolean;
+}) {
+  const busy = action.busy === true;
+  return (
+    <Button
+      size={ACTION_SIZE[edge]}
+      variant={first ? "outline" : "ghost"}
+      className={buttonVariants({ edge, fit, first })}
+      disabled={action.disabled === true || busy}
+      aria-busy={busy ? true : undefined}
+      onClick={action.onClick}
+    >
+      {busy && (
+        <LoaderCircle
+          aria-hidden="true"
+          data-icon="inline-start"
+          className="animate-spin motion-reduce:animate-pulse!"
+        />
+      )}
+      {action.icon}
+      {action.label}
+      {action.external === true && <ArrowUpRight aria-hidden="true" />}
+    </Button>
+  );
+}
+
+function Banner({
+  tone,
+  fit = "line",
+  role,
+  edge = "top",
+  icon,
+  title,
+  detail,
+  aside,
+  actions = [],
+}: BannerProps) {
+  return (
+    <div
+      data-slot="banner"
+      data-tone={tone}
+      data-fit={fit}
+      data-edge={edge}
+      role={role}
+      className={bannerVariants({ tone, edge, fit })}
+    >
+      {icon}
+      <p
+        className={cn(
+          textVariants({ fit }),
+          detail === undefined && titleVariants({ tone }),
+        )}
+      >
+        {detail === undefined ? (
+          title
+        ) : (
+          <>
+            <span className={titleVariants({ tone })}>{title}</span>{" "}
+            <span className={detailVariants({ fit })}>{detail}</span>
+          </>
+        )}
+      </p>
+      {aside}
+      {actions.length > 0 && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {actions.map((action, index) => (
+            <BannerButton
+              key={action.label}
+              action={action}
+              edge={edge}
+              fit={fit}
+              first={index === 0}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export { Banner };

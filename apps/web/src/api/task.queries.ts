@@ -1,0 +1,63 @@
+import type { TaskList, Uncommitted } from "@repo/sdk";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { orpc } from "~/lib/host";
+import { taskListQuery, uncommittedQuery } from "~/lib/host-queries";
+
+const REREAD_MS = 1000;
+const NO_WORKTREE: Uncommitted = { kind: "none" };
+const NOT_LISTED: Uncommitted = { kind: "unknown" };
+
+function hasCreatingWorktree(list: TaskList | undefined): boolean {
+  return (
+    list?.tasks.some((task) => task.worktree?.status === "creating") ?? false
+  );
+}
+
+export function useTaskList() {
+  const creating = useIsMutating({
+    mutationKey: orpc.task.create.mutationKey(),
+  });
+  return useQuery({
+    ...taskListQuery(),
+    refetchInterval: (query) =>
+      creating === 0 && hasCreatingWorktree(query.state.data)
+        ? REREAD_MS
+        : false,
+  });
+}
+
+export function useTaskListRereadWhile(waiting: boolean): void {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!waiting) {
+      return undefined;
+    }
+    const reread = (): void => {
+      void queryClient.invalidateQueries({
+        queryKey: taskListQuery().queryKey,
+      });
+    };
+    reread();
+    const timer = setInterval(reread, REREAD_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [waiting, queryClient]);
+}
+
+export function useUncommitted(
+  taskId: string,
+  ready: boolean,
+): Uncommitted | undefined {
+  const query = useQuery({
+    ...uncommittedQuery(taskId),
+    enabled: ready,
+    select: ({ uncommitted }) => uncommitted,
+  });
+  if (!ready) {
+    return NO_WORKTREE;
+  }
+  return query.isError ? NOT_LISTED : query.data;
+}

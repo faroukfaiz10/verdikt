@@ -1,0 +1,304 @@
+import type { Task, TaskState, WorktreePresence } from "@repo/sdk";
+import { TASK_TITLE_LENGTH } from "@repo/sdk/task-title";
+import { useQuery } from "@tanstack/react-query";
+import {
+  useNavigate,
+  useParams,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+
+import { useAgentLaunchBlock } from "~/api/claude-code.queries";
+import { useOpenCommentCounts } from "~/api/comment.queries";
+import { useDocumentList } from "~/api/document.queries";
+import { useRenameTask } from "~/api/task.mutations";
+import { useTaskList } from "~/api/task.queries";
+import { useWorktreePresence } from "~/api/worktree-presence.queries";
+import { HeaderPortal } from "~/components/app-shell/header-slot";
+import { NotFound } from "~/components/app-shell/not-found";
+import { Page, PageTitle } from "~/components/app-shell/page";
+import { TaskOpenIn } from "~/components/app-shell/task-open-in";
+import { LoadingIndicator } from "~/components/loading-indicator";
+import { DocumentList } from "~/features/task-view/components/document-list";
+import { SessionList } from "~/features/task-view/components/session-list";
+import { TaskBreadcrumb } from "~/features/task-view/components/task-breadcrumb";
+import { TaskMenu } from "~/features/task-view/components/task-menu";
+import { TaskMeta } from "~/features/task-view/components/task-meta";
+import { TaskStateSwitch } from "~/features/task-view/components/task-state-switch";
+import { TaskViewColumns } from "~/features/task-view/components/task-view-columns";
+import { WorktreeMissing } from "~/features/task-view/components/worktree-missing";
+import { useArchiveRequestActions } from "~/hooks/use-archive-request";
+import { useRestore } from "~/hooks/use-restore";
+import { useTaskRunning } from "~/hooks/use-task-running";
+import { useTurnTaskWithNotice } from "~/hooks/use-turn-task";
+import { copyBranch } from "~/lib/copy-branch";
+import { restoreRunQuery } from "~/lib/host-queries";
+import { MESSAGES } from "~/lib/messages";
+import {
+  isMissing,
+  type RestoreChoice,
+  restoreChoiceOf,
+  showsOff,
+} from "~/lib/missing-worktree";
+import { notifySaveRefused } from "~/lib/notify";
+import { canArchive } from "~/lib/row-actions";
+import { worktreeFailureMessage } from "~/lib/worktree-failure";
+
+export function TaskViewContainer({ question }: { question: React.ReactNode }) {
+  const taskId = useParams({
+    from: "/_app/tasks/$taskId/",
+    select: (params) => params.taskId,
+  });
+  const view = useSearch({
+    from: "/_app/tasks/$taskId/",
+    select: (search) => search.view,
+  });
+  const renameAsked = useSearch({
+    from: "/_app/tasks/$taskId/",
+    select: (search) => search.rename,
+  });
+  const navigate = useNavigate();
+  const router = useRouter();
+  const taskList = useTaskList();
+  const task =
+    taskList.data?.tasks.find((candidate) => candidate.id === taskId) ?? null;
+  const documentList = useDocumentList(
+    taskId,
+    task?.worktree?.status === "ready",
+  );
+  const presence = useWorktreePresence(
+    taskId,
+    task?.worktree?.status === "ready",
+  ).data;
+  const openComments = useOpenCommentCounts(taskId);
+  const renameTask = useRenameTask();
+  const turnTask = useTurnTaskWithNotice();
+  const agentLaunchBlock = useAgentLaunchBlock();
+  const archiveRequest = useArchiveRequestActions();
+  const [renaming, setRenaming] = useState(renameAsked);
+  const [askSeen, setAskSeen] = useState(renameAsked);
+  if (askSeen !== renameAsked) {
+    setAskSeen(renameAsked);
+    if (renameAsked) {
+      setRenaming(true);
+    }
+  }
+  const [scroll, setScroll] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (renameAsked) {
+      void navigate({
+        to: "/tasks/$taskId",
+        params: { taskId },
+        search: (search) => ({ ...search, rename: false }),
+        replace: true,
+      });
+    }
+  }, [renameAsked, navigate, taskId]);
+
+  if (taskList.data === undefined) {
+    return taskList.isError ? (
+      <TaskLine>{MESSAGES["TASKS.NOT_LOADED"].text}</TaskLine>
+    ) : (
+      <LoadingIndicator />
+    );
+  }
+  if (task === null) {
+    return <NotFound />;
+  }
+
+  return (
+    <>
+      <HeaderPortal slot="title">
+        <TaskBreadcrumb repoName={task.repoName} title={task.title} />
+      </HeaderPortal>
+      <HeaderPortal slot="actions">
+        <TaskOpenIn taskId={taskId} />
+        <TaskMenu
+          branch={task.branch}
+          canArchive={canArchive(task)}
+          onRename={() => {
+            setRenaming(true);
+          }}
+          onCopyBranch={(branch) => {
+            void copyBranch(branch);
+          }}
+          onArchive={() => {
+            archiveRequest.open(task);
+          }}
+        />
+      </HeaderPortal>
+      <main
+        ref={setScroll}
+        aria-label="Task"
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <Page width="wide">
+          <PageTitle
+            title={task.title}
+            fieldLabel="Task title"
+            maxLength={TASK_TITLE_LENGTH}
+            renaming={renaming}
+            onRenamingChange={setRenaming}
+            onRename={(title) => {
+              renameTask.mutate(
+                { taskId: task.id, title },
+                {
+                  onError: () => {
+                    notifySaveRefused();
+                  },
+                },
+              );
+            }}
+          />
+          <TaskMeta repoName={task.repoName} branch={task.branch}>
+            {task.worktree?.status === "ready" && (
+              <WorktreeState
+                task={task}
+                presence={presence}
+                blockReason={agentLaunchBlock}
+                onTurn={(state: TaskState) => {
+                  turnTask({ taskId: task.id, state }, () => {
+                    if (
+                      state === "on" &&
+                      router.latestLocation.pathname ===
+                        router.buildLocation({
+                          to: "/tasks/$taskId",
+                          params: { taskId: task.id },
+                        }).pathname
+                    ) {
+                      void navigate({
+                        to: "/tasks/$taskId/work",
+                        params: { taskId: task.id },
+                      });
+                    }
+                  });
+                }}
+              />
+            )}
+          </TaskMeta>
+          {task.worktree === null || task.worktree.status === "ready" ? (
+            <TaskViewColumns
+              main={
+                <DocumentList
+                  layoutFrom="/tasks/$taskId/"
+                  documents={
+                    task.worktree === null ? [] : (documentList.data ?? null)
+                  }
+                  failed={task.worktree !== null && documentList.isError}
+                  view={view}
+                  scrollParent={scroll}
+                  taskTitle={task.title}
+                  readAt={new Date(documentList.dataUpdatedAt)}
+                  openComments={openComments}
+                />
+              }
+              aside={
+                <SessionList
+                  taskId={task.id}
+                  sessions={task.sessions}
+                  taskOff={showsOff(task, isMissing(presence))}
+                  newSessionDisabledReason={agentLaunchBlock}
+                  now={new Date(taskList.dataUpdatedAt)}
+                />
+              }
+            />
+          ) : (
+            <WorktreeLine worktree={task.worktree} />
+          )}
+        </Page>
+        {question}
+      </main>
+    </>
+  );
+}
+
+function WorktreeState({
+  task,
+  presence,
+  blockReason,
+  onTurn,
+}: {
+  task: Task;
+  presence: WorktreePresence | undefined;
+  blockReason: string | null;
+  onTurn: (state: TaskState) => void;
+}) {
+  const running = useTaskRunning(task.id);
+  const run = useQuery({
+    ...restoreRunQuery(task.id),
+    enabled: task.state === "off",
+  }).data?.run;
+  if (run?.failure === null) {
+    return null;
+  }
+  if (isMissing(presence)) {
+    return (
+      <RestoreInPlace
+        task={task}
+        choice={restoreChoiceOf(presence)}
+        blockReason={blockReason}
+      />
+    );
+  }
+  return (
+    <TaskStateSwitch
+      state={task.state}
+      running={running}
+      sessionOn={task.sessions.some((session) => session.state === "on")}
+      disabledReason={blockReason}
+      onTurn={onTurn}
+    />
+  );
+}
+
+function RestoreInPlace({
+  task,
+  choice,
+  blockReason,
+}: {
+  task: Task;
+  choice: RestoreChoice;
+  blockReason: string | null;
+}) {
+  const restore = useRestore();
+  return (
+    <WorktreeMissing
+      choice={choice}
+      blockReason={blockReason}
+      onRestore={() => {
+        restore({
+          kind: "worktree",
+          taskId: task.id,
+          title: task.title,
+          branch: choice.branch,
+        });
+      }}
+    />
+  );
+}
+
+function WorktreeLine({
+  worktree,
+}: {
+  worktree: NonNullable<Task["worktree"]>;
+}) {
+  if (worktree.status === "creating") {
+    return <TaskLine>{MESSAGES["WORKTREE.CREATING"].text}</TaskLine>;
+  }
+  if (worktree.status === "failed") {
+    return (
+      <TaskLine>
+        <span role="alert">
+          {MESSAGES[worktreeFailureMessage(worktree.failure)].text}
+        </span>
+      </TaskLine>
+    );
+  }
+  return null;
+}
+
+function TaskLine({ children }: { children: React.ReactNode }) {
+  return <p className="mt-7 text-body-muted">{children}</p>;
+}

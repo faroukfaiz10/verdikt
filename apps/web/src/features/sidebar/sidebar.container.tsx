@@ -1,0 +1,232 @@
+import { useMatchRoute, useNavigate, useParams } from "@tanstack/react-router";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+
+import { useAgentLaunchBlock } from "~/api/claude-code.queries";
+import { useRenameSession } from "~/api/session-title.mutations";
+import { useSyncMode } from "~/api/sync.queries";
+import { useRenameTask } from "~/api/task.mutations";
+import { useTaskList } from "~/api/task.queries";
+import { useSharedFolders } from "~/api/team.queries";
+import { useMissingWorktrees } from "~/api/worktree-presence.queries";
+import { useMoveTask } from "~/features/sidebar/api/task.mutations";
+import { ClaudeCodeMissingNotice } from "~/features/sidebar/components/claude-code-missing-notice";
+import { SidebarNav } from "~/features/sidebar/components/sidebar-nav";
+import { TaskTree } from "~/features/sidebar/components/task-tree";
+import {
+  sessionRowKey,
+  targetOf,
+  taskRowKey,
+  toTreeRows,
+  type TreeMove,
+} from "~/features/sidebar/lib/tree-rows";
+import {
+  useExpandedRows,
+  useRenamingRow,
+  useRowMenu,
+  useSelectedRow,
+  useSidebarActions,
+} from "~/features/sidebar/stores/sidebar";
+import { useOwnTaskId } from "~/hooks/use-own-task-id";
+import { useRunRowAction } from "~/hooks/use-row-actions";
+import { useTaskReadings } from "~/hooks/use-task-running";
+import { MESSAGES } from "~/lib/messages";
+import { notifySaveRefused } from "~/lib/notify";
+import { rowActions, rowContextOf } from "~/lib/row-actions";
+import { askWake, keepWakeOf } from "~/lib/session-wake";
+import { focusTerminalOf } from "~/lib/terminal-focus";
+
+type OpenPlace = {
+  taskId: string;
+  sessionId: string | null;
+  newSession: boolean;
+};
+
+type SidebarContainerProps = { footer: ReactNode };
+
+const LazyRowMenu = lazy(() =>
+  import("~/features/sidebar/components/row-menu").then((module) => ({
+    default: module.RowMenu,
+  })),
+);
+
+function selectionOf({ taskId, sessionId, newSession }: OpenPlace): TreeMove {
+  if (sessionId !== null) {
+    return {
+      selected: sessionRowKey(taskId, sessionId),
+      expand: taskRowKey(taskId),
+      collapse: null,
+    };
+  }
+  if (newSession) {
+    return { selected: null, expand: taskRowKey(taskId), collapse: null };
+  }
+  return { selected: taskRowKey(taskId), expand: null, collapse: null };
+}
+
+export function SidebarContainer({ footer }: SidebarContainerProps) {
+  const taskList = useTaskList();
+  const missing = useMissingWorktrees();
+  const sharedFrom = useSharedFolders();
+  const readings = useTaskReadings();
+  const syncMode = useSyncMode();
+  const moveTask = useMoveTask();
+  const renameSession = useRenameSession();
+  const renameTask = useRenameTask();
+  const renaming = useRenamingRow();
+  const expanded = useExpandedRows();
+  const selected = useSelectedRow();
+  const menu = useRowMenu();
+  const actions = useSidebarActions();
+  const [menuAsked, setMenuAsked] = useState(false);
+  const agentLaunchBlock = useAgentLaunchBlock();
+  const navigate = useNavigate();
+  const matchRoute = useMatchRoute();
+  const onTaskView = matchRoute({ to: "/tasks/$taskId" }) !== false;
+  const onNewSession =
+    matchRoute({ to: "/tasks/$taskId/new-session" }) !== false;
+  const openTaskId = useOwnTaskId();
+  const openSessionId = useParams({
+    strict: false,
+    select: (params) => params.sessionId ?? null,
+  });
+  const rowContext = rowContextOf(
+    { surface: "row-menu", shownSessionId: openSessionId, openIn: null },
+    agentLaunchBlock,
+  );
+  const runRowAction = useRunRowAction({
+    context: rowContext,
+    onRename: (target) => {
+      actions.startRenaming(
+        target.kind === "task"
+          ? taskRowKey(target.task.id)
+          : sessionRowKey(target.task.id, target.session.id),
+      );
+    },
+  });
+  const rows =
+    taskList.data === undefined
+      ? []
+      : toTreeRows(taskList.data.tasks, {
+          expanded,
+          missing,
+          sharedFrom,
+          readings,
+        });
+
+  useEffect(() => {
+    actions.navigate(
+      openTaskId === null
+        ? { selected: null, expand: null, collapse: null }
+        : selectionOf({
+            taskId: openTaskId,
+            sessionId: openSessionId,
+            newSession: onNewSession,
+          }),
+    );
+  }, [openTaskId, openSessionId, onNewSession, actions]);
+
+  const targetAt = (key: string) =>
+    taskList.data === undefined ? null : targetOf(taskList.data.tasks, key);
+  const menuTarget = menu === null ? null : targetAt(menu.key);
+
+  const markUnread = (key: string): void => {
+    const target = targetAt(key);
+    if (target !== null) runRowAction(target, "mark-unread");
+  };
+
+  const selectedRow = rows.find((row) => row.key === selected);
+  const selectedSessionId =
+    selectedRow?.kind === "session" ? selectedRow.session.id : null;
+
+  useEffect(() => {
+    keepWakeOf(selectedSessionId);
+  }, [selectedSessionId]);
+
+  return (
+    <>
+      <SidebarNav
+        newTaskDisabledReason={agentLaunchBlock}
+        showBoard={syncMode.data?.mode === "organisation"}
+      />
+      {rows.length > 0 ? (
+        <TaskTree
+          rows={rows}
+          selected={selected}
+          newSessionDisabledReason={agentLaunchBlock}
+          renaming={renaming}
+          menu={menu?.key ?? null}
+          onNavigate={actions.navigate}
+          onRenameStart={actions.startRenaming}
+          onRenameEnd={actions.stopRenaming}
+          onSessionFocus={focusTerminalOf}
+          onSessionWake={({ sessionId }) => {
+            askWake(sessionId);
+          }}
+          onSessionOpen={(place) => {
+            void navigate({
+              to: "/tasks/$taskId/sessions/$sessionId",
+              params: place,
+            });
+            askWake(place.sessionId);
+          }}
+          onRename={(rename) => {
+            renameSession.mutate(rename, {
+              onError: () => {
+                notifySaveRefused();
+              },
+            });
+          }}
+          onTaskRename={(rename) => {
+            renameTask.mutate(rename, {
+              onError: () => {
+                notifySaveRefused();
+              },
+            });
+          }}
+          onMarkUnread={markUnread}
+          onMenu={(point) => {
+            setMenuAsked(true);
+            actions.openMenu(point);
+          }}
+          onOpen={(taskId) => {
+            void navigate({
+              to: "/tasks/$taskId",
+              params: { taskId },
+              replace: onTaskView,
+            });
+          }}
+          onMove={(move) => {
+            moveTask.mutate(move, {
+              onError: () => {
+                notifySaveRefused();
+              },
+            });
+          }}
+        />
+      ) : (
+        taskList.isError && (
+          <p className="px-4 py-2 text-body-muted">
+            {MESSAGES["TASKS.NOT_LOADED"].text}
+          </p>
+        )
+      )}
+      {menuAsked && (
+        <Suspense fallback={null}>
+          <LazyRowMenu
+            menu={menu}
+            target={menuTarget}
+            actions={
+              menuTarget === null ? [] : rowActions(menuTarget, rowContext)
+            }
+            onRun={runRowAction}
+            onClose={actions.closeMenu}
+          />
+        </Suspense>
+      )}
+      <div className="mt-auto flex shrink-0 flex-col">
+        {agentLaunchBlock !== null && <ClaudeCodeMissingNotice />}
+        {footer}
+      </div>
+    </>
+  );
+}

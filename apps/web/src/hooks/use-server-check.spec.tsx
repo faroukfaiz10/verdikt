@@ -1,0 +1,193 @@
+import { ORPCError } from "@orpc/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import { useMembers } from "~/api/server.queries";
+import {
+  useServerCheck,
+  useSessionEndedNotice,
+} from "~/hooks/use-server-check";
+
+const CONNECTION = {
+  organisation: { name: "Northwind" },
+  server: {
+    origin: "https://verdikt.northwind.dev",
+    host: "verdikt.northwind.dev",
+  },
+  account: { email: "alex@northwind.dev", role: "member" },
+  link: "reachable",
+};
+
+const host = vi.hoisted(() => ({
+  get: vi.fn<() => Promise<unknown>>(),
+  check: vi.fn<() => Promise<null>>(),
+  listMembers: vi.fn<() => Promise<unknown>>(),
+  notify: vi.fn(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    server: {
+      get: () => host.get(),
+      check: () => host.check(),
+      listDevices: () => Promise.resolve({ devices: [] }),
+      listMembers: () => host.listMembers(),
+    },
+    sync: { mode: () => Promise.resolve({ mode: "organisation" }) },
+  };
+  return { orpc: createTanstackQueryUtils(client as never) };
+});
+
+vi.mock("~/lib/notify", () => ({ notify: host.notify }));
+
+beforeEach(() => {
+  host.get.mockReset();
+  host.get.mockImplementation(() =>
+    Promise.resolve({ connection: { ...CONNECTION } }),
+  );
+  host.check.mockReset();
+  host.listMembers.mockReset();
+  host.listMembers.mockResolvedValue({ members: [] });
+  host.notify.mockReset();
+});
+
+function renderTwoChecks() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return renderHook(() => [useServerCheck(), useServerCheck()] as const, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
+async function connected(
+  result: ReturnType<typeof renderTwoChecks>["result"],
+): Promise<void> {
+  await waitFor(() => {
+    expect(host.get).toHaveBeenCalled();
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(result.current[0].checking).toBe(false);
+}
+
+it("says every caller is checking while any one of them checks", async () => {
+  const answer = Promise.withResolvers<null>();
+  host.check.mockReturnValue(answer.promise);
+  const { result } = renderTwoChecks();
+  await connected(result);
+
+  act(() => {
+    result.current[0].check();
+  });
+
+  await waitFor(() => {
+    expect(result.current[1].checking).toBe(true);
+  });
+  act(() => {
+    answer.resolve(null);
+  });
+  await waitFor(() => {
+    expect(result.current[1].checking).toBe(false);
+  });
+});
+
+it("runs one check, and says once that the session ended, when two callers ask at the same time", async () => {
+  host.check.mockRejectedValue(new ORPCError("SERVER.SESSION_ENDED"));
+  const { result } = renderTwoChecks();
+  await connected(result);
+
+  act(() => {
+    result.current[0].check();
+    result.current[1].check();
+  });
+
+  await waitFor(() => {
+    expect(host.notify).toHaveBeenCalledExactlyOnceWith(
+      "SERVER.SESSION_ENDED",
+      { organisation: "Northwind" },
+    );
+  });
+  expect(host.check).toHaveBeenCalledOnce();
+});
+
+it("says once that the session ended when a call fails so, even after the app went back to solo", async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const { rerender } = renderHook(
+    ({ error }: { error: unknown }) => {
+      useSessionEndedNotice(error);
+    },
+    {
+      initialProps: { error: null as unknown },
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    },
+  );
+  await waitFor(() => {
+    expect(host.get).toHaveBeenCalled();
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  host.get.mockResolvedValue({ connection: null });
+  await act(() => queryClient.invalidateQueries());
+
+  const ended = new ORPCError("SERVER.SESSION_ENDED");
+  rerender({ error: ended });
+  rerender({ error: ended });
+
+  expect(host.notify).toHaveBeenCalledExactlyOnceWith("SERVER.SESSION_ENDED", {
+    organisation: "Northwind",
+  });
+});
+
+it("says nothing for a failure other than an ended session", async () => {
+  host.check.mockRejectedValue(new ORPCError("SERVER.UNREACHABLE"));
+  const { result } = renderTwoChecks();
+  await connected(result);
+
+  act(() => {
+    result.current[0].check();
+  });
+
+  await waitFor(() => {
+    expect(host.check).toHaveBeenCalledOnce();
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(host.notify).not.toHaveBeenCalled();
+});
+
+it("reads the members again after a check", async () => {
+  host.check.mockResolvedValue(null);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const { result } = renderHook(
+    () => ({ check: useServerCheck(), members: useMembers(true) }),
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    },
+  );
+  await waitFor(() => {
+    expect(result.current.members.isSuccess).toBe(true);
+  });
+  const lists = host.listMembers.mock.calls.length;
+
+  act(() => {
+    result.current.check.check();
+  });
+
+  await waitFor(() => {
+    expect(host.listMembers.mock.calls.length).toBeGreaterThan(lists);
+  });
+});

@@ -1,0 +1,162 @@
+import type { Task, TaskList } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { useCreateTask } from "~/api/task.mutations";
+import { useTaskList, useTaskListRereadWhile } from "~/api/task.queries";
+
+const host = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<unknown>>(),
+  create: vi.fn<(input: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: {
+      list: () => host.list(),
+      create: (input: unknown) => host.create(input),
+    },
+  };
+  return {
+    hostPlatform: "darwin",
+    orpc: createTanstackQueryUtils(client as never),
+  };
+});
+
+const CREATING = { status: "creating", path: null, failure: null } as const;
+const READY = { status: "ready", path: "/w", failure: null } as const;
+
+function task(id: string, worktree: Task["worktree"]): Task {
+  return {
+    id,
+    title: id,
+    pinned: false,
+    sessions: [],
+    repoName: "platform",
+    branch: null,
+    worktree,
+    state: "on",
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  host.list.mockReset();
+  host.create.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function wrapper({ children }: { children: ReactNode }) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+}
+
+it("reads the tasks once, and sets no timer while no worktree is being made", async () => {
+  host.list.mockResolvedValue({ tasks: [task("a", READY), task("b", null)] });
+  const { result } = renderHook(() => useTaskList(), { wrapper });
+
+  await vi.waitFor(() => {
+    expect(result.current.data?.tasks).toHaveLength(2);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+
+  expect(host.list).toHaveBeenCalledOnce();
+});
+
+it("reads the tasks again every second while a worktree a reload left behind is being made, and stops once it is not", async () => {
+  const answers: TaskList[] = [
+    { tasks: [task("a", CREATING)] },
+    { tasks: [task("a", CREATING)] },
+    { tasks: [task("a", READY)] },
+  ];
+  host.list.mockImplementation(() =>
+    Promise.resolve(answers.shift() ?? { tasks: [task("a", READY)] }),
+  );
+  renderHook(() => useTaskList(), { wrapper });
+
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+
+  expect(host.list).toHaveBeenCalledTimes(3);
+});
+
+it("does not read the tasks again while the page itself is creating one", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  host.create.mockReturnValue(new Promise(() => undefined));
+  const { result } = renderHook(
+    () => ({ list: useTaskList(), create: useCreateTask() }),
+    { wrapper },
+  );
+  await vi.waitFor(() => {
+    expect(result.current.list.data).toEqual({ tasks: [] });
+  });
+
+  act(() => {
+    result.current.create.mutate({
+      id: "0190a4c0-0000-7000-8000-000000000001",
+      prompt: "Fix",
+      repoId: "0190a4c0-0000-7000-8000-0000000000aa",
+      repoName: "platform",
+      session: {
+        id: "0190a4c0-0000-7000-9000-000000000001",
+        model: "opus",
+        effort: "high",
+        permissionMode: "own",
+        fastMode: false,
+      },
+    });
+  });
+  await vi.waitFor(() => {
+    expect(result.current.list.data?.tasks[0]?.worktree?.status).toBe(
+      "creating",
+    );
+  });
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+
+  expect(host.list).toHaveBeenCalledOnce();
+});
+
+it("reads the tasks again every second while asked to, and stops once no longer asked", async () => {
+  host.list.mockResolvedValue({ tasks: [] });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const { result, rerender } = renderHook(
+    ({ waiting }: { waiting: boolean }) => {
+      useTaskListRereadWhile(waiting);
+      return useTaskList();
+    },
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+      initialProps: { waiting: false },
+    },
+  );
+  await vi.waitFor(() => {
+    expect(result.current.data).toEqual({ tasks: [] });
+  });
+  expect(host.list).toHaveBeenCalledOnce();
+
+  rerender({ waiting: true });
+  await vi.waitFor(() => {
+    expect(host.list).toHaveBeenCalledTimes(2);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(host.list).toHaveBeenCalledTimes(3);
+
+  rerender({ waiting: false });
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(host.list).toHaveBeenCalledTimes(3);
+});

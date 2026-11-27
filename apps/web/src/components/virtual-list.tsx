@@ -1,0 +1,360 @@
+import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Virtualizer,
+} from "@tanstack/react-virtual";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+
+type VirtualListProps<Row> = React.ComponentProps<"div"> & {
+  rows: readonly Row[];
+  rowKey: (row: Row) => string;
+  rowHeight: (row: Row) => number;
+  keepMounted: readonly string[];
+  keepVisible: string | null;
+  renderRow: (row: Row) => React.ReactNode;
+  scrollParent?: HTMLElement | null;
+  overscan?: number;
+};
+
+export type VirtualWindow = {
+  scrollOffset: number;
+  byUser: boolean;
+  atEnd: boolean;
+  totalSize: number;
+  items: readonly { index: number; start: number; size: number }[];
+};
+
+export type MeasuredVirtualListHandle = {
+  scrollToKey: (key: string, options: { align: "start" | "center" }) => void;
+  scrollToTop: () => void;
+  startOfKey: (key: string) => number;
+  startOfIndex: (index: number) => number;
+  firstIndex: () => number;
+  scrollElement: () => HTMLElement | null;
+};
+
+type MeasuredVirtualListProps<Row> = React.ComponentProps<"div"> & {
+  rows: readonly Row[];
+  rowKey: (row: Row) => string;
+  estimateHeight: (row: Row) => number;
+  renderRow: (row: Row, index: number) => React.ReactNode;
+  overscan?: number;
+  paddingStart?: number;
+  paddingEnd?: number;
+  handle?: React.Ref<MeasuredVirtualListHandle>;
+  onWindowChange?: (window: VirtualWindow) => void;
+  aside?: React.ReactNode;
+};
+
+const OVERSCAN = 8;
+
+const USER_INPUTS = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+
+type UserInput = "idle" | "armed" | "scrolling";
+
+type ItemKey = (index: number) => string | number;
+
+const itemKeys = new WeakMap<readonly unknown[], WeakMap<object, ItemKey>>();
+
+function offsetIn(list: HTMLElement, parent: HTMLElement): number {
+  return (
+    list.getBoundingClientRect().top -
+    parent.getBoundingClientRect().top +
+    parent.scrollTop
+  );
+}
+
+function holdersOf(list: HTMLElement, parent: HTMLElement): HTMLElement[] {
+  const holders: HTMLElement[] = [];
+  for (
+    let element: HTMLElement | null = list;
+    element !== null && element !== parent;
+    element = element.parentElement
+  ) {
+    holders.push(element);
+  }
+  return holders;
+}
+
+function placeRows(
+  list: HTMLElement | null,
+  virtualizer: Virtualizer<HTMLDivElement, Element>,
+): void {
+  const inner = list?.firstElementChild;
+  if (!(inner instanceof HTMLElement)) return;
+  const starts = new Map(
+    virtualizer.getVirtualItems().map((item) => [item.index, item.start]),
+  );
+  for (const row of inner.children) {
+    if (!(row instanceof HTMLElement) || row.dataset.index === undefined) {
+      continue;
+    }
+    const start = starts.get(Number(row.dataset.index));
+    const top = `${String(start)}px`;
+    if (
+      start !== undefined &&
+      row.style.getPropertyValue("--row-top") !== top
+    ) {
+      row.style.setProperty("--row-top", top);
+    }
+  }
+}
+
+function itemKeyOf<Row>(
+  rows: readonly Row[],
+  rowKey: (row: Row) => string,
+): ItemKey {
+  const byRowKey = itemKeys.get(rows) ?? new WeakMap<object, ItemKey>();
+  itemKeys.set(rows, byRowKey);
+  const known = byRowKey.get(rowKey);
+  if (known !== undefined) return known;
+  const itemKey: ItemKey = (index) => {
+    const row = rows[index];
+    return row === undefined ? index : rowKey(row);
+  };
+  byRowKey.set(rowKey, itemKey);
+  return itemKey;
+}
+
+function indexOf<Row>(
+  list: { rows: readonly Row[]; rowKey: (row: Row) => string },
+  key: string,
+): number {
+  return list.rows.findIndex((row) => list.rowKey(row) === key);
+}
+
+export function VirtualList<Row>({
+  rows,
+  rowKey,
+  rowHeight,
+  keepMounted,
+  keepVisible,
+  renderRow,
+  scrollParent,
+  overscan = OVERSCAN,
+  ...container
+}: VirtualListProps<Row>) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const shown = useRef<string | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  useEffect(() => {
+    const list = scrollRef.current;
+    if (scrollParent === undefined || scrollParent === null || list === null)
+      return;
+    const observer = new ResizeObserver(() => {
+      setScrollMargin(offsetIn(list, scrollParent));
+    });
+    for (const element of holdersOf(list, scrollParent)) {
+      observer.observe(element);
+    }
+    return () => {
+      observer.disconnect();
+    };
+  }, [scrollParent]);
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () =>
+      scrollParent === undefined ? scrollRef.current : scrollParent,
+    scrollMargin,
+    estimateSize: (index) => {
+      const row = rows[index];
+      return row === undefined ? 0 : rowHeight(row);
+    },
+    getItemKey: (index) => {
+      const row = rows[index];
+      return row === undefined ? index : rowKey(row);
+    },
+    overscan,
+    rangeExtractor: (range) => {
+      const indexes = new Set(defaultRangeExtractor(range));
+      for (const key of keepMounted) {
+        const index = indexOf({ rows, rowKey }, key);
+        if (index !== -1) indexes.add(index);
+      }
+      return [...indexes].toSorted((a, b) => a - b);
+    },
+  });
+
+  useEffect(() => {
+    if (keepVisible === shown.current) return;
+    shown.current = keepVisible;
+    if (keepVisible === null) return;
+    const index = indexOf({ rows, rowKey }, keepVisible);
+    if (index !== -1) virtualizer.scrollToIndex(index, { align: "auto" });
+  }, [keepVisible, rows, rowKey, virtualizer]);
+
+  return (
+    <div ref={scrollRef} {...container}>
+      <div
+        className="relative h-(--list-height)"
+        style={{ "--list-height": `${virtualizer.getTotalSize()}px` }}
+      >
+        {virtualizer.getVirtualItems().map((item) => {
+          const row = rows[item.index];
+          return row === undefined ? null : (
+            <div
+              key={item.key}
+              className="absolute inset-x-0 top-(--row-top) h-(--row-height)"
+              style={{
+                "--row-top": `${item.start - scrollMargin}px`,
+                "--row-height": `${item.size}px`,
+              }}
+            >
+              {renderRow(row)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function MeasuredVirtualList<Row>({
+  rows,
+  rowKey,
+  estimateHeight,
+  renderRow,
+  overscan = OVERSCAN,
+  paddingStart = 0,
+  paddingEnd = 0,
+  handle,
+  onWindowChange,
+  aside,
+  ...container
+}: MeasuredVirtualListProps<Row>) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const input = useRef<UserInput>("idle");
+  const mounted = useRef(new Set<HTMLElement>());
+  const placeQueued = useRef(false);
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => {
+      const row = rows[index];
+      return row === undefined ? 0 : estimateHeight(row);
+    },
+    getItemKey: itemKeyOf(rows, rowKey),
+    overscan,
+    paddingStart,
+    paddingEnd,
+    onChange: (instance, sync) => {
+      if (!sync && !placeQueued.current) {
+        placeQueued.current = true;
+        queueMicrotask(() => {
+          placeQueued.current = false;
+          placeRows(scrollRef.current, instance);
+        });
+      }
+      const byUser =
+        input.current === "scrolling" ||
+        (input.current === "armed" && instance.isScrolling);
+      if (byUser) input.current = instance.isScrolling ? "scrolling" : "idle";
+      onWindowChange?.({
+        scrollOffset: instance.scrollOffset ?? 0,
+        byUser,
+        atEnd:
+          (instance.scrollOffset ?? 0) + (instance.scrollRect?.height ?? 0) >=
+          instance.getTotalSize() - 1,
+        totalSize: instance.getTotalSize(),
+        items: instance
+          .getVirtualItems()
+          .map(({ index, start, size }) => ({ index, start, size })),
+      });
+    },
+  });
+
+  useImperativeHandle(
+    handle,
+    () => ({
+      scrollToKey: (key, { align }) => {
+        const index = indexOf({ rows, rowKey }, key);
+        if (index === -1) return;
+        input.current = "idle";
+        virtualizer.scrollToIndex(index, { align });
+      },
+      scrollToTop: () => {
+        input.current = "idle";
+        virtualizer.scrollToOffset(0);
+      },
+      startOfKey: (key) =>
+        virtualizer.measurementsCache[indexOf({ rows, rowKey }, key)]?.start ??
+        paddingStart,
+      startOfIndex: (index) =>
+        virtualizer.measurementsCache[index]?.start ?? paddingStart,
+      firstIndex: () => {
+        const offset = virtualizer.scrollOffset ?? 0;
+        return (
+          virtualizer.getVirtualItems().find((item) => item.end > offset)
+            ?.index ?? 0
+        );
+      },
+      scrollElement: () => scrollRef.current,
+    }),
+    [virtualizer, paddingStart, rows, rowKey],
+  );
+
+  const [measureRow] = useState(() => (row: HTMLDivElement | null) => {
+    if (row === null) {
+      virtualizer.measureElement(null);
+      return;
+    }
+    mounted.current.add(row);
+  });
+
+  useLayoutEffect(() => {
+    const added = [...mounted.current];
+    mounted.current.clear();
+    for (const row of added) virtualizer.measureElement(row);
+    placeRows(scrollRef.current, virtualizer);
+  });
+
+  useEffect(() => {
+    const list = scrollRef.current;
+    if (list === null) return;
+    const arm = () => {
+      if (input.current === "idle") input.current = "armed";
+    };
+    for (const type of USER_INPUTS) {
+      list.addEventListener(type, arm, { capture: true, passive: true });
+    }
+    return () => {
+      for (const type of USER_INPUTS) {
+        list.removeEventListener(type, arm, { capture: true });
+      }
+    };
+  }, []);
+
+  return (
+    <div ref={scrollRef} {...container}>
+      <div
+        className="relative h-(--list-height)"
+        style={{ "--list-height": `${virtualizer.getTotalSize()}px` }}
+      >
+        {virtualizer.getVirtualItems().map((item) => {
+          const row = rows[item.index];
+          return row === undefined ? null : (
+            <div
+              key={item.key}
+              data-index={item.index}
+              ref={measureRow}
+              className="absolute inset-x-0 top-(--row-top)"
+              style={{ "--row-top": `${item.start}px` }}
+            >
+              {renderRow(row, item.index)}
+            </div>
+          );
+        })}
+        {aside}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,22 @@
+@reference "../../../../index.css";
+@source "./";
+@source "../../../../components/ui/button.tsx";
+
+@layer utilities {
+  @scope ([data-source-comments]) {
+    @tailwind utilities source(none);
+  }
+}
+
+[data-line-count] > button {
+  padding-inline: 5px;
+  border-radius: 9999px;
+  background-color: var(--comment-highlight);
+  color: var(--code-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-line-count] > button:hover,
+[data-line-count] > [aria-expanded="true"] {
+  background-color: var(--comment-highlight-active);
+}

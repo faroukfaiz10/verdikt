@@ -1,0 +1,202 @@
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type GroupImperativeHandle,
+  type Layout,
+  type LayoutChangedMeta,
+  useGroupRef,
+} from "react-resizable-panels";
+
+import {
+  fitPanels,
+  fitReading,
+  foldedSides,
+  PANEL_BOUNDS,
+  type PanelLayout,
+  type PanelSide,
+  type PanelsLayout,
+  readWidths,
+  type RightPanelMode,
+  sameWidths,
+  toGroupLayout,
+} from "~/features/shell/lib/panel-layout";
+import {
+  useKeptPanel,
+  usePanel,
+  usePanelsActions,
+  useReadingWidth,
+} from "~/features/shell/stores/panels";
+import { type PanelBounds, READING_BOUNDS } from "~/lib/panel-search";
+
+type RightPanel = { mode: RightPanelMode; width: number | null };
+
+type PanelLayoutBridge = {
+  groupRef: React.RefObject<GroupImperativeHandle | null>;
+  groupElementRef: React.RefObject<HTMLDivElement | null>;
+  initialWidths: Record<PanelSide, number>;
+  bounds: Record<PanelSide, PanelBounds>;
+  folded: Record<PanelSide, boolean>;
+  sidebarWidth: number;
+  onLayoutChange: (layout: Layout) => void;
+  onLayoutChanged: (layout: Layout, meta: LayoutChangedMeta) => void;
+  grabbed: (side: PanelSide) => void;
+  reset: (side: PanelSide) => void;
+};
+
+function useGroupWidth(
+  element: React.RefObject<HTMLDivElement | null>,
+): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const target = element.current;
+    if (target === null) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry !== undefined) setWidth(entry.contentRect.width);
+    });
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+    };
+  }, [element]);
+  return width;
+}
+
+function rightIntent(
+  right: RightPanel,
+  stored: { list: PanelLayout; reading: number },
+): PanelLayout {
+  switch (right.mode) {
+    case "none": {
+      return { ...stored.list, folded: true };
+    }
+    case "list": {
+      return stored.list;
+    }
+    case "reading": {
+      return {
+        width: right.width ?? stored.reading,
+        folded: stored.list.folded,
+      };
+    }
+  }
+}
+
+export function usePanelLayout(right: RightPanel): PanelLayoutBridge {
+  const sidebar = usePanel("sidebar");
+  const list = usePanel("right");
+  const readingWidth = useReadingWidth();
+  const wanted = rightIntent(right, { list, reading: readingWidth });
+  const reading = right.mode === "reading";
+  const rightBounds = reading ? READING_BOUNDS : PANEL_BOUNDS.right;
+  const kept = useKeptPanel();
+  const actions = usePanelsActions();
+  const navigate = useNavigate();
+  const groupRef = useGroupRef();
+  const groupElementRef = useRef<HTMLDivElement | null>(null);
+  const grabbedSide = useRef<PanelSide | null>(null);
+  const groupWidth = useGroupWidth(groupElementRef);
+  const [initialWidths] = useState(() => ({
+    sidebar: sidebar.folded ? 0 : sidebar.width,
+    right: wanted.folded ? 0 : wanted.width,
+  }));
+  const [sidebarWidth, setSidebarWidth] = useState(initialWidths.sidebar);
+  const [folded, setFolded] = useState(() => ({
+    sidebar: sidebar.folded,
+    right: wanted.folded,
+  }));
+
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    if (group === null || groupWidth <= 0) return;
+    const intent: PanelsLayout = {
+      sidebar,
+      right: { width: wanted.width, folded: wanted.folded },
+    };
+    const widths = reading
+      ? fitReading(intent, { width: groupWidth, right: rightBounds })
+      : fitPanels(intent, { width: groupWidth, kept, right: rightBounds });
+    const apply = (): void => {
+      if (sameWidths(readWidths(group.getLayout(), groupWidth), widths)) return;
+      group.setLayout(toGroupLayout(widths, groupWidth));
+    };
+    apply();
+    queueMicrotask(apply);
+  }, [
+    groupRef,
+    sidebar,
+    wanted.width,
+    wanted.folded,
+    kept,
+    groupWidth,
+    rightBounds,
+    reading,
+  ]);
+
+  const writeReadingWidth = (width: number | undefined): void => {
+    void navigate({
+      to: ".",
+      search: (previous) => ({ ...previous, dw: width }),
+      replace: true,
+      resetScroll: false,
+    });
+  };
+
+  const measuredGroupWidth = (): number => {
+    const shown = groupElementRef.current?.getBoundingClientRect().width ?? 0;
+    return shown > 0 ? shown : groupWidth;
+  };
+
+  const onLayoutChange = (layout: Layout): void => {
+    const shown = readWidths(layout, measuredGroupWidth());
+    setSidebarWidth(Math.round(shown.sidebar));
+  };
+
+  const onLayoutChanged = (layout: Layout, meta: LayoutChangedMeta): void => {
+    const width = measuredGroupWidth();
+    const shown = readWidths(layout, width);
+    setSidebarWidth(Math.round(shown.sidebar));
+    const next = foldedSides(shown);
+    setFolded((previous) =>
+      previous.sidebar === next.sidebar && previous.right === next.right
+        ? previous
+        : next,
+    );
+    const side = grabbedSide.current;
+    if (!meta.isUserInteraction || side === null) return;
+    if (next[side]) {
+      actions.fold(side);
+    } else if (side === "right" && reading) {
+      const fitted = fitReading(
+        { sidebar, right: { width: shown.right, folded: false } },
+        { width, right: READING_BOUNDS },
+      ).right;
+      const resized = Math.round(fitted > 0 ? fitted : shown.right);
+      actions.readingResized(resized);
+      writeReadingWidth(resized);
+    } else {
+      actions.resized(side, shown[side]);
+    }
+  };
+
+  return {
+    groupRef,
+    groupElementRef,
+    initialWidths,
+    bounds: { sidebar: PANEL_BOUNDS.sidebar, right: rightBounds },
+    folded,
+    sidebarWidth,
+    onLayoutChange,
+    onLayoutChanged,
+    grabbed: (side) => {
+      grabbedSide.current = side;
+    },
+    reset: (side) => {
+      if (side === "right" && reading) {
+        actions.readingReset();
+        writeReadingWidth(undefined);
+      } else {
+        actions.reset(side);
+      }
+    },
+  };
+}

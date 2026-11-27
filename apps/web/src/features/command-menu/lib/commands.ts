@@ -1,0 +1,322 @@
+import type { Task } from "@repo/sdk";
+import type { ShortcutId } from "@repo/sdk/electron-bridge";
+import { type QueryClient, QueryObserver } from "@tanstack/react-query";
+import { type LucideIcon, Plus, SquarePen } from "lucide-react";
+
+import {
+  archivedSource,
+  fixedSource,
+  type MenuContext,
+  type MenuEffects,
+  type MenuItem,
+  pagesSource,
+  recentSource,
+  type RunOutcome,
+  type Source,
+  sessionsSource,
+  shortcutEnd,
+  taskOnScreen,
+  tasksSource,
+} from "~/features/command-menu/lib/sources";
+import type { CopyChoice } from "~/hooks/use-document-copy";
+import { taskListQuery } from "~/lib/host-queries";
+import { type Candidate, type Hit, prepare, search } from "~/lib/match";
+import type { OpenInMenu } from "~/lib/open-in-menu";
+import { rowActionIcon } from "~/lib/row-action-icons";
+import {
+  type RowAction,
+  type RowContext,
+  rowActions,
+  rowContextOf,
+  type RowTarget,
+} from "~/lib/row-actions";
+import { whenIdle } from "~/lib/when-idle";
+
+export type MenuGroup = {
+  key: string;
+  heading: string;
+  items: readonly MenuItem[];
+};
+
+type CreateRow = {
+  id: string;
+  title: string;
+  context: string | null;
+  icon: LucideIcon;
+  shortcut: ShortcutId | null;
+  open: (effects: MenuEffects) => Promise<RunOutcome>;
+};
+
+type ActionRow = {
+  target: RowTarget;
+  action: RowAction;
+  openIn: OpenInMenu | null;
+};
+
+type MenuLists = Pick<MenuContext, "tasks" | "archived">;
+
+type Listing = {
+  group: (query: string, context: MenuContext) => Omit<MenuGroup, "key">;
+  prepare: (context: MenuContext, more: () => boolean) => boolean;
+};
+
+const SLICE_MS = 8;
+
+const AGENT_MISSING = "Needs Claude Code";
+
+const NEW_TASK: CreateRow = {
+  id: "create:task",
+  title: "New task",
+  context: null,
+  icon: SquarePen,
+  shortcut: "new-task",
+  open: ({ go }) => go({ to: "/new-task" }),
+};
+
+const RESTING_ROW_CONTEXT: RowContext = rowContextOf(
+  { surface: "command-menu", shownSessionId: null, openIn: null },
+  null,
+);
+
+const NO_CHOICES: readonly CopyChoice[] = [];
+
+const createRowsByTask = new WeakMap<Task, readonly CreateRow[]>();
+
+const LISTINGS: readonly Listing[] = [
+  listingOf(recentSource),
+  listingOf(tasksSource),
+  listingOf(sessionsSource),
+  listingOf(archivedSource),
+  listingOf(() => pagesSource),
+  listingOf(createSource),
+  listingOf(actionsSource),
+  listingOf(documentSource),
+];
+
+export function menuGroups(
+  query: string,
+  context: MenuContext,
+): readonly MenuGroup[] {
+  return LISTINGS.map((listing, index) => ({
+    key: String(index),
+    ...listing.group(query, context),
+  })).filter((group) => group.items.length > 0);
+}
+
+export function prepareWhenIdle(
+  { tasks, archived }: MenuLists,
+  onPrepared: () => void,
+): () => void {
+  const context: MenuContext = {
+    tasks,
+    archived,
+    onScreen: null,
+    recent: [],
+    rowContext: RESTING_ROW_CONTEXT,
+    shownDocument: null,
+  };
+  const pending = { cancel: () => {} };
+  const slice = () => {
+    const end = performance.now() + SLICE_MS;
+    const more = () => performance.now() < end;
+    if (LISTINGS.every((listing) => listing.prepare(context, more))) {
+      onPrepared();
+    } else {
+      pending.cancel = whenIdle(slice);
+    }
+  };
+  pending.cancel = whenIdle(slice);
+  return () => {
+    pending.cancel();
+  };
+}
+
+export function keepMenuPrepared(queryClient: QueryClient): () => void {
+  const observer = new QueryObserver(queryClient, {
+    ...taskListQuery(),
+    enabled: false,
+  });
+  const preparing: { tasks: readonly Task[] | undefined; stop: () => void } = {
+    tasks: undefined,
+    stop: () => {},
+  };
+  const prepareList = (tasks: readonly Task[] | undefined) => {
+    if (tasks === undefined || tasks === preparing.tasks) {
+      return;
+    }
+    preparing.stop();
+    preparing.tasks = tasks;
+    preparing.stop = prepareWhenIdle(
+      { tasks, archived: null },
+      () => undefined,
+    );
+  };
+  prepareList(observer.getCurrentResult().data?.tasks);
+  const unsubscribe = observer.subscribe((result) => {
+    prepareList(result.data?.tasks);
+  });
+  return () => {
+    unsubscribe();
+    preparing.stop();
+  };
+}
+
+function listingOf<Row extends object>(
+  sourceOf: (context: MenuContext) => Source<Row>,
+): Listing {
+  return {
+    group: (query, context) => {
+      const source = sourceOf(context);
+      return {
+        heading: source.heading,
+        items: hitsOf(source, query).map((hit) => source.present(hit)),
+      };
+    },
+    prepare: (context, more) => prepare(sourceOf(context), more),
+  };
+}
+
+function hitsOf<Row extends object>(
+  source: Source<Row>,
+  query: string,
+): readonly Hit<Row>[] {
+  if (query.trim() === "") {
+    return source.resting.map((row) => ({
+      row,
+      nameMarks: [],
+      contextMarks: [],
+    }));
+  }
+  return search(source, query).hits;
+}
+
+function createRowsOf(task: Task | null): readonly CreateRow[] {
+  if (task === null) {
+    return [NEW_TASK];
+  }
+  const known = createRowsByTask.get(task);
+  if (known !== undefined) {
+    return known;
+  }
+  const rows: readonly CreateRow[] = [
+    NEW_TASK,
+    {
+      id: "create:session",
+      title: "New session",
+      context: `in ${task.title}`,
+      icon: Plus,
+      shortcut: null,
+      open: ({ go }) =>
+        go({
+          to: "/tasks/$taskId/new-session",
+          params: { taskId: task.id },
+        }),
+    },
+  ];
+  createRowsByTask.set(task, rows);
+  return rows;
+}
+
+function createCandidate(row: CreateRow): Candidate {
+  return { name: row.title, context: null };
+}
+
+function actionCandidate(row: ActionRow): Candidate {
+  return { name: row.action.label, context: null };
+}
+
+function createSource(context: MenuContext): Source<CreateRow> {
+  const blocked = context.rowContext.agentLaunchBlock !== null;
+  return fixedSource({
+    heading: "Create",
+    rows: createRowsOf(taskOnScreen(context)),
+    candidate: createCandidate,
+    present: ({ row, nameMarks }) => ({
+      id: row.id,
+      icon: row.icon,
+      name: { text: row.title, marks: nameMarks },
+      context: row.context === null ? null : { text: row.context, marks: [] },
+      end: blocked
+        ? { kind: "note", text: AGENT_MISSING }
+        : shortcutEnd(row.shortcut),
+      disabled: blocked,
+      faded: false,
+      run: row.open,
+    }),
+  });
+}
+
+function isListed(action: RowAction, context: RowContext): boolean {
+  if (action.id === "mark-unread") {
+    return context.shownSessionId !== null;
+  }
+  return !action.disabled;
+}
+
+function actionRowsOf(task: Task | null, context: RowContext): ActionRow[] {
+  if (task === null) {
+    return [];
+  }
+  const target: RowTarget = { kind: "task", task };
+  return rowActions(target, context)
+    .filter((action) => isListed(action, context))
+    .map((action) => ({ target, action, openIn: context.openIn }));
+}
+
+function presentAction({ row, nameMarks }: Hit<ActionRow>): MenuItem {
+  const { target, action, openIn } = row;
+  return {
+    id: `action:${action.id}`,
+    icon: rowActionIcon(action, openIn),
+    name: { text: action.label, marks: nameMarks },
+    context: action.detail === null ? null : { text: action.detail, marks: [] },
+    end: shortcutEnd(action.shortcut),
+    disabled: action.disabled,
+    faded: false,
+    run: ({ runRowAction }) => {
+      const ran = runRowAction(target, action.id);
+      return ran.kind === "renamed" ? ran.renamed : Promise.resolve("stayed");
+    },
+  };
+}
+
+function actionsSource(context: MenuContext): Source<ActionRow> {
+  const task = taskOnScreen(context);
+  return fixedSource({
+    heading: task?.title ?? "",
+    rows: actionRowsOf(task, context.rowContext),
+    candidate: actionCandidate,
+    present: presentAction,
+  });
+}
+
+function documentCandidate(choice: CopyChoice): Candidate {
+  return { name: choice.label, context: null };
+}
+
+function presentCopyChoice({ row, nameMarks }: Hit<CopyChoice>): MenuItem {
+  const { disabledReason } = row;
+  return {
+    id: `document:copy-${row.kind}`,
+    icon: row.icon,
+    name: { text: row.label, marks: nameMarks },
+    context:
+      disabledReason === null ? null : { text: disabledReason.text, marks: [] },
+    end: null,
+    disabled: disabledReason !== null,
+    faded: false,
+    run: async () => {
+      await row.copy();
+      return "stayed";
+    },
+  };
+}
+
+function documentSource({ shownDocument }: MenuContext): Source<CopyChoice> {
+  return fixedSource({
+    heading: shownDocument?.name ?? "",
+    rows: shownDocument?.choices ?? NO_CHOICES,
+    candidate: documentCandidate,
+    present: presentCopyChoice,
+  });
+}

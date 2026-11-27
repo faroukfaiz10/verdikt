@@ -1,0 +1,335 @@
+import type { Session, Task } from "@repo/sdk";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import type * as Component from "~/features/sidebar/components/task-row";
+import { toTreeRows } from "~/features/sidebar/lib/tree-rows";
+import type * as SessionStatuses from "~/hooks/use-session-statuses";
+
+let TaskRow: typeof Component.TaskRow;
+let hooks: typeof SessionStatuses;
+
+beforeEach(async () => {
+  vi.resetModules();
+  ({ TaskRow } = await import("~/features/sidebar/components/task-row"));
+  hooks = await import("~/hooks/use-session-statuses");
+});
+
+const TASK_ID = "0190a4c0-0000-7000-8000-0000000000aa";
+const SESSION_ID = "0190a4c0-0000-7000-9000-0000000000aa";
+
+type Renaming = {
+  renaming: boolean;
+  onRename: (title: string) => void;
+  onRenameEnd: () => void;
+};
+
+const NOT_RENAMING: Renaming = {
+  renaming: false,
+  onRename: () => undefined,
+  onRenameEnd: () => undefined,
+};
+
+function session(status: Session["status"]): Session {
+  return {
+    id: SESSION_ID,
+    title: "Write the tests",
+    status,
+    markedUnread: false,
+    state: "on",
+    lastActiveAt: "2026-11-16T10:00:00.000Z",
+    conversationMissing: false,
+  };
+}
+
+function renderRow(
+  worktree: Task["worktree"],
+  {
+    state = "on",
+    sessions = [],
+    renaming = NOT_RENAMING,
+    sharedFrom,
+  }: Pick<Partial<Task>, "state" | "sessions"> & {
+    renaming?: Renaming;
+    sharedFrom?: string;
+  } = {},
+): void {
+  const [, row] = toTreeRows(
+    [
+      {
+        id: TASK_ID,
+        title: "Fix the login",
+        pinned: false,
+        sessions,
+        repoName: "platform",
+        branch: null,
+        worktree,
+        state,
+      },
+    ],
+    {
+      expanded: new Set(),
+      sharedFrom: new Map(
+        sharedFrom === undefined
+          ? []
+          : [[TASK_ID, { memberTaskId: "c1", memberName: sharedFrom }]],
+      ),
+    },
+  );
+  if (row?.kind !== "task") throw new Error("no task row");
+  const rootRoute = createRootRoute({
+    component: () => (
+      <div role="tree">
+        <TaskRow
+          row={row}
+          selected={false}
+          dragging={false}
+          drop={null}
+          menu={false}
+          renaming={renaming.renaming}
+          onRename={renaming.onRename}
+          onRenameEnd={renaming.onRenameEnd}
+        />
+      </div>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(<RouterProvider router={router} />);
+}
+
+it("marks a task whose worktree failed like one that needs you, and says why in its name", async () => {
+  renderRow({ status: "failed", path: null, failure: "base-missing" });
+
+  const row = await screen.findByRole("treeitem", {
+    name: "Fix the login, worktree failed",
+  });
+  expect(row).toHaveAttribute("data-needs-you", "true");
+  expect(screen.getByRole("img", { name: "Needs you" })).toHaveAttribute(
+    "title",
+    "The worktree of this task could not be created",
+  );
+});
+
+it("names a task whose worktree is being created by its title alone, with no mark", async () => {
+  renderRow({ status: "creating", path: null, failure: null });
+
+  expect(
+    await screen.findByRole("treeitem", { name: "Fix the login" }),
+  ).not.toHaveAttribute("data-needs-you");
+  expect(
+    screen.queryByRole("img", { name: "Needs you" }),
+  ).not.toBeInTheDocument();
+});
+
+it("links its title to the task's view, out of the tab order and not draggable, while the row drags", async () => {
+  renderRow({ status: "creating", path: null, failure: null });
+
+  const row = await screen.findByRole("treeitem", { name: "Fix the login" });
+  const link = within(row).getByRole("link", { name: "Fix the login" });
+  expect(link).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+  expect(link).toHaveAttribute("tabindex", "-1");
+  expect(link).toHaveAttribute("draggable", "false");
+  expect(row).toHaveAttribute("draggable", "true");
+  expect(link).toHaveTextContent(/^Fix the login$/);
+});
+
+it("names a task that is off as such, and marks its row off", async () => {
+  renderRow({ status: "ready", path: "/w", failure: null }, { state: "off" });
+
+  const row = await screen.findByRole("treeitem", {
+    name: "Fix the login, off",
+  });
+  expect(row).toHaveAttribute("data-off", "true");
+  expect(row).toHaveAttribute("data-dim", "true");
+  expect(within(row).getByRole("link")).toHaveTextContent(/^Fix the login$/);
+  expect(within(row).getByText("off")).toHaveAttribute("aria-hidden", "true");
+  expect(row).toHaveTextContent(/^Fix the login off$/u);
+  expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("does not mark a task that is on as off", async () => {
+  renderRow({ status: "ready", path: "/w", failure: null });
+
+  const row = await screen.findByRole("treeitem", { name: "Fix the login" });
+  expect(row).not.toHaveAttribute("data-off");
+  expect(row).not.toHaveAttribute("data-dim");
+  expect(within(row).queryByText("off")).not.toBeInTheDocument();
+});
+
+it("marks a task started from a member's documents with that member's initial, after its title and before off", async () => {
+  renderRow(
+    { status: "ready", path: "/w", failure: null },
+    { state: "off", sharedFrom: "Léa Moreau" },
+  );
+
+  const row = await screen.findByRole("treeitem", {
+    name: "Fix the login, off",
+  });
+  const initial = within(row).getByRole("img", {
+    name: "From Léa Moreau's documents, read only",
+  });
+  expect(initial).toHaveAttribute(
+    "title",
+    "From Léa Moreau's documents, read only",
+  );
+  expect(initial).toHaveTextContent(/^L$/u);
+  expect(row).toHaveTextContent(/^Fix the loginL off$/u);
+});
+
+it("marks no task that was not started from a member's documents", async () => {
+  renderRow({ status: "ready", path: "/w", failure: null });
+
+  const row = await screen.findByRole("treeitem", { name: "Fix the login" });
+  expect(
+    within(row).queryByRole("img", { name: /documents, read only/u }),
+  ).not.toBeInTheDocument();
+});
+
+it("names a task whose worktree failed by its failure, even when it is off", async () => {
+  renderRow(
+    { status: "failed", path: null, failure: "base-missing" },
+    { state: "off" },
+  );
+
+  expect(
+    await screen.findByRole("treeitem", {
+      name: "Fix the login, worktree failed",
+    }),
+  ).toHaveAttribute("data-off", "true");
+});
+
+it("marks a task whose session needs you, from the listed status until the stream says otherwise", async () => {
+  renderRow(
+    { status: "ready", path: "/w", failure: null },
+    { sessions: [session("unread")] },
+  );
+  const store = renderHook(() => hooks.useSessionStatusActions()).result
+    .current;
+
+  const row = await screen.findByRole("treeitem", { name: "Fix the login" });
+  expect(row).toHaveAttribute("data-needs-you", "true");
+  expect(screen.getByRole("img", { name: "Needs you" })).toHaveAttribute(
+    "title",
+    "A session of this task needs you",
+  );
+
+  act(() => {
+    store.apply([
+      { sessionId: SESSION_ID, status: "working", markedUnread: false },
+    ]);
+  });
+  expect(row).not.toHaveAttribute("data-needs-you");
+  expect(
+    screen.queryByRole("img", { name: "Needs you" }),
+  ).not.toBeInTheDocument();
+
+  for (const status of ["needs-input", "failed", "unread"] as const) {
+    act(() => {
+      store.apply([{ sessionId: SESSION_ID, status, markedUnread: false }]);
+    });
+    expect(row).toHaveAttribute("data-needs-you", "true");
+  }
+});
+
+function mark(): HTMLElement {
+  return screen.getByRole("img", { name: "Needs you" });
+}
+
+it("turns the mark of a task red, and says a session failed, when a session of the task failed", async () => {
+  renderRow(
+    { status: "ready", path: "/w", failure: null },
+    { sessions: [session("needs-input")] },
+  );
+  const store = renderHook(() => hooks.useSessionStatusActions()).result
+    .current;
+  await screen.findByRole("treeitem", { name: "Fix the login" });
+  expect(mark()).not.toHaveAttribute("data-failed");
+  expect(mark()).toHaveClass("text-foreground");
+
+  act(() => {
+    store.apply([
+      { sessionId: SESSION_ID, status: "failed", markedUnread: false },
+    ]);
+  });
+
+  const failed = screen.getByRole("img", { name: "Session failed" });
+  expect(failed).toHaveAttribute("data-failed", "true");
+  expect(failed).toHaveClass("text-destructive");
+  expect(failed).not.toHaveClass("text-foreground");
+  expect(failed).toHaveAttribute("title", "A session of this task failed");
+  expect(
+    screen.queryByRole("img", { name: "Needs you" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps the mark of a task whose worktree failed in ink", async () => {
+  renderRow({ status: "failed", path: null, failure: "base-missing" });
+
+  await screen.findByRole("treeitem", {
+    name: "Fix the login, worktree failed",
+  });
+  expect(screen.getByRole("img", { name: "Needs you" })).not.toHaveAttribute(
+    "data-failed",
+  );
+});
+
+function renameSpies(): Renaming & {
+  onRename: ReturnType<typeof vi.fn<(title: string) => void>>;
+  onRenameEnd: ReturnType<typeof vi.fn<() => void>>;
+} {
+  return {
+    renaming: true,
+    onRename: vi.fn<(title: string) => void>(),
+    onRenameEnd: vi.fn<() => void>(),
+  };
+}
+
+it("opens a focused title field in place of its link while it is renamed, and does not drag", async () => {
+  renderRow(null, { renaming: renameSpies() });
+
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+  expect(field).toHaveValue("Fix the login");
+  expect(field).toHaveFocus();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  expect(screen.getByRole("treeitem")).toHaveAttribute("draggable", "false");
+});
+
+it("renames the task on Enter", async () => {
+  const renaming = renameSpies();
+  renderRow(null, { renaming });
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+
+  fireEvent.change(field, { target: { value: "Fix the signup" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect(renaming.onRename).toHaveBeenCalledWith("Fix the signup");
+  expect(renaming.onRenameEnd).toHaveBeenCalledOnce();
+});
+
+it("keeps the old title on Escape", async () => {
+  const renaming = renameSpies();
+  renderRow(null, { renaming });
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+
+  fireEvent.change(field, { target: { value: "Fix the signup" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+
+  expect(renaming.onRename).not.toHaveBeenCalled();
+  expect(renaming.onRenameEnd).toHaveBeenCalledOnce();
+});

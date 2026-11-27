@@ -1,0 +1,9 @@
+@reference "../../../index.css";
+@source "./";
+@source "../../../components/ui/command.tsx";
+
+@layer utilities {
+  @scope (body) to (:scope > :not([data-slot="command-menu"])) {
+    @tailwind utilities source(none);
+  }
+}

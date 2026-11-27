@@ -1,0 +1,172 @@
+import { TASK_TITLE_LENGTH } from "@repo/sdk/task-title";
+import { Link } from "@tanstack/react-router";
+import { ChevronRight, GripVertical } from "lucide-react";
+
+import { MemberAvatar } from "~/components/member-avatar";
+import { StatusDot } from "~/components/status-glyph";
+import { Input } from "~/components/ui/input";
+import type { DropLine, TreeRow } from "~/features/sidebar/lib/tree-rows";
+import { useRenameField } from "~/hooks/use-rename-field";
+import {
+  useSessionsFailed,
+  useSessionsNeedYou,
+} from "~/hooks/use-session-statuses";
+import { MESSAGES } from "~/lib/messages";
+import { SESSION_STATUS_LOOK } from "~/lib/session-status";
+
+type TaskRowProps = {
+  row: Extract<TreeRow, { kind: "task" }>;
+  selected: boolean;
+  dragging: boolean;
+  drop: DropLine["edge"] | null;
+  menu: boolean;
+  renaming: boolean;
+  onRename: (title: string) => void;
+  onRenameEnd: () => void;
+};
+
+function stopPropagation(event: React.SyntheticEvent): void {
+  event.stopPropagation();
+}
+
+function markTitleOf(row: TaskRowProps["row"], sessionFailed: boolean): string {
+  if (row.worktreeFailed) {
+    return MESSAGES["TASK.WORKTREE_FAILED"].text;
+  }
+  return sessionFailed
+    ? MESSAGES["TASK.SESSION_FAILED"].text
+    : "A session of this task needs you";
+}
+
+function nameOf(row: TaskRowProps["row"]): string {
+  if (row.worktreeFailed) {
+    return MESSAGES["TASK.WORKTREE_FAILED_NAME"].text.replace(
+      "{title}",
+      () => row.task.title,
+    );
+  }
+  return row.off
+    ? MESSAGES["TASK.OFF_NAME"].text.replace("{title}", () => row.task.title)
+    : row.task.title;
+}
+
+function SharedFromMark({ memberName }: { memberName: string }) {
+  const name = `From ${memberName}'s documents, read only`;
+  return (
+    <span
+      role="img"
+      aria-label={name}
+      title={name}
+      className="relative z-10 shrink-0 group-data-dim/row:opacity-65"
+    >
+      <MemberAvatar name={memberName} size="xs" />
+    </span>
+  );
+}
+
+export function TaskRow({
+  row,
+  selected,
+  dragging,
+  drop,
+  menu,
+  renaming,
+  onRename,
+  onRenameEnd,
+}: TaskRowProps) {
+  const { ref, onBlur, onKeyDown } = useRenameField({
+    renaming,
+    onRename,
+    onClose: onRenameEnd,
+  });
+  const sessionsNeedYou = useSessionsNeedYou(row.task.sessions);
+  const sessionFailed = useSessionsFailed(row.task.sessions);
+  const needsYou = row.worktreeFailed || sessionsNeedYou;
+  return (
+    <div
+      id={`row-${row.key}`}
+      data-row-key={row.key}
+      role="treeitem"
+      aria-level={1}
+      aria-setsize={row.setSize}
+      aria-posinset={row.posInSet}
+      aria-expanded={row.expanded}
+      aria-selected={selected}
+      aria-label={nameOf(row)}
+      draggable={!renaming}
+      data-dragging={dragging || undefined}
+      data-drop-before={drop === "top" || undefined}
+      data-drop-after={drop === "bottom" || undefined}
+      data-needs-you={needsYou || undefined}
+      data-off={row.off || undefined}
+      data-dim={row.off || undefined}
+      data-menu={menu || undefined}
+      className="group/row relative flex h-full cursor-pointer items-center gap-1 rounded-md pr-1.5 pl-3 text-item select-none hover:bg-sidebar-accent/60 data-menu:bg-sidebar-accent/60 aria-selected:bg-sidebar-accent aria-selected:text-sidebar-accent-foreground data-dragging:opacity-40 data-drop-after:after:absolute data-drop-after:after:inset-x-1 data-drop-after:after:-bottom-px data-drop-after:after:h-0.5 data-drop-after:after:rounded-full data-drop-after:after:bg-ring data-drop-before:before:absolute data-drop-before:before:inset-x-1 data-drop-before:before:-top-px data-drop-before:before:h-0.5 data-drop-before:before:rounded-full data-drop-before:before:bg-ring"
+    >
+      <span
+        aria-hidden="true"
+        className="absolute top-1/2 left-0 flex h-4 w-3 -translate-y-1/2 cursor-grab items-center justify-center text-muted-foreground/60 opacity-0 transition-opacity duration-100 group-hover/row:opacity-100"
+      >
+        <GripVertical className="size-3" />
+      </span>
+      <span
+        data-chevron
+        aria-hidden="true"
+        className="relative z-10 flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground group-data-dim/row:opacity-65 hover:text-foreground"
+      >
+        <ChevronRight className="size-3.5 transition-transform duration-100 group-aria-expanded/row:rotate-90" />
+      </span>
+      {renaming ? (
+        <Input
+          ref={ref}
+          variant="row"
+          aria-label="Task title"
+          defaultValue={row.task.title}
+          maxLength={TASK_TITLE_LENGTH}
+          onBlur={onBlur}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            onKeyDown(event);
+          }}
+          onClick={stopPropagation}
+          onDoubleClick={stopPropagation}
+        />
+      ) : (
+        <Link
+          to="/tasks/$taskId"
+          params={{ taskId: row.task.id }}
+          tabIndex={-1}
+          draggable={false}
+          className="min-w-0 flex-1 cursor-pointer truncate pl-0.5 outline-none group-data-dim/row:opacity-65 group-data-needs-you/row:font-semibold group-data-needs-you/row:text-foreground after:absolute after:inset-0"
+        >
+          {row.task.title}
+        </Link>
+      )}
+      {row.sharedFrom !== null && (
+        <SharedFromMark memberName={row.sharedFrom.memberName} />
+      )}
+      {row.off && (
+        <span
+          aria-hidden="true"
+          className="shrink-0 rounded-sm border px-1.5 text-label text-muted-foreground"
+        >
+          {" off"}
+        </span>
+      )}
+      {needsYou && (
+        <StatusDot
+          role="img"
+          aria-label={
+            sessionFailed
+              ? MESSAGES["TASK.SESSION_FAILED_NAME"].text
+              : "Needs you"
+          }
+          title={markTitleOf(row, sessionFailed)}
+          data-failed={sessionFailed || undefined}
+          tone={sessionFailed ? SESSION_STATUS_LOOK.failed.role : "strong"}
+          className="relative z-10 mr-1"
+        />
+      )}
+    </div>
+  );
+}

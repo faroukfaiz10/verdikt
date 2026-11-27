@@ -1,0 +1,96 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { expect, it, vi } from "vitest";
+
+import { Button } from "~/components/ui/button";
+import { DisconnectDialog } from "~/features/settings/components/disconnect-dialog";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+function Screen({ busy, onConfirm }: { busy: boolean; onConfirm: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        Disconnect
+      </Button>
+      {open && (
+        <DisconnectDialog
+          organisation="Northwind"
+          busy={busy}
+          onCancel={() => {
+            setOpen(false);
+          }}
+          onConfirm={onConfirm}
+        />
+      )}
+    </>
+  );
+}
+
+function openDialog(busy = false) {
+  const onConfirm = vi.fn<() => void>();
+  render(<Screen busy={busy} onConfirm={onConfirm} />);
+  const opener = screen.getByRole("button", { name: "Disconnect" });
+  opener.focus();
+  fireEvent.click(opener);
+  return { onConfirm, opener, dialog: screen.getByRole("dialog") };
+}
+
+it("asks to disconnect from the organization and says what stays, what hides and what stops", async () => {
+  const { dialog } = openDialog();
+
+  expect(
+    screen.getByRole("heading", { name: "Disconnect from Northwind?" }),
+  ).toBeInTheDocument();
+  expect(dialog).toHaveTextContent(
+    "Verdikt goes back to solo mode on this Mac.",
+  );
+  expect(
+    screen.getAllByRole("listitem").map((item) => item.textContent),
+  ).toEqual([
+    "Your tasks, documents and comments stay on this Mac, and you keep working.",
+    "Board, Copy link and your colleagues' tasks are hidden until you connect again.",
+    "Nothing new goes to the server. What is already there stays visible to the organization.",
+  ]);
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+});
+
+it("disconnects on its button and on ⌘↵", () => {
+  const { onConfirm, dialog } = openDialog();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Disconnect/u }));
+  fireEvent.keyDown(dialog, { key: "Enter", metaKey: true });
+
+  expect(onConfirm).toHaveBeenCalledTimes(2);
+});
+
+it("closes on Cancel and gives the focus back to what opened it", async () => {
+  const { onConfirm, opener } = openDialog();
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  expect(opener).toHaveFocus();
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
+it("holds both buttons, ⌘↵ and Escape while it disconnects", () => {
+  const { onConfirm, dialog } = openDialog(true);
+
+  fireEvent.keyDown(dialog, { key: "Enter", metaKey: true });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Disconnect/u })).toBeDisabled();
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(onConfirm).not.toHaveBeenCalled();
+});

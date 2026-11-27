@@ -18,6 +18,9 @@ const SCANNED = /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/;
 const SKIPPED_DIRS = new Set(["node_modules", "dist"]);
 const MOCK_METHODS = new Set(["mock", "doMock", "importActual", "importMock"]);
 const OPT_OUT = /^\/[/*]\s*single-consumer-lib-disable\b/;
+const SECOND_CONSUMER_ARRIVES_WITH_E2E = new Set([
+  "apps/web/src/lib/first-launch-mark.ts",
+]);
 
 function readProject(projectPath: string): ts.ParsedCommandLine {
   const absolute = resolve(projectPath);
@@ -155,6 +158,8 @@ export function singleConsumerLibs(projectPath: string): Violation[] {
     const [consumer = ""] = users;
     const text = readFileSync(file, "utf8");
     if (optsOut(text)) continue;
+    if (SECOND_CONSUMER_ARRIVES_WITH_E2E.has(relative(process.cwd(), file)))
+      continue;
     if (
       lineCount(text) + lineCount(readFileSync(consumer, "utf8")) >
       MAX_MERGED_LINES

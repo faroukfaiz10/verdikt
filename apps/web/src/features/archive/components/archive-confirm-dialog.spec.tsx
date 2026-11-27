@@ -1,0 +1,224 @@
+import type { Task, Uncommitted } from "@repo/sdk";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { useState } from "react";
+import { expect, it, vi } from "vitest";
+
+import { Button } from "~/components/ui/button";
+import { ArchiveConfirmDialog } from "~/features/archive/components/archive-confirm-dialog";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+const TASK: Task = {
+  id: "0190a4c0-0000-7000-8000-000000000001",
+  title: "Rate limiting on the public API",
+  pinned: false,
+  sessions: [],
+  repoName: "platform",
+  branch: "verdikt/rate-limiting",
+  worktree: { status: "ready", path: "/repo/.verdikt/t1", failure: null },
+  state: "on",
+};
+
+type Shown = {
+  task?: Task;
+  documents?: number | null;
+  uncommitted?: Uncommitted | undefined;
+};
+
+function Screen({ shown, onConfirm }: { shown: Shown; onConfirm: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        More
+      </Button>
+      {open && (
+        <ArchiveConfirmDialog
+          task={shown.task ?? TASK}
+          documents={shown.documents ?? null}
+          uncommitted={shown.uncommitted}
+          onClose={() => {
+            setOpen(false);
+          }}
+          onConfirm={onConfirm}
+        />
+      )}
+    </>
+  );
+}
+
+function openDialog(shown: Shown = {}) {
+  const onConfirm = vi.fn<() => void>();
+  render(<Screen shown={shown} onConfirm={onConfirm} />);
+  const opener = screen.getByRole("button", { name: "More" });
+  opener.focus();
+  fireEvent.click(opener);
+  return { onConfirm, opener, dialog: screen.getByRole("dialog") };
+}
+
+it("asks to archive the task by its title, says what happens and that the branch is kept", async () => {
+  const { dialog } = openDialog({
+    documents: 4,
+    uncommitted: { kind: "listed", files: [], total: 0 },
+  });
+
+  expect(
+    screen.getByRole("heading", {
+      name: "Archive task “Rate limiting on the public API”?",
+    }),
+  ).toBeInTheDocument();
+  expect(dialog).toHaveTextContent(
+    "Runs teardown, keeps a copy of its 4 documents and deletes the worktree. The branch verdikt/rate-limiting is kept.",
+  );
+  expect(within(dialog).getByText("verdikt/rate-limiting")).toHaveClass(
+    "font-mono",
+    "text-foreground",
+  );
+  expect(dialog).not.toHaveTextContent("Restore it from Archived");
+  expect(dialog).not.toHaveTextContent("uncommitted");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+  const archive = screen.getByRole("button", { name: /^Archive/ });
+  expect(archive).toHaveAttribute("data-variant", "destructive");
+  expect(archive).toBeEnabled();
+  expect(within(archive).getByText("⌘")).toHaveAttribute(
+    "data-tone",
+    "on-destructive",
+  );
+});
+
+it("says one document in the singular", () => {
+  openDialog({ documents: 1 });
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "keeps a copy of its 1 document and",
+  );
+});
+
+it("leaves the number of documents and of uncommitted files out while they are unknown, and keeps Archive active while git is read", () => {
+  const { dialog } = openDialog({ documents: null, uncommitted: undefined });
+
+  expect(dialog).toHaveTextContent(
+    "Runs teardown, keeps a copy of its documents and deletes the worktree. The branch verdikt/rate-limiting is kept.",
+  );
+  expect(dialog).not.toHaveTextContent("uncommitted");
+  expect(dialog).not.toHaveAttribute("aria-busy");
+  expect(screen.getByRole("button", { name: /^Archive/ })).toBeEnabled();
+});
+
+it("says nothing of a branch when the task has none", () => {
+  const { dialog } = openDialog({ task: { ...TASK, branch: null } });
+
+  expect(screen.getByRole("paragraph")).toHaveTextContent(
+    /^Runs teardown, keeps a copy of its documents and deletes the worktree\.$/,
+  );
+  expect(dialog).not.toHaveTextContent("is kept");
+});
+
+it.each([
+  [2_310, "2,310 uncommitted files will be lost."],
+  [1, "1 uncommitted file will be lost."],
+])(
+  "ends the description with how many uncommitted files will be lost (%i)",
+  (total, sentence) => {
+    openDialog({
+      uncommitted: {
+        kind: "listed",
+        files: [
+          { path: "package.json", status: "modified", added: 1, removed: 1 },
+        ],
+        total,
+      },
+    });
+
+    const description = screen.getByRole("paragraph");
+    expect(description).toHaveTextContent(
+      `The branch verdikt/rate-limiting is kept. ${sentence}`,
+    );
+    expect(within(description).getByText(sentence)).toHaveClass(
+      "text-destructive",
+    );
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(description).not.toHaveTextContent("package.json");
+  },
+);
+
+it.each<[string, Uncommitted]>([
+  ["everything is committed", { kind: "listed", files: [], total: 0 }],
+  ["the task has no worktree", { kind: "none" }],
+])("says nothing of uncommitted files when %s", (_case, uncommitted) => {
+  const { dialog } = openDialog({ uncommitted });
+
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/is kept\.$/);
+  expect(dialog).not.toHaveTextContent(/uncommitted|nothing is lost/i);
+});
+
+it("warns, at the end of the description, when the uncommitted files could not be listed", () => {
+  openDialog({ uncommitted: { kind: "unknown" } });
+
+  const warning =
+    "Uncommitted files could not be listed: anything uncommitted will be lost.";
+  const description = screen.getByRole("paragraph");
+  expect(description).toHaveTextContent(`is kept. ${warning}`);
+  expect(within(description).getByText(warning)).toHaveClass(
+    "text-destructive",
+  );
+});
+
+it.each([
+  [
+    "Cancel",
+    () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    },
+  ],
+  [
+    "Escape",
+    () => {
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    },
+  ],
+])("does nothing on %s and gives the focus back", async (_way, leave) => {
+  const { onConfirm, opener } = openDialog();
+
+  leave();
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  await waitFor(() => {
+    expect(opener).toHaveFocus();
+  });
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    "a click",
+    () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Archive/ }));
+    },
+  ],
+  [
+    "⌘↵",
+    () => {
+      fireEvent.keyDown(window, { key: "Enter", code: "Enter", metaKey: true });
+    },
+  ],
+])("confirms on %s", (_way, confirm) => {
+  const { onConfirm } = openDialog();
+
+  confirm();
+
+  expect(onConfirm).toHaveBeenCalledOnce();
+});

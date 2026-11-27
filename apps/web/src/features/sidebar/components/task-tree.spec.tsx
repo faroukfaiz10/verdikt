@@ -1,0 +1,638 @@
+import type { RenameTaskInput, Task } from "@repo/sdk";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { expect, it, vi } from "vitest";
+
+import type { SessionRename } from "~/api/session-title.mutations";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { TaskTree } from "~/features/sidebar/components/task-tree";
+import {
+  sessionRowKey,
+  taskRowKey,
+  toTreeRows,
+} from "~/features/sidebar/lib/tree-rows";
+import type { RowMenuPoint } from "~/features/sidebar/stores/sidebar";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+type TreeProps = {
+  onOpen: (taskId: string) => void;
+  newSessionDisabledReason: string | null;
+  onRename: (rename: SessionRename) => void;
+  onSessionFocus: (sessionId: string) => boolean;
+  onSessionWake: (place: SessionPlace) => void;
+  onSessionOpen: (place: SessionPlace) => void;
+  onTaskRename: (rename: RenameTaskInput) => void;
+  onMenu: (point: RowMenuPoint) => void;
+  onMarkUnread: (key: string) => void;
+  renamingAtStart: string | null;
+};
+
+type SessionPlace = { taskId: string; sessionId: string };
+
+const FIRST = "0190a4c0-0000-7000-8000-000000000001";
+const SECOND = "0190a4c0-0000-7000-8000-000000000002";
+const SESSION = "0190a4c0-0000-7000-9000-000000000001";
+
+function task([id, title]: [string, string], sessions: Task["sessions"]): Task {
+  return {
+    id,
+    title,
+    pinned: false,
+    sessions,
+    repoName: null,
+    branch: null,
+    worktree: null,
+    state: "on",
+  };
+}
+
+const TASKS = [
+  task(
+    [FIRST, "Fix the login"],
+    [
+      {
+        id: SESSION,
+        title: "Plan",
+        status: "idle",
+        markedUnread: false,
+        state: "on",
+        lastActiveAt: "2026-11-16T10:00:00.000Z",
+        conversationMissing: false,
+      },
+    ],
+  ),
+  task([SECOND, "Widget dark mode"], []),
+];
+
+function Tree({
+  onOpen,
+  newSessionDisabledReason,
+  onRename,
+  onSessionFocus,
+  onSessionWake,
+  onSessionOpen,
+  onTaskRename,
+  onMenu,
+  onMarkUnread,
+  renamingAtStart,
+}: TreeProps) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(renamingAtStart);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <TaskTree
+      rows={toTreeRows(TASKS, { expanded: expanded })}
+      selected={selected}
+      newSessionDisabledReason={newSessionDisabledReason}
+      renaming={renaming}
+      menu={menu}
+      onMenu={(point) => {
+        setMenu(point.key);
+        onMenu(point);
+      }}
+      onTaskRename={onTaskRename}
+      onMarkUnread={onMarkUnread}
+      onRenameStart={setRenaming}
+      onRenameEnd={(key) => {
+        setRenaming((current) => (current === key ? null : current));
+      }}
+      onRename={onRename}
+      onSessionFocus={onSessionFocus}
+      onSessionWake={onSessionWake}
+      onSessionOpen={onSessionOpen}
+      onNavigate={(move) => {
+        setSelected(move.selected);
+        setExpanded((current) => {
+          const next = new Set(current);
+          if (move.expand !== null) next.add(move.expand);
+          if (move.collapse !== null) next.delete(move.collapse);
+          return next;
+        });
+      }}
+      onOpen={onOpen}
+      onMove={vi.fn()}
+    />
+  );
+}
+
+async function renderTree(renamingAtStart: string | null = null) {
+  const onOpen = vi.fn<(taskId: string) => void>();
+  const onRename = vi.fn<(rename: SessionRename) => void>();
+  const onSessionFocus = vi.fn<(sessionId: string) => boolean>(() => false);
+  const onSessionWake = vi.fn<(place: SessionPlace) => void>();
+  const onSessionOpen = vi.fn<(place: SessionPlace) => void>();
+  const onTaskRename = vi.fn<(rename: RenameTaskInput) => void>();
+  const onMenu = vi.fn<(point: RowMenuPoint) => void>();
+  const onMarkUnread = vi.fn<(key: string) => void>();
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <Tree
+          onOpen={onOpen}
+          newSessionDisabledReason={null}
+          onRename={onRename}
+          onSessionFocus={onSessionFocus}
+          onSessionWake={onSessionWake}
+          onSessionOpen={onSessionOpen}
+          onTaskRename={onTaskRename}
+          onMenu={onMenu}
+          onMarkUnread={onMarkUnread}
+          renamingAtStart={renamingAtStart}
+        />
+      </TooltipProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  const { unmount } = render(<RouterProvider router={router} />);
+  const tree = await screen.findByRole("tree", { name: "Tasks" });
+  if (renamingAtStart === null) tree.focus();
+  return {
+    unmount,
+    onOpen,
+    onRename,
+    onSessionFocus,
+    onSessionWake,
+    onSessionOpen,
+    onTaskRename,
+    onMenu,
+    onMarkUnread,
+    tree,
+  };
+}
+
+it("opens the task the up and down arrows reach", async () => {
+  const { onOpen, tree } = await renderTree();
+
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  expect(onOpen).toHaveBeenLastCalledWith(FIRST);
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  expect(onOpen).toHaveBeenLastCalledWith(SECOND);
+  fireEvent.keyDown(tree, { key: "ArrowUp" });
+
+  expect(onOpen.mock.calls).toEqual([[FIRST], [SECOND], [FIRST]]);
+  expect(tree).toHaveAttribute(
+    "aria-activedescendant",
+    `row-${taskRowKey(FIRST)}`,
+  );
+});
+
+it("opens nothing when an arrow stays put, unfolds a task or reaches a session", async () => {
+  const { onOpen, tree } = await renderTree();
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  onOpen.mockClear();
+
+  fireEvent.keyDown(tree, { key: "ArrowUp" });
+  fireEvent.keyDown(tree, { key: "ArrowRight" });
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  fireEvent.keyDown(tree, { key: "ArrowLeft" });
+
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+async function onNewSession() {
+  const view = await renderTree();
+  fireEvent.keyDown(view.tree, { key: "ArrowDown" });
+  fireEvent.keyDown(view.tree, { key: "ArrowRight" });
+  fireEvent.keyDown(view.tree, { key: "ArrowDown" });
+  fireEvent.keyDown(view.tree, { key: "ArrowDown" });
+  return view;
+}
+
+it("reaches New session, the last row of an expanded task, with the arrows, without opening anything", async () => {
+  const { onOpen, tree } = await onNewSession();
+
+  expect(onOpen.mock.calls).toEqual([[FIRST]]);
+  expect(tree).toHaveAttribute(
+    "aria-activedescendant",
+    `row-new-session:${FIRST}`,
+  );
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  expect(onOpen).toHaveBeenLastCalledWith(SECOND);
+});
+
+it("folds its task and selects it from New session with the left arrow", async () => {
+  const { tree } = await onNewSession();
+
+  fireEvent.keyDown(tree, { key: "ArrowLeft" });
+
+  expect(tree).toHaveAttribute(
+    "aria-activedescendant",
+    `row-${taskRowKey(FIRST)}`,
+  );
+});
+
+function withRoomForRows(): void {
+  for (const size of ["clientHeight", "clientWidth"] as const) {
+    vi.spyOn(HTMLElement.prototype, size, "get").mockReturnValue(400);
+  }
+}
+
+async function onSession() {
+  withRoomForRows();
+  const view = await renderTree();
+  fireEvent.keyDown(view.tree, { key: "ArrowDown" });
+  fireEvent.keyDown(view.tree, { key: "ArrowRight" });
+  fireEvent.keyDown(view.tree, { key: "ArrowDown" });
+  return view;
+}
+
+it("gives the focus to the terminal of the session whose row is clicked", async () => {
+  const { onSessionFocus } = await onSession();
+  const terminal = document.createElement("textarea");
+  document.body.append(terminal);
+  onSessionFocus.mockImplementation(() => {
+    terminal.focus();
+    return true;
+  });
+
+  fireEvent.click(screen.getByRole("link", { name: "Plan" }));
+
+  expect(onSessionFocus).toHaveBeenCalledExactlyOnceWith(SESSION);
+  expect(terminal).toHaveFocus();
+  terminal.remove();
+});
+
+it("keeps the focus in the tree on a click on a session no terminal shows", async () => {
+  const { tree } = await onSession();
+  const elsewhere = document.createElement("button");
+  document.body.append(elsewhere);
+  elsewhere.focus();
+
+  fireEvent.click(screen.getByRole("link", { name: "Plan" }));
+
+  expect(tree).toHaveFocus();
+  elsewhere.remove();
+});
+
+const PLACE = { taskId: FIRST, sessionId: SESSION };
+
+it("wakes the session whose row is clicked once, a moment after the click", async () => {
+  const { onSessionWake } = await onSession();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole("link", { name: "Plan" }), { detail: 1 });
+    vi.advanceTimersByTime(299);
+    expect(onSessionWake).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+
+    expect(onSessionWake).toHaveBeenCalledExactlyOnceWith(PLACE);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("wakes nothing on the double click that renames a session", async () => {
+  const { onSessionWake } = await onSession();
+  vi.useFakeTimers();
+  try {
+    const link = screen.getByRole("link", { name: "Plan" });
+    fireEvent.click(link, { detail: 1 });
+    vi.advanceTimersByTime(120);
+    fireEvent.click(link, { detail: 2 });
+    fireEvent.doubleClick(link, { detail: 2 });
+    vi.advanceTimersByTime(1000);
+
+    expect(onSessionWake).not.toHaveBeenCalled();
+    expect(sessionTitleField()).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("wakes nothing once an arrow moved the selection off the session that was clicked", async () => {
+  const { onSessionWake, tree } = await onSession();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole("link", { name: "Plan" }), { detail: 1 });
+    vi.advanceTimersByTime(120);
+    fireEvent.keyDown(tree, { key: "ArrowDown" });
+    fireEvent.keyDown(tree, { key: "ArrowUp" });
+    vi.advanceTimersByTime(1000);
+
+    expect(onSessionWake).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("wakes nothing once the tree is gone", async () => {
+  const { onSessionWake, unmount } = await onSession();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole("link", { name: "Plan" }), { detail: 1 });
+    unmount();
+    vi.advanceTimersByTime(1000);
+
+    expect(onSessionWake).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("gives the focus to the terminal that shows the session Enter is pressed on", async () => {
+  const { onSessionFocus, tree } = await onSession();
+  const terminal = document.createElement("textarea");
+  document.body.append(terminal);
+  onSessionFocus.mockImplementation(() => {
+    terminal.focus();
+    return true;
+  });
+
+  fireEvent.keyDown(tree, { key: "Enter" });
+
+  expect(onSessionFocus).toHaveBeenCalledExactlyOnceWith(SESSION);
+  expect(terminal).toHaveFocus();
+  terminal.remove();
+});
+
+it("wakes and opens nothing when the arrows reach a session, and opens it on Enter", async () => {
+  const { onSessionWake, onSessionOpen, tree } = await onSession();
+  vi.useFakeTimers();
+  try {
+    vi.advanceTimersByTime(1000);
+    expect(onSessionWake).not.toHaveBeenCalled();
+    expect(onSessionOpen).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(tree, { key: "Enter" });
+
+    expect(onSessionOpen).toHaveBeenCalledExactlyOnceWith(PLACE);
+    expect(onSessionWake).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens no session on Enter on a task", async () => {
+  const { onSessionOpen, tree } = await renderTree();
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+
+  fireEvent.keyDown(tree, { key: "Enter" });
+
+  expect(onSessionOpen).not.toHaveBeenCalled();
+});
+
+function sessionTitleField(): HTMLElement {
+  return screen.getByRole("textbox", { name: "Session title" });
+}
+
+it("opens the field of a session on a double click, and renames it from there", async () => {
+  const { onRename } = await onSession();
+
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+
+  expect(sessionTitleField()).toHaveFocus();
+  fireEvent.change(sessionTitleField(), { target: { value: "Plan the fix" } });
+  fireEvent.keyDown(sessionTitleField(), { key: "Enter" });
+  expect(onRename).toHaveBeenCalledExactlyOnceWith({
+    taskId: FIRST,
+    sessionId: SESSION,
+    title: "Plan the fix",
+  });
+  expect(
+    screen.queryByRole("textbox", { name: "Session title" }),
+  ).not.toBeInTheDocument();
+});
+
+it.each(["Escape", "Enter"])(
+  "gives the focus back to the tree when %s closes the field",
+  async (key) => {
+    const { tree } = await onSession();
+    fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+
+    fireEvent.keyDown(sessionTitleField(), { key });
+
+    expect(tree).toHaveFocus();
+  },
+);
+
+it("gives the focus to the terminal that shows the session when Enter closes its field, and to the tree on Escape", async () => {
+  const { onSessionFocus, tree } = await onSession();
+  const terminal = document.createElement("textarea");
+  document.body.append(terminal);
+  onSessionFocus.mockImplementation(() => {
+    terminal.focus();
+    return true;
+  });
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+  onSessionFocus.mockClear();
+
+  fireEvent.keyDown(sessionTitleField(), { key: "Enter" });
+
+  expect(onSessionFocus).toHaveBeenCalledExactlyOnceWith(SESSION);
+  expect(terminal).toHaveFocus();
+
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+  fireEvent.keyDown(sessionTitleField(), { key: "Escape" });
+
+  expect(tree).toHaveFocus();
+  terminal.remove();
+});
+
+it("leaves the focus where the user clicked when the field loses it", async () => {
+  await onSession();
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+  const elsewhere = document.createElement("button");
+  document.body.append(elsewhere);
+
+  act(() => {
+    elsewhere.focus();
+  });
+
+  expect(
+    screen.queryByRole("textbox", { name: "Session title" }),
+  ).not.toBeInTheDocument();
+  expect(elsewhere).toHaveFocus();
+  elsewhere.remove();
+});
+
+it("opens no field on a double click on a task or on New session", async () => {
+  withRoomForRows();
+  await onNewSession();
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Fix the login" }));
+  fireEvent.doubleClick(screen.getByText("New session"));
+
+  expect(
+    screen.queryByRole("textbox", { name: "Session title" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps the keys and the clicks of the field from the tree", async () => {
+  const { tree } = await onSession();
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+  const before = tree.getAttribute("aria-activedescendant");
+
+  const arrow = fireEvent.keyDown(sessionTitleField(), { key: "ArrowDown" });
+  fireEvent.click(sessionTitleField());
+  fireEvent.doubleClick(sessionTitleField());
+
+  expect(arrow).toBe(true);
+  expect(tree).toHaveAttribute("aria-activedescendant", before ?? "");
+  expect(sessionTitleField()).toHaveFocus();
+});
+
+function rowOf(name: string): HTMLElement {
+  return screen.getByRole("treeitem", { name });
+}
+
+it("aims the menu at a task row on a right click, at the pointer, without selecting it", async () => {
+  const { onMenu, onOpen, tree } = await renderTree();
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  onOpen.mockClear();
+
+  const shown = fireEvent.contextMenu(screen.getByText("Widget dark mode"), {
+    clientX: 40,
+    clientY: 80,
+  });
+
+  expect(shown).toBe(false);
+  expect(onMenu).toHaveBeenCalledExactlyOnceWith({
+    key: taskRowKey(SECOND),
+    x: 40,
+    y: 80,
+  });
+  expect(rowOf("Widget dark mode")).toHaveAttribute("data-menu", "true");
+  expect(rowOf("Widget dark mode")).toHaveAttribute("aria-selected", "false");
+  expect(tree).toHaveAttribute(
+    "aria-activedescendant",
+    `row-${taskRowKey(FIRST)}`,
+  );
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("aims the menu at a session row without selecting it", async () => {
+  const { onMenu, onSessionWake } = await onSession();
+  fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowUp" });
+
+  fireEvent.contextMenu(screen.getByRole("link", { name: "Plan" }), {
+    clientX: 50,
+    clientY: 108,
+  });
+
+  expect(onMenu).toHaveBeenCalledExactlyOnceWith({
+    key: sessionRowKey(FIRST, SESSION),
+    x: 50,
+    y: 108,
+  });
+  expect(rowOf("Plan")).toHaveAttribute("aria-selected", "false");
+  expect(rowOf("Plan")).toHaveAttribute("data-menu", "true");
+  expect(onSessionWake).not.toHaveBeenCalled();
+});
+
+it("opens no menu on a section label or on New session, nor the native one", async () => {
+  withRoomForRows();
+  const { onMenu } = await onNewSession();
+
+  const onLabel = fireEvent.contextMenu(screen.getByText("Tasks"));
+  const onNew = fireEvent.contextMenu(screen.getByText("New session"));
+
+  expect(onLabel).toBe(false);
+  expect(onNew).toBe(false);
+  expect(onMenu).not.toHaveBeenCalled();
+});
+
+it("keeps the focus where it is on a right click or a Control click, and not on a plain click", async () => {
+  await renderTree();
+  const title = screen.getByText("Widget dark mode");
+
+  const right = fireEvent.mouseDown(title, { button: 2 });
+  const control = fireEvent.mouseDown(title, { button: 0, ctrlKey: true });
+  const plain = fireEvent.mouseDown(title, { button: 0 });
+
+  expect(right).toBe(false);
+  expect(control).toBe(false);
+  expect(plain).toBe(true);
+});
+
+it("leaves a right click in the rename field to the field", async () => {
+  withRoomForRows();
+  const { onMenu } = await renderTree(taskRowKey(FIRST));
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+
+  const down = fireEvent.mouseDown(field, { button: 2 });
+  const shown = fireEvent.contextMenu(field);
+
+  expect(down).toBe(true);
+  expect(shown).toBe(true);
+  expect(onMenu).not.toHaveBeenCalled();
+});
+
+it("renames a task from its field, and gives the focus back to the tree", async () => {
+  withRoomForRows();
+  const { onTaskRename, tree } = await renderTree(taskRowKey(FIRST));
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+  expect(field).toHaveFocus();
+
+  fireEvent.change(field, { target: { value: "Fix the signup" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect(onTaskRename).toHaveBeenCalledExactlyOnceWith({
+    taskId: FIRST,
+    title: "Fix the signup",
+  });
+  expect(
+    screen.queryByRole("textbox", { name: "Task title" }),
+  ).not.toBeInTheDocument();
+  expect(tree).toHaveFocus();
+});
+
+it("marks the selected row unread on U", async () => {
+  const { onMarkUnread, tree } = await onSession();
+
+  const pressed = fireEvent.keyDown(tree, { key: "u", code: "KeyU" });
+
+  expect(pressed).toBe(false);
+  expect(onMarkUnread).toHaveBeenCalledExactlyOnceWith(
+    sessionRowKey(FIRST, SESSION),
+  );
+  expect(tree).toHaveAttribute(
+    "aria-activedescendant",
+    `row-${sessionRowKey(FIRST, SESSION)}`,
+  );
+});
+
+it("marks the selected task row unread on U", async () => {
+  const { onMarkUnread, tree } = await renderTree();
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+
+  fireEvent.keyDown(tree, { key: "u", code: "KeyU" });
+
+  expect(onMarkUnread).toHaveBeenCalledExactlyOnceWith(taskRowKey(FIRST));
+});
+
+it("marks nothing on U with no row selected", async () => {
+  const { onMarkUnread, tree } = await renderTree();
+
+  fireEvent.keyDown(tree, { key: "u", code: "KeyU" });
+
+  expect(onMarkUnread).not.toHaveBeenCalled();
+});
+
+it("marks nothing on U with a modifier, held down, or while composing", async () => {
+  const { onMarkUnread, tree } = await onSession();
+
+  fireEvent.keyDown(tree, { key: "u", code: "KeyU", metaKey: true });
+  fireEvent.keyDown(tree, { key: "u", code: "KeyU", repeat: true });
+  fireEvent.keyDown(tree, { key: "u", code: "KeyU", isComposing: true });
+
+  expect(onMarkUnread).not.toHaveBeenCalled();
+});
+
+it("marks nothing on a U typed in the rename field", async () => {
+  const { onMarkUnread } = await onSession();
+  fireEvent.doubleClick(screen.getByRole("link", { name: "Plan" }));
+
+  fireEvent.keyDown(sessionTitleField(), { key: "u", code: "KeyU" });
+
+  expect(onMarkUnread).not.toHaveBeenCalled();
+});

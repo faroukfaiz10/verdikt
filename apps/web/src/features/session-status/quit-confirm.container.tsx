@@ -1,0 +1,91 @@
+import type { QuitDecision, QuitSubject } from "@repo/sdk/electron-bridge";
+import { useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useState } from "react";
+
+import { useTaskList } from "~/api/task.queries";
+import { readSessionWorking } from "~/hooks/use-session-statuses";
+import { answerQuit, onQuitRequest } from "~/lib/host";
+import { taskListQuery } from "~/lib/host-queries";
+
+const QuitConfirmDialog = lazy(() =>
+  import("~/features/session-status/components/quit-confirm-dialog").then(
+    (module) => ({ default: module.QuitConfirmDialog }),
+  ),
+);
+
+function sayAsking(): void {
+  answerQuit("asking");
+}
+
+export function QuitConfirmContainer() {
+  const queryClient = useQueryClient();
+  const [question, setQuestion] = useState<{
+    subject: QuitSubject;
+    working: readonly string[];
+  } | null>(null);
+
+  useEffect(
+    () =>
+      onQuitRequest((subject) => {
+        const list = queryClient.getQueryData(taskListQuery().queryKey);
+        const found = (list?.tasks ?? []).flatMap((task) =>
+          task.sessions
+            .filter((session) => readSessionWorking(session))
+            .map((session) => session.id),
+        );
+        if (found.length === 0) {
+          answerQuit("quit");
+          return;
+        }
+        setQuestion({ subject, working: found });
+      }),
+    [queryClient],
+  );
+
+  if (question === null) {
+    return null;
+  }
+  const settle = (answer: QuitDecision): void => {
+    setQuestion(null);
+    answerQuit(answer);
+  };
+  return (
+    <QuitQuestion key={question.subject} {...question} onAnswer={settle} />
+  );
+}
+
+function QuitQuestion({
+  subject,
+  working,
+  onAnswer,
+}: {
+  subject: QuitSubject;
+  working: readonly string[];
+  onAnswer: (answer: QuitDecision) => void;
+}) {
+  const tasks = useTaskList().data?.tasks ?? [];
+  const sessions = tasks.flatMap((task) =>
+    task.sessions
+      .filter((session) => working.includes(session.id))
+      .map((session) => ({
+        id: session.id,
+        title: session.title,
+        taskTitle: task.title,
+      })),
+  );
+  return (
+    <Suspense fallback={null}>
+      <QuitConfirmDialog
+        subject={subject}
+        sessions={sessions}
+        onShown={sayAsking}
+        onKeep={() => {
+          onAnswer("keep");
+        }}
+        onQuit={() => {
+          onAnswer("quit");
+        }}
+      />
+    </Suspense>
+  );
+}

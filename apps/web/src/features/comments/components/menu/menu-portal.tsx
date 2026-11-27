@@ -1,0 +1,53 @@
+import { createPortal } from "react-dom";
+
+import { useResolvedThreads } from "~/api/comment.queries";
+import type { CommentSurface } from "~/components/app-shell/comment-surface";
+import { CommentsMenu } from "~/features/comments/components/menu/comments-menu";
+import { usePasteAll } from "~/features/comments/hooks/use-paste-all";
+import { useReopenThread } from "~/features/comments/hooks/use-reopen-thread";
+import { useSurfaceThreads } from "~/features/comments/hooks/use-surface-threads";
+import type { CommentWrites } from "~/features/comments/hooks/use-thread-card";
+import {
+  useCommentViewActions,
+  useSelectedThread,
+} from "~/hooks/use-comment-view";
+import { useNow } from "~/hooks/use-now";
+
+type MenuPortalProps = {
+  surface: CommentSurface;
+  writes: CommentWrites;
+};
+
+export function MenuPortal({ surface, writes }: MenuPortalProps) {
+  const { threads, outdated, outdatedIds } = useSurfaceThreads(surface);
+  const resolved = useResolvedThreads(surface.taskId, surface.path);
+  const selected = useSelectedThread(surface.key);
+  const { select } = useCommentViewActions();
+  const pasteAll = usePasteAll(surface);
+  const reopen = useReopenThread({
+    surface,
+    writes,
+    onReopened: surface.closeMenu,
+  });
+  const now = useNow();
+  if (surface.menu === null) return null;
+  return createPortal(
+    <CommentsMenu
+      open={threads.filter(({ id }) => !outdatedIds.has(id))}
+      outdated={outdated}
+      resolved={resolved}
+      selected={selected}
+      now={now}
+      onChoose={(thread) => {
+        select(surface.key, thread.id);
+        surface.closeMenu();
+      }}
+      onReopen={reopen}
+      onPasteAll={() => {
+        surface.closeMenu();
+        pasteAll();
+      }}
+    />,
+    surface.menu,
+  );
+}

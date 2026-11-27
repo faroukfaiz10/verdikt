@@ -1,0 +1,34 @@
+const ASKED_FOR_MS = 5000;
+
+type Asked = { sessionId: string; at: number };
+
+const listeners = new Set<() => void>();
+
+let asked: Asked | null = null;
+
+export function askWake(sessionId: string): void {
+  asked = { sessionId, at: Date.now() };
+  for (const listener of listeners) listener();
+}
+
+export function takeWake(sessionId: string): boolean {
+  if (asked?.sessionId !== sessionId) {
+    return false;
+  }
+  const { at } = asked;
+  asked = null;
+  return Date.now() - at <= ASKED_FOR_MS;
+}
+
+export function keepWakeOf(sessionId: string | null): void {
+  if (asked?.sessionId !== sessionId) {
+    asked = null;
+  }
+}
+
+export function onWakeAsked(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}

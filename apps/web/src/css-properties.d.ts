@@ -1,0 +1,25 @@
+import type { CSSProperties as StandardProperties } from "react";
+
+declare module "react" {
+  interface CSSProperties {
+    "--row-top"?: StandardProperties["top"];
+    "--row-height"?: StandardProperties["height"];
+    "--list-height"?: StandardProperties["height"];
+    "--column-width"?: StandardProperties["width"];
+    "--columns-width"?: StandardProperties["width"];
+    "--columns-before"?: StandardProperties["paddingLeft"];
+    "--link-left"?: StandardProperties["left"];
+    "--grid-columns"?: StandardProperties["gridTemplateColumns"];
+    "--grid-gap"?: StandardProperties["gap"];
+    "--block-gap"?: StandardProperties["paddingTop"];
+    "--sidebar-width"?: StandardProperties["left"];
+    "--drag-x"?: StandardProperties["left"];
+    "--drag-y"?: StandardProperties["top"];
+    "--drop-left"?: StandardProperties["left"];
+    "--drop-top"?: StandardProperties["top"];
+    "--drop-height"?: StandardProperties["height"];
+    "--card-top"?: StandardProperties["top"];
+    "--cards-end"?: StandardProperties["minHeight"];
+    "--footer-room"?: StandardProperties["paddingBottom"];
+  }
+}

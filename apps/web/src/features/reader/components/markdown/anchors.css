@@ -1,0 +1,17 @@
+::highlight(reader-comment) {
+  background-color: var(--comment-highlight);
+  color: inherit;
+}
+
+::highlight(reader-comment-active) {
+  background-color: var(--comment-highlight-active);
+  color: inherit;
+}
+
+[data-comment-count] > [aria-expanded="true"] {
+  background-color: var(--comment-highlight-active);
+}
+
+[data-comment-hover] {
+  cursor: pointer;
+}

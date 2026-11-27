@@ -1,0 +1,556 @@
+import type { Comment, CommentThread } from "@repo/sdk";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { useState } from "react";
+import { expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { ThreadCard } from "~/features/comments/components/thread/thread-card";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+const NOW = new Date("2026-11-20T12:00:00.000Z");
+const ADA_ID = "0190a4c0-0000-7000-8000-0000000000c1";
+
+type EditedBody = { commentId: string; body: string };
+
+function commentOf({
+  id,
+  name,
+  body,
+}: {
+  id: string;
+  name: string;
+  body: string;
+}): Comment {
+  return {
+    id,
+    author: { id: `0190a4c0-0000-7000-8000-0000000000${id}`, name },
+    body,
+    createdAt: "2026-11-20T10:00:00.000Z",
+    editedAt: null,
+    deleted: false,
+  };
+}
+
+function threadOf(comments: readonly Comment[]): CommentThread {
+  return {
+    id: "0190a4c0-0000-7000-8000-000000000071",
+    taskId: "0190a4c0-0000-7000-8000-000000000001",
+    path: "plan.md",
+    anchor: { unit: "block", exact: "the plan", prefix: null, suffix: null },
+    createdAt: "2026-11-20T10:00:00.000Z",
+    resolvedAt: null,
+    comments: [...comments],
+  };
+}
+
+const DISCUSSED = threadOf([
+  commentOf({ id: "c1", name: "Ada", body: "Is this right?" }),
+  commentOf({ id: "c2", name: "Grace", body: "Yes" }),
+  commentOf({ id: "c3", name: "Linus", body: "Ship it" }),
+]);
+
+function cardOf({
+  docKey = "task\nplan.md",
+  expanded,
+  outdated = false,
+  raised,
+  onSelect = () => undefined,
+  onReply = () => undefined,
+  onResolve = () => undefined,
+  onEdit = () => undefined,
+  onDelete = () => undefined,
+  thread = DISCUSSED,
+}: {
+  docKey?: string;
+  expanded: boolean;
+  outdated?: boolean;
+  raised?: boolean;
+  onSelect?: () => void;
+  onReply?: (body: string) => void;
+  onResolve?: () => void;
+  onEdit?: (edit: EditedBody) => void;
+  onDelete?: (commentId: string) => void;
+  thread?: CommentThread;
+}) {
+  return (
+    <TooltipProvider>
+      <ThreadCard
+        docKey={docKey}
+        thread={thread}
+        expanded={expanded}
+        outdated={outdated}
+        {...(raised === undefined ? {} : { raised })}
+        now={NOW}
+        me={ADA_ID}
+        onSelect={onSelect}
+        onReply={onReply}
+        onResolve={onResolve}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />
+    </TooltipProvider>
+  );
+}
+
+it("shows only the first comment, clamped, and how many replies follow, when collapsed", () => {
+  const onSelect = vi.fn();
+  render(cardOf({ expanded: false, onSelect }));
+
+  const card = screen.getByRole("article", {
+    name: 'Comment thread on "the plan"',
+  });
+  expect(within(card).getByText("Is this right?")).toHaveClass("line-clamp-3");
+  expect(within(card).queryByText("Yes")).not.toBeInTheDocument();
+  expect(within(card).getByText("2 replies")).toBeInTheDocument();
+  expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
+  expect(card).not.toHaveAttribute("aria-current");
+
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Open the thread by Ada" }),
+  );
+  expect(onSelect).toHaveBeenCalledOnce();
+});
+
+it("shows every comment and a reply field when expanded", () => {
+  render(cardOf({ expanded: true }));
+
+  const card = screen.getByRole("article");
+  expect(card).toHaveAttribute("aria-current", "true");
+  expect(within(card).getByText("Is this right?")).not.toHaveClass(
+    "line-clamp-3",
+  );
+  expect(within(card).getByText("Ship it")).toBeInTheDocument();
+  expect(within(card).queryByText("2 replies")).not.toBeInTheDocument();
+  expect(
+    within(card).getByRole("textbox", { name: "Reply" }),
+  ).toBeInTheDocument();
+});
+
+it("sends the trimmed reply with ⌘ ↵ and empties the field", () => {
+  const onReply = vi.fn<(body: string) => void>();
+  render(cardOf({ docKey: "task\nsend.md", expanded: true, onReply }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+
+  fireEvent.change(field, { target: { value: "  Agreed  " } });
+  fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+
+  expect(onReply).toHaveBeenCalledWith("Agreed");
+  expect(field).toHaveValue("");
+});
+
+it("sends nothing while the reply is empty", () => {
+  const onReply = vi.fn<(body: string) => void>();
+  render(cardOf({ docKey: "task\nempty.md", expanded: true, onReply }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+
+  fireEvent.focus(field);
+  fireEvent.change(field, { target: { value: "   " } });
+  const send = screen.getByRole("button", { name: "Reply" });
+  expect(send).toHaveAttribute("aria-disabled", "true");
+
+  fireEvent.click(send);
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  expect(onReply).not.toHaveBeenCalled();
+});
+
+it("keeps the reply being written when the card mounts again", () => {
+  const view = render(cardOf({ docKey: "task\nkept.md", expanded: true }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply" }), {
+    target: { value: "Half a thought" },
+  });
+  view.unmount();
+
+  render(cardOf({ docKey: "task\nkept.md", expanded: true }));
+
+  expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue(
+    "Half a thought",
+  );
+});
+
+it("drops the reply on Escape", () => {
+  render(cardOf({ docKey: "task\nescape.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+
+  fireEvent.change(field, { target: { value: "Never mind" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+
+  expect(field).toHaveValue("");
+});
+
+it("keeps an empty reply field open while the press that took its focus is held, and folds it on release, so the text under the pointer stays put", () => {
+  render(cardOf({ docKey: "task\nheld.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  fireEvent.focus(field);
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+  fireEvent.pointerDown(document.body);
+  fireEvent.blur(field);
+
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  expect(field).toHaveClass("min-h-13");
+
+  fireEvent.pointerUp(window);
+
+  expect(
+    screen.queryByRole("button", { name: "Cancel" }),
+  ).not.toBeInTheDocument();
+  expect(field).toHaveClass("min-h-0");
+});
+
+it("folds an empty reply field when the press that took its focus is cancelled", () => {
+  render(cardOf({ docKey: "task\ncancelled.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  fireEvent.focus(field);
+
+  fireEvent.pointerDown(document.body);
+  fireEvent.blur(field);
+  fireEvent.pointerCancel(window);
+
+  expect(
+    screen.queryByRole("button", { name: "Cancel" }),
+  ).not.toBeInTheDocument();
+});
+
+it("folds an empty reply field when the window loses the focus before the press that took it is released", () => {
+  render(cardOf({ docKey: "task\nswitched.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  fireEvent.focus(field);
+
+  fireEvent.pointerDown(document.body);
+  fireEvent.blur(field);
+  fireEvent.blur(window);
+
+  expect(
+    screen.queryByRole("button", { name: "Cancel" }),
+  ).not.toBeInTheDocument();
+});
+
+it("folds an empty reply field at once when it loses the focus with no press held", () => {
+  render(cardOf({ docKey: "task\ntab.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  fireEvent.focus(field);
+
+  fireEvent.blur(field);
+
+  expect(
+    screen.queryByRole("button", { name: "Cancel" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps a reply being written open after the press that took its focus is released", () => {
+  render(cardOf({ docKey: "task\ndraft.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  fireEvent.focus(field);
+  fireEvent.change(field, { target: { value: "Half a thought" } });
+
+  fireEvent.pointerDown(document.body);
+  fireEvent.blur(field);
+  fireEvent.pointerUp(window);
+
+  expect(field).toHaveValue("Half a thought");
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+});
+
+function openMenu(): void {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Comment actions" }), {
+    key: "Enter",
+  });
+}
+
+it("resolves from the footer of an open thread", () => {
+  const onResolve = vi.fn();
+  render(cardOf({ expanded: true, onResolve }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+
+  expect(onResolve).toHaveBeenCalledOnce();
+});
+
+it("keeps the reply field focused and open when Resolve is pressed, so the footer stays under the pointer", () => {
+  render(cardOf({ docKey: "task\npress.md", expanded: true }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  field.focus();
+
+  const pressed = fireEvent.mouseDown(
+    screen.getByRole("button", { name: "Resolve" }),
+  );
+
+  expect(pressed).toBe(false);
+  expect(field).toHaveFocus();
+});
+
+it("offers the actions only on my own comments, in an open thread", () => {
+  const { rerender } = render(cardOf({ expanded: false }));
+  expect(
+    screen.queryByRole("button", { name: "Comment actions" }),
+  ).not.toBeInTheDocument();
+
+  rerender(cardOf({ expanded: true }));
+
+  expect(
+    screen.getAllByRole("button", { name: "Comment actions" }),
+  ).toHaveLength(1);
+});
+
+it("edits my comment in place and saves the new body", () => {
+  const onEdit = vi.fn<(edit: EditedBody) => void>();
+  render(cardOf({ docKey: "task\nedit.md", expanded: true, onEdit }));
+
+  openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+  const field = screen.getByRole("textbox", { name: "Edit comment" });
+  expect(field).toHaveValue("Is this right?");
+  fireEvent.change(field, { target: { value: "Is this still right?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(onEdit).toHaveBeenCalledWith({
+    commentId: "c1",
+    body: "Is this still right?",
+  });
+  expect(
+    screen.queryByRole("textbox", { name: "Edit comment" }),
+  ).not.toBeInTheDocument();
+});
+
+it("leaves the body as it was when the edit is cancelled", () => {
+  const onEdit = vi.fn<(edit: EditedBody) => void>();
+  render(cardOf({ docKey: "task\ncancel.md", expanded: true, onEdit }));
+
+  openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Edit comment" }), {
+    key: "Escape",
+  });
+
+  expect(onEdit).not.toHaveBeenCalled();
+  expect(screen.getByText("Is this right?")).toBeInTheDocument();
+});
+
+async function askToDelete(): Promise<HTMLElement> {
+  openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+  return screen.findByRole("dialog", { name: "Delete this comment?" });
+}
+
+it("asks before deleting my comment, then deletes it and moves on to the reply field", async () => {
+  const onDelete = vi.fn<(commentId: string) => void>();
+  render(cardOf({ expanded: true, onDelete }));
+
+  const dialog = await askToDelete();
+  expect(onDelete).not.toHaveBeenCalled();
+  expect(dialog).toHaveTextContent("The rest of the thread stays.");
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+
+  expect(onDelete).toHaveBeenCalledWith("c1");
+  await waitFor(() => {
+    expect(screen.getByRole("textbox", { name: "Reply" })).toHaveFocus();
+  });
+});
+
+it("confirms the deletion with ⌘↵", async () => {
+  const onDelete = vi.fn<(commentId: string) => void>();
+  render(cardOf({ expanded: true, onDelete }));
+
+  await askToDelete();
+  fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+
+  expect(onDelete).toHaveBeenCalledWith("c1");
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+it("keeps my comment and gives the focus back to its menu when the deletion is cancelled", async () => {
+  const onDelete = vi.fn<(commentId: string) => void>();
+  render(cardOf({ expanded: true, onDelete }));
+
+  const dialog = await askToDelete();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+  await waitFor(() => {
+    expect(
+      screen.getByRole("button", { name: "Comment actions" }),
+    ).toHaveFocus();
+  });
+  expect(onDelete).not.toHaveBeenCalled();
+  expect(screen.getByText("Is this right?")).toBeInTheDocument();
+});
+
+it("says the thread goes too and moves on to the document when the last comment left is deleted", async () => {
+  const onDelete = vi.fn<(commentId: string) => void>();
+  render(
+    <div role="document" aria-label="plan.md" tabIndex={-1}>
+      {cardOf({
+        expanded: true,
+        onDelete,
+        thread: threadOf([
+          {
+            ...commentOf({ id: "c0", name: "Grace", body: "Gone" }),
+            deleted: true,
+          },
+          commentOf({ id: "c1", name: "Ada", body: "Is this right?" }),
+        ]),
+      })}
+    </div>,
+  );
+
+  const dialog = await askToDelete();
+  expect(dialog).toHaveTextContent(
+    "It is the last comment of its thread, so the thread goes too.",
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+
+  expect(onDelete).toHaveBeenCalledWith("c1");
+  await waitFor(() => {
+    expect(screen.getByRole("document", { name: "plan.md" })).toHaveFocus();
+  });
+});
+
+it("moves on to the document when the thread goes away with its last comment", async () => {
+  const LONE = threadOf([
+    commentOf({ id: "c1", name: "Ada", body: "Is this right?" }),
+  ]);
+  function Reader() {
+    const [thread, setThread] = useState<CommentThread | null>(LONE);
+    return (
+      <div role="document" aria-label="plan.md" tabIndex={-1}>
+        {thread === null
+          ? null
+          : cardOf({
+              expanded: true,
+              thread,
+              onDelete: () => {
+                setThread(null);
+              },
+            })}
+      </div>
+    );
+  }
+  render(<Reader />);
+
+  const dialog = await askToDelete();
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+
+  expect(screen.queryByRole("article")).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getByRole("document", { name: "plan.md" })).toHaveFocus();
+  });
+});
+
+it("gives the focus back to the comment's menu when the deletion is dismissed with Escape", async () => {
+  const onDelete = vi.fn<(commentId: string) => void>();
+  render(cardOf({ expanded: true, onDelete }));
+
+  const dialog = await askToDelete();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+
+  await waitFor(() => {
+    expect(
+      screen.getByRole("button", { name: "Comment actions" }),
+    ).toHaveFocus();
+  });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+it("closes the confirmation when its comment is deleted under it, and does not bring it back with the comment", async () => {
+  const { rerender } = render(cardOf({ expanded: true }));
+
+  await askToDelete();
+  rerender(
+    cardOf({
+      expanded: true,
+      thread: threadOf([
+        {
+          ...commentOf({ id: "c1", name: "Ada", body: "Gone" }),
+          deleted: true,
+        },
+        commentOf({ id: "c2", name: "Grace", body: "Yes" }),
+      ]),
+    }),
+  );
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  rerender(cardOf({ expanded: true }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("closes the confirmation when the thread collapses under it", async () => {
+  const { rerender } = render(cardOf({ expanded: true }));
+
+  await askToDelete();
+  rerender(cardOf({ expanded: false }));
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  rerender(cardOf({ expanded: true }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps the confirmation open while another comment of the thread changes", async () => {
+  const onDelete = vi.fn<(commentId: string) => void>();
+  const { rerender } = render(cardOf({ expanded: true, onDelete }));
+
+  const dialog = await askToDelete();
+  rerender(
+    cardOf({
+      expanded: true,
+      onDelete,
+      thread: threadOf([
+        commentOf({ id: "c1", name: "Ada", body: "Is this right?" }),
+        commentOf({ id: "c2", name: "Grace", body: "Yes, edited" }),
+      ]),
+    }),
+  );
+
+  expect(dialog).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+  expect(onDelete).toHaveBeenCalledWith("c1");
+});
+
+it("says an outdated thread's quote changed and strikes it", () => {
+  render(cardOf({ expanded: false, outdated: true }));
+
+  expect(screen.getByText("Outdated")).toBeInTheDocument();
+  expect(screen.getByText("The quoted text changed")).toBeInTheDocument();
+  expect(screen.getByText("the plan")).toHaveClass("line-through");
+});
+
+it.each<{
+  sits: string;
+  card: { expanded: boolean; raised?: boolean };
+  lift: "flat" | "raised";
+}>([
+  {
+    sits: "open and asked to rise",
+    card: { expanded: true, raised: true },
+    lift: "raised",
+  },
+  {
+    sits: "collapsed and asked to rise",
+    card: { expanded: false, raised: true },
+    lift: "flat",
+  },
+  {
+    sits: "open and not asked to rise",
+    card: { expanded: true, raised: false },
+    lift: "flat",
+  },
+  { sits: "open with no lift asked", card: { expanded: true }, lift: "flat" },
+])("with the card $sits, says how high it sits", ({ card, lift }) => {
+  render(cardOf(card));
+
+  expect(
+    screen.getByRole("article", { name: 'Comment thread on "the plan"' }),
+  ).toHaveAttribute("data-lift", lift);
+});

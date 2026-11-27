@@ -1,0 +1,997 @@
+import { ORPCError } from "@orpc/client";
+import type {
+  ClaudeModels,
+  Preferences,
+  RepoList,
+  SkillList,
+  TaskList,
+} from "@repo/sdk";
+import { DESKTOP_GLOBAL } from "@repo/sdk/electron-bridge";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+
+import { ToasterMount } from "~/components/app-shell/toaster-mount";
+import { toast } from "~/components/ui/sonner";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { NewTaskContainer } from "~/features/new-task/new-task.container";
+import {
+  claudeModelsQuery,
+  preferencesQuery,
+  repoListQuery,
+  skillListQuery,
+  taskListQuery,
+} from "~/lib/host-queries";
+
+const host = vi.hoisted(() => ({
+  listTasks: vi.fn<() => Promise<unknown>>(),
+  create: vi.fn<(input: unknown) => Promise<unknown>>(),
+  listRepos: vi.fn<() => Promise<unknown>>(),
+  add: vi.fn<() => Promise<unknown>>(),
+  getPreferences: vi.fn<() => Promise<unknown>>(),
+  setPreference: vi.fn<(input: unknown) => Promise<unknown>>(),
+  listSkills: vi.fn<(input: unknown) => Promise<unknown>>(),
+  findClaudeCode: vi.fn<() => Promise<unknown>>(),
+  listModels: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: {
+      list: () => host.listTasks(),
+      create: (input: unknown) => host.create(input),
+    },
+    repo: { list: () => host.listRepos(), add: () => host.add() },
+    preference: {
+      get: () => host.getPreferences(),
+      set: (input: unknown) => host.setPreference(input),
+    },
+    skill: { list: (input: unknown) => host.listSkills(input) },
+    claudeCode: {
+      find: () => host.findClaudeCode(),
+      models: () => host.listModels(),
+    },
+  };
+  return {
+    hostPlatform: "darwin",
+    orpc: createTanstackQueryUtils(client as never),
+  };
+});
+
+const PLATFORM = {
+  id: "0190a4c0-0000-7000-8000-0000000000aa",
+  name: "platform",
+  firstName: "ada",
+};
+const WIDGET = {
+  id: "0190a4c0-0000-7000-8000-0000000000bb",
+  name: "widget",
+  firstName: "ada",
+};
+const PREFERENCES: Preferences = {
+  theme: "system",
+  firstLaunch: "done",
+  lastRepo: null,
+  model: "opus",
+  effort: "high",
+  permissionMode: "own",
+  fastMode: false,
+};
+const ALIAS = {
+  description: null,
+  effortLevels: ["low", "medium", "high", "xhigh", "max"],
+  supportsFastMode: false,
+  isDefault: false,
+  disabled: false,
+  version: null,
+  older: false,
+  resolvedModel: null,
+} as const satisfies Partial<ClaudeModels["models"][number]>;
+const MODELS: ClaudeModels = {
+  source: "aliases",
+  hooksOff: false,
+  models: [
+    {
+      ...ALIAS,
+      value: "fable",
+      displayName: "Fable",
+      description: "For the hardest tasks",
+      effortLevels: [...ALIAS.effortLevels],
+    },
+    {
+      ...ALIAS,
+      value: "opus",
+      displayName: "Opus",
+      description: "For complex tasks",
+      effortLevels: [...ALIAS.effortLevels],
+      supportsFastMode: true,
+    },
+    {
+      ...ALIAS,
+      value: "sonnet",
+      displayName: "Sonnet",
+      description: "Fast and capable",
+      effortLevels: [...ALIAS.effortLevels],
+    },
+    {
+      ...ALIAS,
+      value: "haiku",
+      displayName: "Haiku",
+      description: "Fastest, for small tasks",
+      effortLevels: [],
+    },
+  ],
+};
+const UUID_V7 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  for (const call of Object.values(host)) call.mockReset();
+  host.listTasks.mockReturnValue(new Promise(() => undefined));
+  host.listRepos.mockReturnValue(new Promise(() => undefined));
+  host.getPreferences.mockReturnValue(new Promise(() => undefined));
+  host.setPreference.mockResolvedValue(null);
+  host.listSkills.mockReturnValue(new Promise(() => undefined));
+  host.findClaudeCode.mockReturnValue(new Promise(() => undefined));
+  host.listModels.mockReturnValue(new Promise(() => undefined));
+  localStorage.clear();
+});
+
+afterEach(() => {
+  toast.dismiss();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(window, DESKTOP_GLOBAL);
+});
+
+const SKILLS: SkillList = {
+  skills: [
+    { name: "code-review", description: "Review a branch." },
+    { name: "create-plan", description: "Write a phased plan." },
+    { name: "tdd", description: null },
+  ],
+};
+
+type Opening = {
+  repos?: RepoList | null;
+  preferences?: Preferences | null;
+  skills?: SkillList | null;
+  models?: ClaudeModels | null;
+  draft?: "kept" | "emptied";
+};
+
+async function openNewTask({
+  repos = { repos: [PLATFORM, WIDGET] },
+  preferences = PREFERENCES,
+  skills = SKILLS,
+  models = MODELS,
+  draft = "emptied",
+}: Opening = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  if (repos !== null) {
+    queryClient.setQueryData(repoListQuery().queryKey, repos);
+  }
+  if (preferences !== null) {
+    queryClient.setQueryData(preferencesQuery().queryKey, preferences);
+  }
+  if (skills !== null) {
+    queryClient.setQueryData(skillListQuery(PLATFORM.id).queryKey, skills);
+  }
+  if (models !== null) {
+    queryClient.setQueryData(claudeModelsQuery().queryKey, models);
+  }
+  queryClient.setQueryData<TaskList>(taskListQuery().queryKey, { tasks: [] });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <ToasterMount />
+        <Outlet />
+      </TooltipProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/new-task",
+        component: NewTaskContainer,
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/tasks/$taskId/sessions/$sessionId",
+        component: () => <p>Session</p>,
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/",
+        component: () => <p>Home</p>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/new-task"] }),
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const prompt = await screen.findByRole("textbox", { name: "Prompt" });
+  if (draft === "emptied") {
+    fireEvent.change(prompt, { target: { value: "" } });
+  }
+  return {
+    prompt,
+    leave: view.unmount,
+    pathname: () => router.state.location.pathname,
+    tasks: () => queryClient.getQueryData<TaskList>(taskListQuery().queryKey),
+    repos: () => queryClient.getQueryData<RepoList>(repoListQuery().queryKey),
+    preferences: () =>
+      queryClient.getQueryData<Preferences>(preferencesQuery().queryKey),
+  };
+}
+
+function pressEscape(on: HTMLElement): void {
+  fireEvent.keyDown(on, { key: "Escape", code: "Escape" });
+}
+
+function openMenu(name: string | RegExp): void {
+  fireEvent.pointerDown(screen.getByRole("button", { name }), {
+    button: 0,
+    ctrlKey: false,
+  });
+}
+
+function pressConfirm(): void {
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+}
+
+function launchButton(): HTMLElement {
+  return screen.getByRole("button", { name: /^Launch/ });
+}
+
+it("asks what we are working on, with the prompt focused and the first repo chosen", async () => {
+  const { prompt } = await openNewTask();
+
+  expect(
+    screen.getByRole("heading", { name: "What are we working on?" }),
+  ).toBeInTheDocument();
+  expect(prompt).toHaveFocus();
+  expect(prompt).toHaveAttribute(
+    "placeholder",
+    "Describe the task. Type / for skills, drop a file to insert its path.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Repository: platform" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("ada/…")).toBeInTheDocument();
+});
+
+it("says it needs Claude Code in place of its form when Claude Code is missing, and launches nothing", async () => {
+  host.findClaudeCode.mockResolvedValue({ installation: null });
+  const { prompt } = await openNewTask();
+
+  expect(
+    await screen.findByText(
+      "Needs Claude Code, which is not installed on this Mac.",
+    ),
+  ).toBeInTheDocument();
+  expect(prompt).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "What are we working on?" }),
+  ).not.toBeInTheDocument();
+  pressConfirm();
+  expect(host.create).not.toHaveBeenCalled();
+});
+
+it("launches nothing without a prompt, or without a repo, and keeps Launch looking ready as the mockup does", async () => {
+  const { prompt } = await openNewTask({ repos: { repos: [] } });
+
+  fireEvent.click(launchButton());
+  pressConfirm();
+  fireEvent.change(prompt, { target: { value: "Fix the login" } });
+  fireEvent.click(launchButton());
+  pressConfirm();
+
+  expect(launchButton()).not.toHaveAttribute("aria-disabled");
+  expect(host.create).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("button", { name: "Repository: No repository" }),
+  ).toBeInTheDocument();
+});
+
+it("launches with ⌘↵: the task is at the top of the list at once with its first session, the prompt is cleared and the session opens", async () => {
+  host.create.mockReturnValue(new Promise(() => undefined));
+  const { prompt, pathname, tasks } = await openNewTask();
+  fireEvent.change(prompt, {
+    target: { value: "\nFix the login\nIt fails on Safari." },
+  });
+
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.create).toHaveBeenCalledOnce();
+  });
+  const [input] = host.create.mock.calls[0] ?? [];
+  const { id, session } = input as { id: string; session: { id: string } };
+  expect(input).toEqual({
+    id: expect.stringMatching(UUID_V7),
+    prompt: "\nFix the login\nIt fails on Safari.",
+    repoId: PLATFORM.id,
+    session: {
+      id: expect.stringMatching(UUID_V7),
+      model: "opus",
+      effort: "high",
+      permissionMode: "own",
+      fastMode: false,
+    },
+  });
+  expect(tasks()?.tasks).toEqual([
+    {
+      id,
+      title: "Fix the login",
+      pinned: false,
+      sessions: [
+        {
+          id: session.id,
+          title: "Fix the login",
+          status: "idle",
+          markedUnread: false,
+          state: "on",
+          lastActiveAt: expect.any(String),
+          conversationMissing: false,
+        },
+      ],
+      repoName: "platform",
+      branch: null,
+      worktree: { status: "creating", path: null, failure: null },
+      state: "on",
+    },
+  ]);
+  await vi.waitFor(() => {
+    expect(pathname()).toBe(`/tasks/${id}/sessions/${session.id}`);
+  });
+});
+
+it.each([
+  { model: "opus", fastMode: true, sent: true },
+  { model: "sonnet", fastMode: true, sent: false },
+  { model: "opus", fastMode: false, sent: false },
+])(
+  "starts the first session with the model and the permission mode the user kept, the effort picked for this launch alone, and fast mode only where $model supports it (kept: $fastMode)",
+  async ({ model, fastMode, sent }) => {
+    host.create.mockReturnValue(new Promise(() => undefined));
+    const { prompt } = await openNewTask({
+      preferences: {
+        ...PREFERENCES,
+        model,
+        effort: "max",
+        permissionMode: "ask",
+        fastMode,
+      },
+    });
+    fireEvent.change(prompt, { target: { value: "Fix the login" } });
+    openMenu("Effort: Max");
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
+
+    pressConfirm();
+
+    await vi.waitFor(() => {
+      expect(host.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          session: {
+            id: expect.stringMatching(UUID_V7),
+            model,
+            effort: "low",
+            permissionMode: "ask",
+            fastMode: sent,
+          },
+        }),
+      );
+    });
+    expect(host.setPreference).not.toHaveBeenCalled();
+  },
+);
+
+it("holds a prompt longer than 100 000 characters back, and says why", async () => {
+  const { prompt } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "x".repeat(100_001) } });
+
+  pressConfirm();
+  fireEvent.click(launchButton());
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "This prompt is too long to start Claude Code with. Keep it under 100,000 characters, or put the rest in a file.",
+  );
+  expect(host.create).not.toHaveBeenCalled();
+});
+
+it("launches in the repo the user chose, which the host keeps as the last one, from the Launch button", async () => {
+  host.create.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Dark mode" } });
+  openMenu("Repository: platform");
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "widget" }));
+
+  expect(
+    await screen.findByRole("button", { name: "Repository: widget" }),
+  ).toBeInTheDocument();
+  expect(host.setPreference).toHaveBeenCalledWith({
+    name: "lastRepo",
+    value: WIDGET.id,
+  });
+  fireEvent.click(launchButton());
+
+  await vi.waitFor(() => {
+    expect(host.create).toHaveBeenCalledWith(
+      expect.objectContaining({ repoId: WIDGET.id }),
+    );
+  });
+});
+
+it("takes the task out of the list, says why, comes back to New task and gives the prompt back when the host refuses it", async () => {
+  host.create.mockRejectedValue(
+    new ORPCError("REPO.GONE", { message: "REPO.GONE" }),
+  );
+  const { prompt, tasks, pathname } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Fix the login" } });
+
+  pressConfirm();
+
+  expect(
+    await screen.findByText("Verdikt no longer knows that repository."),
+  ).toBeInTheDocument();
+  expect(tasks()?.tasks).toEqual([]);
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/new-task");
+  });
+  expect(await screen.findByRole("textbox", { name: "Prompt" })).toHaveValue(
+    "Fix the login",
+  );
+  expect(localStorage.getItem("verdikt:new-task-draft")).toBe("Fix the login");
+});
+
+it("says the repositories are loading, without offering a repo yet", async () => {
+  await openNewTask({ repos: null });
+
+  expect(
+    screen.getByRole("button", { name: "Repository: Loading repositories…" }),
+  ).toBeInTheDocument();
+});
+
+it("says the repositories could not be loaded, and loads them again on demand", async () => {
+  host.listRepos.mockRejectedValueOnce(new Error("lost"));
+  await openNewTask({ repos: null });
+  const menu = await screen.findByRole("button", {
+    name: "Repository: Repositories could not be loaded",
+  });
+  host.listRepos.mockResolvedValue({ repos: [WIDGET] });
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
+
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Try again" }));
+
+  expect(
+    await screen.findByRole("button", { name: "Repository: widget" }),
+  ).toBeInTheDocument();
+});
+
+it("adds a repository from the end of the menu, chooses it, and keeps it as the last one", async () => {
+  const docs = {
+    id: "0190a4c0-0000-7000-8000-0000000000cc",
+    name: "docs",
+    firstName: "grace",
+  };
+  host.add.mockResolvedValue(docs);
+  host.listRepos.mockResolvedValue({ repos: [docs, PLATFORM, WIDGET] });
+  const { repos } = await openNewTask();
+  openMenu("Repository: platform");
+
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Add a repository…" }),
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Repository: docs" }),
+  ).toBeInTheDocument();
+  expect(repos()?.repos.map((repo) => repo.name)).toEqual([
+    "docs",
+    "platform",
+    "widget",
+  ]);
+  expect(screen.getByText("grace/…")).toBeInTheDocument();
+  expect(host.setPreference).toHaveBeenCalledWith({
+    name: "lastRepo",
+    value: docs.id,
+  });
+});
+
+it("says a folder that is not a repository was refused, and keeps the repo chosen", async () => {
+  host.add.mockRejectedValue(
+    new ORPCError("REPO.NOT_A_REPOSITORY", {
+      message: "REPO.NOT_A_REPOSITORY",
+    }),
+  );
+  await openNewTask();
+  openMenu("Repository: platform");
+
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Add a repository…" }),
+  );
+
+  expect(
+    await screen.findByText("That folder is not in a git repository."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Repository: platform" }),
+  ).toBeInTheDocument();
+});
+
+it("changes nothing when the folder picker is cancelled", async () => {
+  host.add.mockResolvedValue(null);
+  const { repos } = await openNewTask();
+  openMenu("Repository: platform");
+
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Add a repository…" }),
+  );
+
+  await vi.waitFor(() => {
+    expect(host.add).toHaveBeenCalledOnce();
+  });
+  expect(repos()?.repos).toEqual([PLATFORM, WIDGET]);
+});
+
+it("proposes the last repo the host kept, marked Last used", async () => {
+  await openNewTask({
+    preferences: { ...PREFERENCES, lastRepo: WIDGET.id },
+  });
+  openMenu("Repository: widget");
+
+  const widget = await screen.findByRole("menuitemradio", {
+    name: /^widget/u,
+  });
+  expect(widget).toHaveTextContent("widgetLast used");
+  expect(widget).toBeChecked();
+  expect(
+    screen.getByRole("menuitemradio", { name: "platform" }),
+  ).not.toBeChecked();
+});
+
+it("falls back on the first repository when the last one is gone", async () => {
+  await openNewTask({
+    preferences: {
+      ...PREFERENCES,
+      lastRepo: "0190a4c0-0000-7000-8000-0000000000ff",
+    },
+  });
+
+  expect(
+    screen.getByRole("button", { name: "Repository: platform" }),
+  ).toBeInTheDocument();
+});
+
+it("shows the model, the effort and the permission mode the host kept", async () => {
+  await openNewTask({
+    preferences: {
+      ...PREFERENCES,
+      model: "sonnet",
+      effort: "max",
+      permissionMode: "accept-edits",
+    },
+  });
+
+  expect(
+    screen.getByRole("button", { name: "Model: Sonnet" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Effort: Max" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Permissions: Accept edits" }),
+  ).toBeInTheDocument();
+});
+
+it("shows a kept model the page does not list by its own id, checked, and still offers the others", async () => {
+  await openNewTask({
+    preferences: { ...PREFERENCES, model: "claude-opus-5-5" },
+  });
+  openMenu("Model: claude-opus-5-5");
+
+  await screen.findByRole("menu");
+  expect(
+    screen
+      .getAllByRole("menuitemradio")
+      .map((item) => [item.textContent, item.getAttribute("aria-checked")]),
+  ).toEqual([
+    ["FableFor the hardest tasks", "false"],
+    ["OpusFor complex tasks", "false"],
+    ["SonnetFast and capable", "false"],
+    ["HaikuFastest, for small tasks", "false"],
+    ["claude-opus-5-5", "true"],
+  ]);
+});
+
+it("lists the five permission modes with their descriptions, the kept one checked", async () => {
+  await openNewTask();
+  openMenu("Permissions: Default");
+
+  const menu = await screen.findByRole("menu");
+  expect(menu).toHaveTextContent(/^Permissions/u);
+  expect(
+    screen
+      .getAllByRole("menuitemradio")
+      .map((item) => [item.textContent, item.getAttribute("aria-checked")]),
+  ).toEqual([
+    ["DefaultYour Claude Code settings", "true"],
+    ["AskAsks before edits and commands", "false"],
+    ["Accept editsEdits without asking, asks for commands", "false"],
+    ["AutoAsks only for risky actions", "false"],
+    ["Full accessNever asks", "false"],
+  ]);
+});
+
+it("keeps a permission mode the user picks, and shows it at once", async () => {
+  const { preferences } = await openNewTask();
+  openMenu("Permissions: Default");
+
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Full access/u }),
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Permissions: Full access" }),
+  ).toBeInTheDocument();
+  expect(host.setPreference).toHaveBeenCalledWith({
+    name: "permissionMode",
+    value: "full-access",
+  });
+  expect(preferences()?.permissionMode).toBe("full-access");
+});
+
+it("goes back to the mode the host kept, and says so, when it refuses the one picked", async () => {
+  host.setPreference.mockRejectedValue(new Error("lost"));
+  await openNewTask();
+  openMenu("Permissions: Default");
+
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Ask/u }));
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Permissions: Default" }),
+  ).toBeInTheDocument();
+});
+
+it("says the choices are loading while the host has not answered, and offers to load them again when it failed", async () => {
+  host.getPreferences.mockRejectedValueOnce(new Error("lost"));
+  await openNewTask({ preferences: null });
+  const menu = await screen.findByRole("button", {
+    name: "Model: Could not be loaded",
+  });
+  host.getPreferences.mockResolvedValue(PREFERENCES);
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
+
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Try again" }));
+
+  expect(
+    await screen.findByRole("button", { name: "Model: Opus" }),
+  ).toBeInTheDocument();
+});
+
+it("keeps the draft as it is typed, and empties it with the launch", async () => {
+  host.create.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewTask();
+
+  fireEvent.change(prompt, { target: { value: "Fix the" } });
+  expect(localStorage.getItem("verdikt:new-task-draft")).toBe("Fix the");
+  fireEvent.change(prompt, { target: { value: "Fix the login" } });
+  expect(localStorage.getItem("verdikt:new-task-draft")).toBe("Fix the login");
+
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.create).toHaveBeenCalledOnce();
+  });
+  expect(localStorage.getItem("verdikt:new-task-draft")).toBeNull();
+});
+
+it("comes back with the draft it left", async () => {
+  const first = await openNewTask();
+  fireEvent.change(first.prompt, { target: { value: "Half a thought" } });
+  first.leave();
+
+  const { prompt } = await openNewTask({ draft: "kept" });
+
+  expect(prompt).toHaveValue("Half a thought");
+});
+
+it("goes back with Esc while the prompt is empty", async () => {
+  const { prompt, pathname } = await openNewTask();
+
+  pressEscape(prompt);
+
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/");
+  });
+});
+
+it("stays with Esc while the focused prompt holds text, and goes back once the focus left it", async () => {
+  const { prompt, pathname } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Fix the login" } });
+
+  pressEscape(prompt);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(pathname()).toBe("/new-task");
+
+  act(() => {
+    prompt.blur();
+  });
+  pressEscape(screen.getByRole("heading", { name: "What are we working on?" }));
+  await vi.waitFor(() => {
+    expect(pathname()).toBe("/");
+  });
+});
+
+it("closes an open menu with Esc and stays on New task", async () => {
+  const { pathname } = await openNewTask();
+  openMenu("Model: Opus");
+
+  pressEscape(await screen.findByRole("menu"));
+
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+  expect(pathname()).toBe("/new-task");
+});
+
+it("gives the focus back to the menu button once a choice closed its menu", async () => {
+  await openNewTask();
+  openMenu("Effort: High");
+
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Max/u }));
+
+  await vi.waitFor(() => {
+    expect(screen.getByRole("button", { name: /^Effort: /u })).toHaveFocus();
+  });
+});
+
+it("keeps a menu open when it is opened again right after a choice closed it", async () => {
+  await openNewTask();
+  openMenu("Effort: High");
+
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Max/u }));
+  openMenu(/^Effort: /u);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  expect(screen.getByRole("menu")).toHaveFocus();
+});
+
+function playMenuAnimations(): void {
+  const computed = window.getComputedStyle.bind(window);
+  const spy = vi.spyOn(window, "getComputedStyle");
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  spy.mockImplementation((element) => {
+    const style = computed(element);
+    if (
+      !(element instanceof HTMLElement) ||
+      element.getAttribute("data-slot") !== "dropdown-menu-content"
+    ) {
+      return style;
+    }
+    return new Proxy(style, {
+      get: (target, property) => {
+        if (property === "animationName") {
+          return element.getAttribute("data-state") === "closed"
+            ? "exit"
+            : "enter";
+        }
+        const value: unknown = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+}
+
+it("opens a menu again when its button is pressed while the menu still plays its closing animation", async () => {
+  playMenuAnimations();
+  await openNewTask();
+  openMenu("Effort: High");
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Max/u }));
+  expect(screen.getByRole("menu")).toHaveAttribute("data-state", "closed");
+
+  openMenu(/^Effort: /u);
+
+  expect(screen.getByRole("button", { name: /^Effort: /u })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
+});
+
+it("closes an open menu when its button is pressed again", async () => {
+  await openNewTask();
+  openMenu("Effort: High");
+  expect(await screen.findByRole("menu")).toBeInTheDocument();
+
+  openMenu("Effort: High");
+
+  expect(screen.getByRole("button", { name: "Effort: High" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("names Launch and its shortcut in its tooltip", async () => {
+  await openNewTask();
+
+  act(() => {
+    launchButton().focus();
+  });
+
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Launch⌘↵$/u);
+});
+
+it("launches with ⌘↵ while a menu button has the focus, instead of opening its menu", async () => {
+  host.create.mockReturnValue(new Promise(() => undefined));
+  const { prompt } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Fix the login" } });
+  const repository = screen.getByRole("button", {
+    name: "Repository: platform",
+  });
+
+  fireEvent.keyDown(repository, { key: "Enter", code: "Enter", metaKey: true });
+
+  await vi.waitFor(() => {
+    expect(host.create).toHaveBeenCalledOnce();
+  });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+function skillNames(): string[] {
+  return screen
+    .getAllByRole("option")
+    .map((option) => option.textContent ?? "");
+}
+
+it("lists the skills of the chosen repo from what is loaded, without asking the host on opening", async () => {
+  const { prompt } = await openNewTask();
+  expect(host.listSkills).not.toHaveBeenCalled();
+
+  fireEvent.change(prompt, { target: { value: "/" } });
+
+  expect(screen.getByRole("listbox", { name: "Skills" })).toBeInTheDocument();
+  expect(skillNames()).toEqual([
+    "/code-reviewReview a branch.",
+    "/create-planWrite a phased plan.",
+    "/tdd",
+  ]);
+  expect(host.listSkills).toHaveBeenCalledWith({ repoId: PLATFORM.id });
+});
+
+it("launches with ⌘↵ while the skill list is open", async () => {
+  host.create.mockReturnValue(new Promise(() => undefined));
+  const { prompt, pathname } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Fix it with /cr" } });
+  expect(screen.getByRole("listbox", { name: "Skills" })).toBeInTheDocument();
+
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.create).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "Fix it with /cr" }),
+    );
+  });
+  expect(pathname()).toMatch(/^\/tasks\//u);
+});
+
+it("closes the skill list with Esc and stays on New task", async () => {
+  const { prompt, pathname } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "/" } });
+
+  pressEscape(prompt);
+
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(pathname()).toBe("/new-task");
+});
+
+it("lists no skill without a repo", async () => {
+  const { prompt } = await openNewTask({ repos: { repos: [] } });
+
+  fireEvent.change(prompt, { target: { value: "/" } });
+
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(host.listSkills).not.toHaveBeenCalled();
+});
+
+function dropFiles(
+  on: HTMLElement,
+  pathByName: Record<string, string | null>,
+): void {
+  Reflect.set(window, DESKTOP_GLOBAL, {
+    platform: "darwin",
+    versions: { electron: "0", chrome: "0", node: "0" },
+    pathOfFile: (file: File) => pathByName[file.name] ?? null,
+  });
+  fireEvent.drop(on, {
+    dataTransfer: {
+      types: ["Files"],
+      files: Object.keys(pathByName).map((name) => new File(["x"], name)),
+    },
+  });
+}
+
+it("keeps the path of a dropped file in the draft", async () => {
+  const { prompt } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Read" } });
+
+  dropFiles(prompt, { "dropped.md": "/Users/me/dropped.md" });
+
+  expect(prompt).toHaveValue("Read /Users/me/dropped.md ");
+  expect(localStorage.getItem("verdikt:new-task-draft")).toBe(
+    "Read /Users/me/dropped.md ",
+  );
+});
+
+it("says a dropped item has no path on this Mac, and keeps the draft", async () => {
+  const { prompt } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Read" } });
+
+  dropFiles(prompt, { "image.png": null });
+
+  expect(
+    await screen.findByText("That item has no path on this Mac."),
+  ).toBeInTheDocument();
+  expect(prompt).toHaveValue("Read");
+});
+
+it("inserts the dropped files that have a path, and says one item had none", async () => {
+  const { prompt } = await openNewTask();
+  fireEvent.change(prompt, { target: { value: "Read" } });
+
+  dropFiles(prompt, {
+    "dropped.md": "/Users/me/dropped.md",
+    "image.png": null,
+  });
+
+  expect(
+    await screen.findByText("That item has no path on this Mac."),
+  ).toBeInTheDocument();
+  expect(prompt).toHaveValue("Read /Users/me/dropped.md ");
+});

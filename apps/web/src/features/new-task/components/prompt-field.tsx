@@ -1,0 +1,308 @@
+import type { Skill } from "@repo/sdk";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+
+import { Kbd } from "~/components/ui/kbd";
+import {
+  PromptFieldDropHint,
+  PromptFieldList,
+  PromptFieldListHeader,
+  PromptFieldMark,
+  PromptFieldOption,
+  PromptFieldRoot,
+  PromptFieldTextarea,
+  PromptFieldToken,
+} from "~/components/ui/prompt-field";
+import { pathsOf, withPaths } from "~/features/new-task/lib/dropped-paths";
+import {
+  matching,
+  type PromptEdit,
+  type Segment,
+  segmentsOf,
+  SKILL_PREFIX,
+  type SkillToken,
+  tokenAt,
+  withSkill,
+} from "~/features/new-task/lib/skill-tokens";
+import type { PathOfFile } from "~/lib/dropped-file";
+
+type PromptFieldProps = {
+  ref?: React.Ref<HTMLTextAreaElement | null>;
+  value: string;
+  onChange: (value: string) => void;
+  skills: readonly Skill[];
+  onListOpen: () => void;
+  pathOfFile: PathOfFile;
+  onNoPath: () => void;
+  placeholder: string;
+};
+
+type Caret = { at: number | null; focused: boolean };
+
+const INSERT_KEYS = [
+  { key: "Enter", label: "↵" },
+  { key: "Tab", label: "Tab" },
+] as const;
+
+const INSERT_HINT = (
+  <>
+    {INSERT_KEYS.map(({ key, label }, index) => (
+      <Fragment key={key}>
+        {index === 0 ? null : " or "}
+        <Kbd>{label}</Kbd>
+      </Fragment>
+    ))}{" "}
+    to insert
+  </>
+);
+
+function carriesFiles(event: React.DragEvent): boolean {
+  return event.dataTransfer.types.includes("Files");
+}
+
+function collapsedCaret(field: HTMLTextAreaElement): number | null {
+  return field.selectionStart === field.selectionEnd
+    ? field.selectionStart
+    : null;
+}
+
+function MirrorWord({ text, name }: { text: string; name: string | null }) {
+  return name === null ? (
+    text
+  ) : (
+    <PromptFieldMark data-skill={name}>{text}</PromptFieldMark>
+  );
+}
+
+function MirrorSegment({ segment }: { segment: Segment }) {
+  switch (segment.kind) {
+    case "text": {
+      return segment.text;
+    }
+    case "skill": {
+      return <MirrorWord text={segment.text} name={segment.name} />;
+    }
+    case "token": {
+      return (
+        <PromptFieldToken>
+          <MirrorWord text={segment.text} name={segment.name} />
+        </PromptFieldToken>
+      );
+    }
+  }
+}
+
+function isInsertKey(event: React.KeyboardEvent<HTMLTextAreaElement>): boolean {
+  if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey) {
+    return false;
+  }
+  if (event.metaKey || event.shiftKey) {
+    return false;
+  }
+  return INSERT_KEYS.some(({ key }) => key === event.key);
+}
+
+export function PromptField({
+  ref,
+  value,
+  onChange,
+  skills,
+  onListOpen,
+  pathOfFile,
+  onNoPath,
+  placeholder,
+}: PromptFieldProps) {
+  const listId = useId();
+  const [caret, setCaret] = useState<Caret>({ at: null, focused: false });
+  const [highlighted, setHighlighted] = useState(0);
+  const [dismissedFor, setDismissedFor] = useState<string | null>(null);
+  const [fileOver, setFileOver] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const inserted = useRef<PromptEdit | null>(null);
+
+  const token: SkillToken | null =
+    caret.at === null ? null : tokenAt(value, caret.at);
+  const rows = token === null ? [] : matching(skills, token.typed);
+  const open = caret.focused && rows.length > 0 && dismissedFor !== value;
+  const active = rows.length === 0 ? 0 : highlighted % rows.length;
+  const optionId = (index: number): string => `${listId}-option-${index}`;
+  const segments = segmentsOf(value, {
+    names: new Set(skills.map((skill) => skill.name)),
+    token: open ? token : null,
+  });
+
+  useImperativeHandle<HTMLTextAreaElement | null, HTMLTextAreaElement | null>(
+    ref,
+    () => field.current,
+    [],
+  );
+
+  const announceOpen = useEffectEvent(onListOpen);
+  useEffect(() => {
+    if (open) {
+      announceOpen();
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const next = inserted.current;
+    if (next?.text !== value) {
+      return;
+    }
+    field.current?.setSelectionRange(next.caret, next.caret);
+    inserted.current = null;
+  }, [value]);
+
+  const keepCaret = (target: HTMLTextAreaElement): void => {
+    setCaret({ at: collapsedCaret(target), focused: true });
+  };
+
+  const apply = (edit: PromptEdit): void => {
+    field.current?.focus();
+    setHighlighted(0);
+    setCaret({ at: edit.caret, focused: true });
+    inserted.current = edit;
+    onChange(edit.text);
+  };
+
+  const insert = (index: number): void => {
+    const skill = rows[index];
+    if (token === null || skill === undefined) {
+      return;
+    }
+    apply(withSkill(value, { token, name: skill.name }));
+  };
+
+  const onDragOver = (event: React.DragEvent): void => {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setFileOver(true);
+  };
+
+  const onDrop = (event: React.DragEvent): void => {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    setFileOver(false);
+    const { paths, missing } = pathsOf(
+      [...event.dataTransfer.files],
+      pathOfFile,
+    );
+    if (missing > 0) {
+      onNoPath();
+    }
+    if (paths.length > 0) {
+      apply(withPaths(value, paths));
+    }
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (!open) {
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : rows.length - 1;
+      setHighlighted((active + step) % rows.length);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setDismissedFor(value);
+      return;
+    }
+    if (isInsertKey(event)) {
+      event.preventDefault();
+      insert(active);
+    }
+  };
+
+  return (
+    <PromptFieldRoot
+      onDragEnter={onDragOver}
+      onDragOver={onDragOver}
+      onDragLeave={(event) => {
+        const to = event.relatedTarget;
+        if (!(to instanceof Node && event.currentTarget.contains(to))) {
+          setFileOver(false);
+        }
+      }}
+      onDrop={onDrop}
+    >
+      <PromptFieldTextarea
+        ref={field}
+        mirror={segments.map((segment, index) => (
+          <MirrorSegment key={index} segment={segment} />
+        ))}
+        aria-label="Prompt"
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? optionId(active) : undefined}
+        spellCheck={false}
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => {
+          setHighlighted(0);
+          keepCaret(event.target);
+          onChange(event.target.value);
+        }}
+        onSelect={(event) => {
+          keepCaret(event.currentTarget);
+        }}
+        onFocus={(event) => {
+          keepCaret(event.currentTarget);
+        }}
+        onBlur={() => {
+          setCaret({ at: null, focused: false });
+        }}
+        onKeyDown={onKeyDown}
+      />
+      {open ? (
+        <PromptFieldList id={listId} aria-label="Skills">
+          <PromptFieldListHeader
+            title="Skills"
+            source=".claude/skills/"
+            hint={INSERT_HINT}
+          />
+          {rows.map((skill, index) => (
+            <PromptFieldOption
+              key={skill.name}
+              id={optionId(index)}
+              label={`${SKILL_PREFIX}${skill.name}`}
+              description={skill.description}
+              selected={index === active}
+              onMouseMove={(event) => {
+                if (event.movementX !== 0 || event.movementY !== 0) {
+                  setHighlighted(index);
+                }
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                insert(index);
+              }}
+            />
+          ))}
+        </PromptFieldList>
+      ) : null}
+      {fileOver ? (
+        <PromptFieldDropHint
+          title="Drop to insert its path"
+          detail="The file is not copied: Claude reads it where it is."
+        />
+      ) : null}
+    </PromptFieldRoot>
+  );
+}

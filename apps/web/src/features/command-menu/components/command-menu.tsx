@@ -1,0 +1,309 @@
+import "~/features/command-menu/components/command-menu.css";
+import type { ArchivedList, Task } from "@repo/sdk";
+import type { QueryClient } from "@tanstack/react-query";
+import type { RegisteredRouter } from "@tanstack/react-router";
+import { Link2 } from "lucide-react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
+
+import { useAgentLaunchBlock } from "~/api/claude-code.queries";
+import { useDocLinkTarget } from "~/api/doc-link.queries";
+import { useCachedOpenIn } from "~/api/open-in.queries";
+import { useCachedTaskList } from "~/api/task-list.queries";
+import {
+  CommandDialog,
+  CommandGroup,
+  CommandInput,
+  CommandList,
+} from "~/components/ui/command";
+import { Kbd, KbdGroup } from "~/components/ui/kbd";
+import { CommandEmpty } from "~/features/command-menu/components/command-empty";
+import { CommandRow } from "~/features/command-menu/components/command-row";
+import { warmKeyGlyphs } from "~/features/command-menu/components/warm-key-glyphs";
+import {
+  keepMenuPrepared as keepRowsPrepared,
+  type MenuGroup,
+  menuGroups,
+  prepareWhenIdle,
+} from "~/features/command-menu/lib/commands";
+import { linkGroup } from "~/features/command-menu/lib/link-source";
+import type {
+  MenuEffects,
+  MenuItem,
+  RunOutcome,
+  ShownDocument,
+} from "~/features/command-menu/lib/sources";
+import { useDocumentCopy } from "~/hooks/use-document-copy";
+import { useRunRowAction } from "~/hooks/use-row-actions";
+import { type DocLink, type DocLinkTarget, parseDocUrl } from "~/lib/doc-link";
+import { describeMenu } from "~/lib/open-in-menu";
+import { type Place, recentPlaces } from "~/lib/recent-places";
+import { type RowContext, rowContextOf } from "~/lib/row-actions";
+import { whenIdle } from "~/lib/when-idle";
+
+export type DocumentOnScreen = {
+  taskId: string;
+  path: string;
+  ofMember: boolean;
+};
+
+type CommandMenuProps = {
+  open: boolean;
+  opener: HTMLElement | null;
+  onOpenChange: (open: boolean) => void;
+  router: RegisteredRouter;
+  onScreen: Place | null;
+  documentOnScreen: DocumentOnScreen | null;
+  archived: ArchivedList | null;
+  onSearch: () => void;
+};
+
+type CommandMenuBodyProps = {
+  onScreen: Place | null;
+  shownDocument: ShownDocument | null;
+  rowContext: RowContext;
+  archived: ArchivedList | null;
+  onSearch: () => void;
+  onChoose: (item: MenuItem) => void;
+};
+
+const NO_TASKS: readonly Task[] = [];
+
+const NO_GROUPS: readonly MenuGroup[] = [];
+
+const PLACEHOLDER = "Go to a task, a session, a document, or run a command…";
+
+export function keepMenuPrepared(queryClient: QueryClient): () => void {
+  const stopPreparingRows = keepRowsPrepared(queryClient);
+  const cancelWarmUp = whenIdle(warmKeyGlyphs);
+  return () => {
+    stopPreparingRows();
+    cancelWarmUp();
+  };
+}
+
+function nameOf(path: string): string {
+  return path.split("/").at(-1) ?? path;
+}
+
+function useShownDocument({
+  taskId,
+  path,
+  ofMember,
+}: DocumentOnScreen): ShownDocument {
+  const choices = useDocumentCopy({ taskId, path, ofMember, shown: true });
+  return { name: nameOf(path), choices };
+}
+
+function BodyOnDocument({
+  document,
+  ...body
+}: Omit<CommandMenuBodyProps, "shownDocument"> & {
+  document: DocumentOnScreen;
+}) {
+  const shownDocument = useShownDocument(document);
+  return <CommandMenuBody {...body} shownDocument={shownDocument} />;
+}
+
+export function CommandMenu({
+  open,
+  opener,
+  onOpenChange,
+  router,
+  onScreen,
+  documentOnScreen,
+  archived,
+  onSearch,
+}: CommandMenuProps) {
+  const chosen = useRef<Promise<RunOutcome> | null>(null);
+  const agentLaunchBlock = useAgentLaunchBlock();
+  const openIn = useCachedOpenIn().data;
+  const rowContext = rowContextOf(
+    {
+      surface: "command-menu",
+      shownSessionId: onScreen?.sessionId ?? null,
+      openIn: openIn === undefined ? null : describeMenu(openIn.items),
+    },
+    agentLaunchBlock,
+  );
+  const go: MenuEffects["go"] = async (destination) => {
+    const before = router.state.location.href;
+    await router.navigate(destination);
+    return router.state.location.href === before ? "stayed" : "navigated";
+  };
+  const runRowAction = useRunRowAction({
+    context: rowContext,
+    onRename: (target) =>
+      go({
+        to: "/tasks/$taskId",
+        params: { taskId: target.task.id },
+        search: { rename: true },
+      }),
+  });
+
+  const body = {
+    onScreen,
+    rowContext,
+    archived,
+    onSearch,
+    onChoose: (item: MenuItem) => {
+      chosen.current = item.run({ go, runRowAction });
+      onOpenChange(false);
+    },
+  };
+
+  return (
+    <CommandDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      returnFocusTo={opener}
+      onCloseAutoFocus={(event) => {
+        const stayed = chosen.current;
+        if (stayed === null) {
+          return;
+        }
+        chosen.current = null;
+        event.preventDefault();
+        void stayed.then((ran) => {
+          if (ran === "stayed" && opener?.isConnected === true) {
+            opener.focus();
+          }
+        });
+      }}
+    >
+      {documentOnScreen === null ? (
+        <CommandMenuBody {...body} shownDocument={null} />
+      ) : (
+        <BodyOnDocument {...body} document={documentOnScreen} />
+      )}
+    </CommandDialog>
+  );
+}
+
+function MenuGroups({
+  groups,
+  onChoose,
+}: {
+  groups: readonly MenuGroup[];
+  onChoose: (item: MenuItem) => void;
+}) {
+  return groups.map(({ key, heading, items }) => (
+    <CommandGroup key={key} heading={heading}>
+      {items.map((item) => (
+        <CommandRow
+          key={item.id}
+          item={item}
+          onSelect={() => {
+            onChoose(item);
+          }}
+        />
+      ))}
+    </CommandGroup>
+  ));
+}
+
+function LinkResults({
+  link,
+  target,
+  onChoose,
+}: {
+  link: DocLink;
+  target: DocLinkTarget;
+  onChoose: (item: MenuItem) => void;
+}) {
+  const group = linkGroup(link, target);
+  return (
+    <MenuGroups
+      groups={group.items.length > 0 ? [group] : NO_GROUPS}
+      onChoose={onChoose}
+    />
+  );
+}
+
+function CommandMenuBody({
+  onScreen,
+  shownDocument,
+  rowContext,
+  archived,
+  onSearch,
+  onChoose,
+}: CommandMenuBodyProps) {
+  const [query, setQuery] = useState("");
+  const [recent] = useState(recentPlaces);
+  const [searchable, setSearchable] = useState<ArchivedList | null>(null);
+  const tasks = useCachedTaskList().data?.tasks ?? NO_TASKS;
+  const listed = useDeferredValue(true, false);
+  const pasted = parseDocUrl(query);
+  const target = useDocLinkTarget(pasted);
+  const link = target === null ? null : pasted;
+  const groups =
+    listed && link === null
+      ? menuGroups(query, {
+          tasks,
+          archived: searchable,
+          onScreen,
+          recent,
+          rowContext,
+          shownDocument,
+        })
+      : NO_GROUPS;
+
+  useEffect(
+    () =>
+      prepareWhenIdle({ tasks, archived }, () => {
+        setSearchable(archived);
+      }),
+    [tasks, archived],
+  );
+
+  return (
+    <>
+      <CommandInput
+        value={query}
+        onValueChange={(typed) => {
+          setQuery(typed);
+          if (typed.trim() !== "") {
+            onSearch();
+          }
+        }}
+        placeholder={PLACEHOLDER}
+        spellCheck={false}
+      />
+      <CommandList className="mb-1 max-h-[min(528px,62vh)]">
+        {link === null || target === null ? (
+          <MenuGroups groups={groups} onChoose={onChoose} />
+        ) : (
+          <LinkResults link={link} target={target} onChoose={onChoose} />
+        )}
+        {listed && link === null && groups.length === 0 && (
+          <CommandEmpty query={query.trim()} />
+        )}
+      </CommandList>
+      <div className="-mx-1 -mb-1 flex h-9 items-center gap-4 border-t bg-muted/40 px-3.5 text-detail-muted">
+        {link === null ? (
+          <>
+            <span className="flex items-center gap-1.5">
+              <KbdGroup>
+                <Kbd>↑</Kbd>
+                <Kbd>↓</Kbd>
+              </KbdGroup>
+              Navigate
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Kbd>↵</Kbd>
+              Open
+            </span>
+          </>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <Link2 className="size-3.5" />
+            A pasted Verdikt link opens its document
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-1.5">
+          <Kbd>esc</Kbd>
+          Close
+        </span>
+      </div>
+    </>
+  );
+}

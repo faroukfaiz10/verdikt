@@ -1,0 +1,185 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+
+import {
+  type ConnectError,
+  ConnectForm,
+} from "~/features/settings/components/connect-form";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+const UNREACHABLE: ConnectError = {
+  field: "server",
+  text: "Can't reach verdikt.northwind.dev. Check the address and your network, then try again.",
+  offline: true,
+};
+
+type Props = Partial<React.ComponentProps<typeof ConnectForm>>;
+
+function showForm(props: Props = {}) {
+  const onConnect = props.onConnect ?? vi.fn();
+  render(
+    <ConnectForm
+      onConnect={onConnect}
+      pending={props.pending ?? false}
+      error={props.error ?? null}
+      failedBefore={props.failedBefore ?? false}
+      announcement={props.announcement ?? null}
+    />,
+  );
+  return onConnect;
+}
+
+it("asks for a server, an email and a password", () => {
+  showForm();
+
+  expect(
+    screen.getByRole("heading", { name: "Connect with an existing account" }),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText("Server")).toHaveAttribute(
+    "placeholder",
+    "https://verdikt.your-company.com",
+  );
+  expect(screen.getByLabelText("Email")).toHaveAttribute("type", "email");
+  expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+  expect(
+    screen.getByText(
+      "Invited? Open the invitation link instead: it creates your password.",
+    ),
+  ).toBeInTheDocument();
+});
+
+it("keeps what is typed, and offers Connect while no attempt failed", () => {
+  showForm();
+
+  fireEvent.change(screen.getByLabelText("Server"), {
+    target: { value: "https://verdikt.example.com" },
+  });
+
+  expect(screen.getByLabelText("Server")).toHaveValue(
+    "https://verdikt.example.com",
+  );
+  const connect = screen.getByRole("button", { name: /^Connect/ });
+  expect(connect).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("reports what was typed on Connect, even an address without a scheme", () => {
+  const onConnect = showForm();
+  fireEvent.change(screen.getByLabelText("Server"), {
+    target: { value: "verdikt.northwind.dev" },
+  });
+  fireEvent.change(screen.getByLabelText("Email"), {
+    target: { value: "alex@northwind.dev" },
+  });
+  fireEvent.change(screen.getByLabelText("Password"), {
+    target: { value: "correct-horse" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Connect/ }));
+
+  expect(onConnect).toHaveBeenCalledExactlyOnceWith({
+    server: "verdikt.northwind.dev",
+    email: "alex@northwind.dev",
+    password: "correct-horse",
+  });
+});
+
+it("greys the button out while the attempt runs", () => {
+  showForm({ pending: true });
+
+  expect(screen.getByRole("button", { name: /^Connect/ })).toBeDisabled();
+});
+
+it("offers Try again once an attempt failed", () => {
+  showForm({ failedBefore: true, error: UNREACHABLE });
+
+  expect(screen.getByRole("button", { name: /^Try again/ })).toBeEnabled();
+});
+
+it("says a server error under the Server field, which it marks invalid", () => {
+  showForm({ error: UNREACHABLE, failedBefore: true });
+
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent(UNREACHABLE.text);
+  expect(screen.getByLabelText("Server")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  expect(screen.getByLabelText("Server")).toHaveAccessibleDescription(
+    UNREACHABLE.text,
+  );
+  expect(screen.getByLabelText("Email")).not.toHaveAttribute("aria-invalid");
+});
+
+it("says a refused sign-in under the email and the password, which it marks invalid", () => {
+  const text = "Wrong email or password for verdikt.northwind.dev.";
+  showForm({
+    error: { field: "credentials", text, offline: false },
+    failedBefore: true,
+  });
+
+  expect(screen.getByRole("alert")).toHaveTextContent(text);
+  expect(screen.getByLabelText("Email")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  expect(screen.getByLabelText("Password")).toHaveAccessibleDescription(text);
+  expect(screen.getByLabelText("Server")).not.toHaveAttribute("aria-invalid");
+});
+
+it("says a form error above its foot, and marks no field", () => {
+  const text =
+    "Verdikt can't keep your sign-in in the keychain, so it did not connect.";
+  showForm({ error: { field: "form", text, offline: false } });
+
+  expect(screen.getByRole("alert")).toHaveTextContent(text);
+  for (const label of ["Server", "Email", "Password"]) {
+    expect(screen.getByLabelText(label)).not.toHaveAttribute("aria-invalid");
+  }
+});
+
+it("connects with ⌘↵ from anywhere in the form, without showing it in the button", () => {
+  const onConnect = showForm();
+  fireEvent.change(screen.getByLabelText("Server"), {
+    target: { value: "https://verdikt.example.com" },
+  });
+
+  fireEvent.keyDown(screen.getByLabelText("Server"), {
+    key: "Enter",
+    code: "Enter",
+    metaKey: true,
+  });
+
+  expect(onConnect).toHaveBeenCalledExactlyOnceWith({
+    server: "https://verdikt.example.com",
+    email: "",
+    password: "",
+  });
+  expect(screen.getByRole("button", { name: /Connect/ })).toHaveTextContent(
+    /^Connect$/u,
+  );
+});
+
+it("sends nothing on ⌘↵ while it is already connecting", () => {
+  const onConnect = showForm({ pending: true });
+
+  fireEvent.keyDown(window, { key: "Enter", code: "Enter", metaKey: true });
+
+  expect(onConnect).not.toHaveBeenCalled();
+});
+
+it("shows its announcement between the fields and the Connect button", () => {
+  showForm({ announcement: <p>What connecting shares</p> });
+
+  const announcement = screen.getByText("What connecting shares");
+  expect(
+    screen.getByLabelText("Password").compareDocumentPosition(announcement) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    announcement.compareDocumentPosition(
+      screen.getByRole("button", { name: /Connect/ }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});

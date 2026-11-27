@@ -1,0 +1,365 @@
+import type { ArchivedList } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  HeaderSlot,
+  HeaderSlotProvider,
+} from "~/components/app-shell/header-slot";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { ArchivedContainer } from "~/features/archived/archived.container";
+import {
+  archivedSearchMiddlewares,
+  validateArchivedSearch,
+} from "~/lib/archived-search";
+import { archivedQuery } from "~/lib/host-queries";
+
+const host = vi.hoisted(() => ({
+  archived: vi.fn<() => Promise<unknown>>(),
+  find: vi.fn<() => Promise<unknown>>(),
+  restore: vi.fn<(input: { taskId: string }) => Promise<unknown>>(),
+  restoreSession:
+    vi.fn<(input: { taskId: string; sessionId: string }) => Promise<unknown>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  return {
+    hostConnectionStatus: () => "connected",
+    onHostConnectionChange: () => () => undefined,
+    orpc: createTanstackQueryUtils({
+      task: {
+        archived: () => host.archived(),
+        list: () => new Promise(() => undefined),
+        restore: (input: { taskId: string }) => host.restore(input),
+        restoreSettled: () => new Promise(() => undefined),
+        restoreWorktree: () => new Promise(() => undefined),
+        worktreePresence: () => new Promise(() => undefined),
+        restoreRun: () => new Promise(() => undefined),
+      },
+      session: {
+        restore: (input: { taskId: string; sessionId: string }) =>
+          host.restoreSession(input),
+      },
+      claudeCode: { find: () => host.find() },
+    } as never),
+  };
+});
+
+const ARCHIVED: ArchivedList = {
+  tasks: [
+    {
+      id: "0190a4c0-0000-7000-8000-000000000001",
+      title: "Rate card export",
+      repoName: "platform",
+      sessionCount: 2,
+      documentCount: 4,
+      archivedAt: "2026-11-12T12:00:00.000Z",
+    },
+    {
+      id: "0190a4c0-0000-7000-8000-000000000002",
+      title: "Fix login redirect loop",
+      repoName: "widget",
+      sessionCount: 1,
+      documentCount: 3,
+      archivedAt: "2026-11-08T12:00:00.000Z",
+    },
+  ],
+  sessions: [
+    {
+      id: "0190a4c0-0000-7000-8000-000000000011",
+      title: "Benchmark against staging",
+      taskId: "0190a4c0-0000-7000-8000-000000000021",
+      taskTitle: "Rate limiting on the public API",
+      repoName: "platform",
+      archivedAt: "2026-11-14T12:00:00.000Z",
+    },
+  ],
+};
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  for (const size of ["clientHeight", "clientWidth"] as const) {
+    vi.spyOn(HTMLElement.prototype, size, "get").mockReturnValue(600);
+  }
+  host.archived.mockReset();
+  host.archived.mockResolvedValue(ARCHIVED);
+  host.find.mockReset();
+  host.find.mockResolvedValue({
+    installation: { path: "/usr/local/bin/claude", version: "2.1.0" },
+  });
+  host.restore.mockReset();
+  host.restore.mockReturnValue(new Promise(() => undefined));
+  host.restoreSession.mockReset();
+  host.restoreSession.mockReturnValue(new Promise(() => undefined));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function renderAt(path: string) {
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <HeaderSlotProvider>
+          <header>
+            <HeaderSlot name="title" />
+            <HeaderSlot name="actions" />
+          </header>
+          <Outlet />
+        </HeaderSlotProvider>
+      </TooltipProvider>
+    ),
+  });
+  const appRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    id: "_app",
+    component: Outlet,
+  });
+  const archivedRoute = createRoute({
+    getParentRoute: () => appRoute,
+    path: "/archived",
+    validateSearch: validateArchivedSearch,
+    search: { middlewares: archivedSearchMiddlewares },
+    component: ArchivedContainer,
+  });
+  const history = createMemoryHistory({ initialEntries: [path] });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([appRoute.addChildren([archivedRoute])]),
+    history,
+  });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { router, history, queryClient };
+}
+
+function names(): (string | null)[] {
+  return within(screen.getByRole("list", { name: "Archived" }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+}
+
+async function field(): Promise<HTMLInputElement> {
+  const input = await screen.findByRole("textbox", { name: "Search archived" });
+  if (!(input instanceof HTMLInputElement)) {
+    throw new Error("The search field is not an input");
+  }
+  return input;
+}
+
+async function typeInto(input: HTMLInputElement, text: string): Promise<void> {
+  for (const char of text) {
+    fireEvent.change(input, { target: { value: input.value + char } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+describe("ArchivedContainer", () => {
+  it("lists every archived task and session under a header with their total", async () => {
+    renderAt("/archived");
+
+    expect(
+      await screen.findByRole("heading", { name: "Archived tasks" }),
+    ).toHaveTextContent("Tasks 2");
+    expect(
+      screen.getByRole("heading", { name: "Archived sessions" }),
+    ).toHaveTextContent("Sessions 1");
+    expect(screen.getByRole("main", { name: "Archived" })).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toHaveTextContent("Archived3");
+    expect(names()).toEqual([
+      "Tasks 2",
+      expect.stringContaining("Rate card export"),
+      expect.stringContaining("Fix login redirect loop"),
+      "Sessions 1",
+      expect.stringContaining("Benchmark against staging"),
+    ]);
+  });
+
+  it("filters by name as one types, writes the query into the URL in place, and keeps the total", async () => {
+    const { router, history } = renderAt("/archived");
+    const input = await field();
+    const entries = history.length;
+
+    await typeInto(input, "rate");
+
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ aq: "rate" });
+    });
+    expect(input).toHaveValue("rate");
+    expect(history.length).toBe(entries);
+    await waitFor(() => {
+      expect(names()).toEqual([
+        "Tasks 1",
+        expect.stringContaining("Rate card export"),
+        "Sessions 1",
+        expect.stringContaining("Benchmark against staging"),
+      ]);
+    });
+    expect(screen.getByRole("banner")).toHaveTextContent("Archived3");
+  });
+
+  it("says nothing matches, then brings the list back with Escape and drops aq", async () => {
+    const { router } = renderAt("/archived?aq=zzgl");
+
+    expect(
+      await screen.findByText("Nothing archived matches “zzgl”"),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(await field(), { key: "Escape" });
+
+    await waitFor(() => {
+      expect(router.state.location.href).toBe("/archived");
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Archived tasks" }),
+    ).toBeInTheDocument();
+  });
+
+  it("clears the query with the button", async () => {
+    const { router } = renderAt("/archived?aq=rate");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear the search" }),
+    );
+
+    await waitFor(() => {
+      expect(router.state.location.href).toBe("/archived");
+    });
+    expect(await field()).toHaveValue("");
+  });
+
+  it("says nothing is archived when there is nothing", async () => {
+    host.archived.mockResolvedValue({ tasks: [], sessions: [] });
+    renderAt("/archived");
+
+    expect(await screen.findByText("Nothing archived")).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toHaveTextContent("Archived0");
+  });
+
+  it("reads the list again when it is invalidated", async () => {
+    const { queryClient } = renderAt("/archived");
+    await screen.findByRole("heading", { name: "Archived sessions" });
+    host.archived.mockResolvedValue({ ...ARCHIVED, sessions: [] });
+
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: archivedQuery().queryKey,
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { name: "Archived sessions" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(host.archived).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows it is loading, then that the list could not be loaded", async () => {
+    const answer: { fail: (error: Error) => void } = { fail: () => undefined };
+    host.archived.mockReturnValue(
+      new Promise((_, reject) => {
+        answer.fail = reject;
+      }),
+    );
+    renderAt("/archived");
+
+    expect(
+      await screen.findByRole("status", { name: "Loading" }),
+    ).toBeInTheDocument();
+    act(() => {
+      answer.fail(new Error("down"));
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Archived tasks could not be loaded.",
+    );
+  });
+
+  it("takes a task out of the list when its Restore is clicked, and asks the host to restore it", async () => {
+    renderAt("/archived");
+    await screen.findByRole("heading", { name: "Archived tasks" });
+
+    const [first] = screen.getAllByRole("button", { name: "Restore" });
+    if (first === undefined) throw new Error("no Restore");
+    fireEvent.click(first);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Archived tasks" }),
+      ).toHaveTextContent("Tasks 1");
+    });
+    expect(host.restore).toHaveBeenCalledWith({
+      taskId: "0190a4c0-0000-7000-8000-000000000001",
+    });
+  });
+
+  it("takes a session out of the list when its Restore is clicked, and asks the host to put it back under its task", async () => {
+    renderAt("/archived");
+    await screen.findByRole("heading", { name: "Archived sessions" });
+
+    const last = screen.getAllByRole("button", { name: "Restore" }).at(-1);
+    if (last === undefined) throw new Error("no Restore");
+    fireEvent.click(last);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { name: "Archived sessions" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(host.restoreSession).toHaveBeenCalledWith({
+      taskId: "0190a4c0-0000-7000-8000-000000000021",
+      sessionId: "0190a4c0-0000-7000-8000-000000000011",
+    });
+    expect(host.restore).not.toHaveBeenCalled();
+  });
+
+  it("greys Restore out when Claude Code is not installed", async () => {
+    host.find.mockResolvedValue({ installation: null });
+    renderAt("/archived");
+    await screen.findByRole("heading", { name: "Archived tasks" });
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("button", { name: "Restore" })[0],
+      ).toHaveAttribute("aria-disabled", "true");
+    });
+  });
+});

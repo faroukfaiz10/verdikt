@@ -1,0 +1,40 @@
+import type { CommentThread } from "@repo/sdk";
+import { neutralisePasteControls } from "@repo/sdk/paste-safety";
+
+import type { PasteRequest } from "~/hooks/use-paste-request";
+import { firstNameOf } from "~/lib/member-document";
+
+const CHANGED = "(this passage has changed since the comment)";
+
+function lines(text: string): string[] {
+  return text.replaceAll(/\r\n?/gu, "\n").split("\n");
+}
+
+function threadText(
+  thread: CommentThread,
+  outdated: ReadonlySet<string>,
+): string {
+  const named = thread.comments.length > 1;
+  const quote = lines(thread.anchor.exact).map((line) => `> ${line}`);
+  const changed = outdated.has(thread.id) ? [CHANGED] : [];
+  const comments = thread.comments
+    .filter((comment) => !comment.deleted)
+    .map((comment) => {
+      const body = lines(comment.body).join("\n");
+      return named ? `${firstNameOf(comment.author.name)}: ${body}` : body;
+    });
+  return `${[...quote, ...changed].join("\n")}\n${comments.join("\n")}`;
+}
+
+export function buildPasteText({
+  path,
+  threads,
+  outdated,
+}: Pick<PasteRequest, "path" | "threads" | "outdated">): string {
+  const count =
+    threads.length === 1 ? "A comment" : `${threads.length} comments`;
+  const blocks = threads.map((thread) => threadText(thread, outdated));
+  return neutralisePasteControls(
+    `${count} on ${path}:\n\n${blocks.join("\n\n")}\n`,
+  );
+}

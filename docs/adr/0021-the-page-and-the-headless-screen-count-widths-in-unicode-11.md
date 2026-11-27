@@ -1,0 +1,7 @@
+---
+status: accepted
+---
+
+# 0021 — The page and the headless screen count widths in Unicode 11
+
+A snapshot is the headless screen of the PTY process written out as text, which the page's xterm parses again, so it restores the same screen only when both count a character's width the same way. `@xterm/headless` counts in Unicode 6 by default, where most emoji and many symbols take one cell, while the page's xterm counts in Unicode 11, where they take two, as in the terminals `claude` is written for. A program that places its cursor by column, as `claude`'s interface does, then draws a different screen on each side, and the snapshot of ADR-0012 shifts characters and the cursor after a reload or a hidden window, which breaks the "nothing missing" promise of ADR-0013. Both sides therefore load `@xterm/addon-unicode11` 0.9.0 and set `unicode.activeVersion` to `"11"`, as VS Code does in its ptyHost and its renderer and as Orca does in its headless emulator and its page. This replaces the list of libraries of ADR-0012, which otherwise stands: the headless screen is `@xterm/headless` 6.0.0 with `@xterm/addon-serialize` 0.14.0 and `@xterm/addon-unicode11` 0.9.0. We accept that an emoji joined by ZWJ still counts as several wide characters on both sides, as xterm's Unicode 11 provider does, since both sides agree; a provider that counts the sequence as one glyph, like Orca's, can come later on both sides at once.

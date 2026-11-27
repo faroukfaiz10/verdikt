@@ -1,0 +1,996 @@
+import type {
+  Document,
+  DocumentList,
+  OpenCommentCounts,
+  ScriptRun,
+  Task,
+  TaskList,
+} from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import {
+  HeaderSlot,
+  HeaderSlotProvider,
+} from "~/components/app-shell/header-slot";
+import { ToasterMount } from "~/components/app-shell/toaster-mount";
+import { toast } from "~/components/ui/sonner";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { TaskViewContainer } from "~/features/task-view/task-view.container";
+import { scriptRunQuery, taskListQuery } from "~/lib/host-queries";
+import {
+  taskViewSearchMiddlewares,
+  validateTaskViewSearch,
+} from "~/lib/task-view-search";
+
+const host = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<unknown>>(),
+  rename: vi.fn<(input: unknown) => Promise<null>>(),
+  turn: vi.fn<(input: unknown) => Promise<null>>(),
+  find: vi.fn<() => Promise<unknown>>(),
+  documents: vi.fn<(input: unknown) => Promise<DocumentList>>(),
+  openTask: vi.fn<(input: unknown) => Promise<unknown>>(),
+  countOpen: vi.fn<(input: unknown) => Promise<OpenCommentCounts>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: {
+      list: () => host.list(),
+      create: () => host.list(),
+      rename: (input: unknown) => host.rename(input),
+      turn: (input: unknown) => host.turn(input),
+      worktreePresence: () => new Promise(() => undefined),
+      restoreRun: () => new Promise(() => undefined),
+    },
+    claudeCode: { find: () => host.find() },
+    comment: { countOpen: (input: unknown) => host.countOpen(input) },
+    script: { get: () => new Promise(() => undefined) },
+    document: {
+      list: (input: unknown) => host.documents(input),
+      watchList: () => new Promise(() => undefined),
+    },
+    openIn: {
+      list: () =>
+        Promise.resolve({
+          items: [
+            { id: "zed", kind: "editor", name: "Zed", hidden: false },
+            { id: "finder", kind: "finder", name: "Finder", hidden: false },
+          ],
+          detected: true,
+        }),
+      openTask: (input: unknown) => host.openTask(input),
+    },
+  };
+  return {
+    hostPlatform: "darwin",
+    hostConnectionStatus: () => "connected",
+    onHostConnectionChange: () => () => undefined,
+    orpc: createTanstackQueryUtils(client as never),
+  };
+});
+
+const TASK_ID = "0190a4c0-0000-7000-8000-000000000001";
+const BRANCH = "ada/fix-the-login";
+
+const READY: Task["worktree"] = {
+  status: "ready",
+  path: "/Users/me/Verdikt/worktrees/platform/fix-the-login",
+  failure: null,
+};
+
+const clipboard = { writeText: vi.fn<(text: string) => Promise<void>>() };
+
+const VIEW_PATH = `/tasks/${TASK_ID}`;
+
+type OpenViewOptions = { path?: string; question?: React.ReactNode };
+
+const PROMPT: Document = {
+  name: "task.md",
+  path: ".verdikt/tasks/fix-the-login/task.md",
+  kind: "markdown",
+  title: "task.md",
+  excerpt: "Fix the login on Safari.",
+  modifiedAt: "2026-11-15T09:00:00.000Z",
+  addedAt: null,
+  initialPrompt: true,
+};
+
+const PLAN: Document = {
+  name: "plan.md",
+  path: ".verdikt/tasks/fix-the-login/plan.md",
+  kind: "markdown",
+  title: "The plan",
+  excerpt: "Reproduce it first.",
+  modifiedAt: "2026-11-15T10:00:00.000Z",
+  addedAt: null,
+  initialPrompt: false,
+};
+
+class WideResizeObserver {
+  private readonly report: ResizeObserverCallback;
+
+  public constructor(report: ResizeObserverCallback) {
+    this.report = report;
+  }
+
+  public observe(target: Element): void {
+    const entry = {
+      target,
+      contentRect: { width: 712, height: 900 },
+    };
+    queueMicrotask(() => {
+      this.report([entry as never], this);
+    });
+  }
+
+  public unobserve(): void {}
+
+  public disconnect(): void {}
+}
+
+function task(worktree: Task["worktree"], overrides: Partial<Task> = {}): Task {
+  return {
+    id: TASK_ID,
+    title: "Fix the login",
+    pinned: false,
+    sessions: [],
+    repoName: "platform",
+    branch: worktree?.status === "ready" ? BRANCH : null,
+    worktree,
+    state: "on",
+    ...overrides,
+  };
+}
+
+beforeAll(() => {
+  vi.stubGlobal("ResizeObserver", WideResizeObserver);
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+beforeEach(() => {
+  host.openTask.mockReset();
+  host.list.mockReset();
+  host.list.mockReturnValue(new Promise(() => undefined));
+  host.rename.mockReset();
+  host.turn.mockReset();
+  host.find.mockReset();
+  host.find.mockResolvedValue({
+    installation: { path: "/usr/local/bin/claude", version: "2.1.0" },
+  });
+  host.documents.mockReset();
+  host.documents.mockReturnValue(new Promise(() => undefined));
+  host.countOpen.mockReset();
+  host.countOpen.mockResolvedValue({ counts: [] });
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(712);
+  clipboard.writeText.mockReset();
+  clipboard.writeText.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: clipboard,
+  });
+});
+
+afterEach(() => {
+  toast.dismiss();
+  vi.restoreAllMocks();
+});
+
+type ViewRouter = ReturnType<typeof createRouter>;
+
+let router: ViewRouter;
+
+function openView(
+  list: TaskList | null,
+  { path = VIEW_PATH, question = null }: OpenViewOptions = {},
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  if (list !== null) {
+    queryClient.setQueryData(taskListQuery().queryKey, list);
+  }
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <HeaderSlotProvider>
+          <header>
+            <HeaderSlot name="title" />
+            <HeaderSlot name="actions" />
+          </header>
+          <Outlet />
+          <ToasterMount />
+        </HeaderSlotProvider>
+      </TooltipProvider>
+    ),
+  });
+  const app = createRoute({
+    getParentRoute: () => rootRoute,
+    id: "_app",
+    component: () => <Outlet />,
+  });
+  router = createRouter({
+    routeTree: rootRoute.addChildren([
+      app.addChildren([
+        createRoute({
+          getParentRoute: () => app,
+          path: "/tasks/$taskId/",
+          validateSearch: validateTaskViewSearch,
+          search: { middlewares: taskViewSearchMiddlewares },
+          component: () => <TaskViewContainer question={question} />,
+        }),
+        createRoute({
+          getParentRoute: () => app,
+          path: "/tasks/$taskId/work",
+          component: () => <p>Work route</p>,
+        }),
+      ]),
+    ]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return queryClient;
+}
+
+function titleHeading(): Promise<HTMLElement> {
+  return screen.findByRole("heading", { level: 1 });
+}
+
+async function openMenu(): Promise<HTMLElement> {
+  const trigger = await screen.findByRole("button", { name: "More actions" });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  return screen.findByRole("menu");
+}
+
+it("puts Open in before More actions in the header, and opens the task in the chosen item", async () => {
+  host.openTask.mockResolvedValue({
+    shown: "~/Verdikt/worktrees/platform/fix-the-login",
+  });
+  openView({ tasks: [task(READY)] });
+
+  const banner = await screen.findByRole("banner");
+  const openIn = await within(banner).findByRole("button", {
+    name: /Open in/u,
+  });
+  const more = within(banner).getByRole("button", { name: "More actions" });
+  expect(
+    openIn.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.pointerDown(openIn, { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Finder/u }));
+
+  expect(
+    await screen.findByText("~/Verdikt/worktrees/platform/fix-the-login"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Opened in Finder")).toBeInTheDocument();
+  expect(host.openTask).toHaveBeenCalledWith({
+    taskId: TASK_ID,
+    itemId: "finder",
+  });
+});
+
+it("heads the view with the repo and the title, and shows the repo and the branch", async () => {
+  openView({ tasks: [task(READY)] });
+
+  expect(await titleHeading()).toHaveTextContent("Fix the login");
+  expect(
+    screen.getByRole("navigation", { name: "Breadcrumb" }),
+  ).toHaveTextContent("platform/Fix the login");
+  const view = screen.getByRole("main", { name: "Task" });
+  expect(view).toHaveTextContent("Repository platform");
+  expect(view).toHaveTextContent(`Branch ${BRANCH}`);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows a made-up task with its title alone, and nothing to copy", async () => {
+  openView({
+    tasks: [task(null, { repoName: null, branch: null })],
+  });
+
+  expect(await titleHeading()).toHaveTextContent("Fix the login");
+  expect(
+    screen.getByRole("navigation", { name: "Breadcrumb" }),
+  ).toHaveTextContent(/^Fix the login$/);
+  expect(screen.getByRole("main", { name: "Task" })).not.toHaveTextContent(
+    /Repository|Branch/,
+  );
+  const menu = await openMenu();
+  expect(
+    within(menu).getByRole("menuitem", { name: "Copy branch name" }),
+  ).toHaveAttribute("aria-disabled", "true");
+});
+
+it("says the worktree is being created, with no branch yet", async () => {
+  openView({
+    tasks: [task({ status: "creating", path: null, failure: null })],
+  });
+
+  const view = await screen.findByRole("main", { name: "Task" });
+  expect(view).toHaveTextContent("Creating the worktree…");
+  expect(view).toHaveTextContent("Repository platform");
+  expect(view).not.toHaveTextContent("Branch");
+});
+
+it("says why the worktree could not be created", async () => {
+  openView({
+    tasks: [task({ status: "failed", path: null, failure: "base-missing" })],
+  });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The repository has no branch to start the worktree from.",
+  );
+});
+
+it("shows the page is not found for a task it does not know", async () => {
+  openView(
+    { tasks: [task(READY)] },
+    { path: "/tasks/0190a4c0-0000-7000-8000-0000000000ff" },
+  );
+
+  expect(await screen.findByText("Page not found")).toBeInTheDocument();
+});
+
+it("waits for the tasks, then says when they could not be loaded", async () => {
+  host.list.mockRejectedValue(new Error("refused"));
+
+  openView(null);
+
+  expect(
+    await screen.findByText("Tasks could not be loaded."),
+  ).toBeInTheDocument();
+});
+
+it("renames the task at once, in the title and the breadcrumb", async () => {
+  host.rename.mockReturnValue(new Promise(() => undefined));
+  openView({ tasks: [task(READY)] });
+
+  fireEvent.click(
+    within(await titleHeading()).getByRole("button", { name: "Fix the login" }),
+  );
+  const field = screen.getByRole("textbox", { name: "Task title" });
+  fireEvent.change(field, { target: { value: "  Fix Safari " } });
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  await vi.waitFor(() => {
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Fix Safari",
+    );
+  });
+  expect(
+    screen.getByRole("navigation", { name: "Breadcrumb" }),
+  ).toHaveTextContent("platform/Fix Safari");
+  expect(host.rename).toHaveBeenCalledExactlyOnceWith({
+    taskId: TASK_ID,
+    title: "Fix Safari",
+  });
+});
+
+it("puts the old title back and says so when the host refuses the new one", async () => {
+  host.rename.mockRejectedValue(new Error("refused"));
+  openView({ tasks: [task(READY)] });
+
+  fireEvent.click(
+    within(await titleHeading()).getByRole("button", { name: "Fix the login" }),
+  );
+  const field = screen.getByRole("textbox", { name: "Task title" });
+  fireEvent.change(field, { target: { value: "Fix Safari" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+  expect(await titleHeading()).toHaveTextContent("Fix the login");
+});
+
+it("opens the title for renaming from the menu, with the focus in it", async () => {
+  openView({ tasks: [task(READY)] });
+
+  const menu = await openMenu();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+  await vi.waitFor(() => {
+    expect(field).toHaveFocus();
+  });
+  expect(field).toHaveAttribute("maxLength", "120");
+});
+
+it("opens the title for renaming when the URL asks for it, with the focus in it, then forgets the ask", async () => {
+  openView({ tasks: [task(READY)] }, { path: `/tasks/${TASK_ID}/work` });
+  await screen.findByText("Work route");
+
+  await router.navigate({
+    to: "/tasks/$taskId",
+    params: { taskId: TASK_ID },
+    search: { rename: true },
+  });
+
+  const field = await screen.findByRole("textbox", { name: "Task title" });
+  await vi.waitFor(() => {
+    expect(field).toHaveFocus();
+  });
+  await vi.waitFor(() => {
+    expect(router.state.location.href).toBe(VIEW_PATH);
+  });
+  expect(screen.getByRole("textbox", { name: "Task title" })).toBe(field);
+
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(await titleHeading()).toHaveTextContent("Fix the login");
+  router.history.back();
+  await screen.findByText("Work route");
+  router.history.forward();
+
+  expect(await titleHeading()).toHaveTextContent("Fix the login");
+  expect(
+    screen.queryByRole("textbox", { name: "Task title" }),
+  ).not.toBeInTheDocument();
+});
+
+it("copies the branch name and says so", async () => {
+  openView({ tasks: [task(READY)] });
+
+  const menu = await openMenu();
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Copy branch name" }),
+  );
+
+  expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(BRANCH);
+  expect(await screen.findByText("Branch name copied")).toBeInTheDocument();
+});
+
+it("says nothing when the clipboard refuses the branch name", async () => {
+  clipboard.writeText.mockRejectedValue(new Error("denied"));
+  openView({ tasks: [task(READY)] });
+
+  const menu = await openMenu();
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Copy branch name" }),
+  );
+
+  expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(BRANCH);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByText("Branch name copied")).not.toBeInTheDocument();
+});
+
+function documentsSection(): Promise<HTMLElement> {
+  return screen.findByRole("region", { name: "Documents" });
+}
+
+it("lists the documents of a ready task, the initial prompt first under the task's title", async () => {
+  host.documents.mockResolvedValue({ documents: [PROMPT, PLAN], offers: [] });
+  openView({ tasks: [task(READY)] });
+
+  const list = await screen.findByRole("list", { name: "Documents" });
+  const items = await within(list).findAllByRole("listitem");
+  expect(host.documents).toHaveBeenCalledWith({ taskId: TASK_ID });
+  expect(await documentsSection()).toHaveTextContent(/^Documents2/);
+  expect(items.map((item) => item.getAttribute("aria-posinset"))).toEqual([
+    "1",
+    "2",
+  ]);
+  expect(items[0]).toHaveAttribute("aria-setsize", "2");
+  expect(items[0]).toHaveTextContent("Fix the login");
+  expect(items[0]).toHaveTextContent("task.mdinitial prompt");
+  expect(items[1]).toHaveTextContent("The plan");
+  expect(
+    within(items[1] ?? list).getByRole("img", { name: "Markdown" }),
+  ).toBeInTheDocument();
+});
+
+it("tells two documents of the same name apart by their paths, and opens each one", async () => {
+  const taskReadme: Document = {
+    ...PLAN,
+    name: "README.md",
+    path: ".verdikt/tasks/fix-the-login/README.md",
+    title: "Task readme",
+  };
+  const rootReadme: Document = {
+    ...taskReadme,
+    path: "README.md",
+    title: "Repo readme",
+    addedAt: "2026-11-15T10:30:00.000Z",
+  };
+  host.documents.mockResolvedValue({
+    documents: [PROMPT, rootReadme, taskReadme],
+    offers: [],
+  });
+  openView({ tasks: [task(READY)] });
+
+  const list = await screen.findByRole("list", { name: "Documents" });
+  const links = await within(list).findAllByRole("link");
+
+  expect(links.map((link) => link.textContent)).toEqual([
+    expect.stringContaining("Fix the login"),
+    expect.stringContaining("Repo readme"),
+    expect.stringContaining("Task readme"),
+  ]);
+  expect(links[1]?.getAttribute("href")).toContain(
+    encodeURIComponent("README.md"),
+  );
+  expect(links[2]?.getAttribute("href")).toContain(
+    encodeURIComponent(".verdikt/tasks/fix-the-login/README.md"),
+  );
+  expect(links[1]?.getAttribute("href")).not.toContain(
+    encodeURIComponent(".verdikt"),
+  );
+});
+
+it("lists the task's sessions beside its documents, the most recently active first, then New session", async () => {
+  openView({
+    tasks: [
+      task(READY, {
+        state: "off",
+        sessions: [
+          {
+            id: "0190a4c0-0000-7000-9000-000000000001",
+            title: "Plan the fix",
+            status: "idle",
+            markedUnread: false,
+            state: "off",
+            lastActiveAt: "2026-11-16T09:00:00.000Z",
+            conversationMissing: false,
+          },
+          {
+            id: "0190a4c0-0000-7000-9000-000000000002",
+            title: "Write the tests",
+            status: "idle",
+            markedUnread: false,
+            state: "off",
+            lastActiveAt: "2026-11-16T10:00:00.000Z",
+            conversationMissing: false,
+          },
+        ],
+      }),
+    ],
+  });
+
+  const section = await screen.findByRole("region", { name: "Sessions" });
+  expect(
+    within(within(section).getByRole("list"))
+      .getAllByRole("link")
+      .map((link) => link.textContent),
+  ).toEqual([
+    expect.stringContaining("Write the tests"),
+    expect.stringContaining("Plan the fix"),
+  ]);
+  expect(
+    within(section).getByRole("link", { name: "New session" }),
+  ).toHaveAttribute("href", `/tasks/${TASK_ID}/new-session`);
+  expect(
+    within(section).getByText("A new session turns the task back on."),
+  ).toBeInTheDocument();
+});
+
+it("greys New session out in the task view when Claude Code is missing", async () => {
+  host.find.mockResolvedValue({ installation: null });
+  openView({ tasks: [task(READY)] });
+
+  const section = await screen.findByRole("region", { name: "Sessions" });
+  expect(
+    await within(section).findByRole("button", { name: "New session" }),
+  ).toHaveAttribute("aria-disabled", "true");
+});
+
+it("titles the initial prompt with the task's new title once renamed", async () => {
+  host.documents.mockResolvedValue({ documents: [PROMPT], offers: [] });
+  host.rename.mockReturnValue(new Promise(() => undefined));
+  openView({ tasks: [task(READY)] });
+  const [card] = await screen.findAllByRole("listitem");
+
+  fireEvent.click(
+    within(await titleHeading()).getByRole("button", { name: "Fix the login" }),
+  );
+  const field = screen.getByRole("textbox", { name: "Task title" });
+  fireEvent.change(field, { target: { value: "Fix Safari" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  await vi.waitFor(() => {
+    expect(card).toHaveTextContent("Fix Safari");
+  });
+});
+
+it("shows the section loading, without a count, while the documents are being read", async () => {
+  openView({ tasks: [task(READY)] });
+
+  const section = await documentsSection();
+  expect(section).toHaveTextContent(/^DocumentsLoading$/);
+  expect(
+    within(section).getByRole("status", { name: "Loading" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("list", { name: "Documents" }),
+  ).not.toBeInTheDocument();
+});
+
+it("asks for no document while the worktree is not ready", async () => {
+  openView({
+    tasks: [task({ status: "creating", path: null, failure: null })],
+  });
+
+  await screen.findByText("Creating the worktree…");
+  expect(
+    screen.queryByRole("region", { name: "Documents" }),
+  ).not.toBeInTheDocument();
+  expect(host.documents).not.toHaveBeenCalled();
+});
+
+it("shows no document for a made-up task, without asking the host", async () => {
+  openView({
+    tasks: [task(null, { repoName: null, branch: null })],
+  });
+
+  const section = await documentsSection();
+  expect(section).toHaveTextContent(/^Documents0/);
+  expect(section).toHaveTextContent("No documents yet");
+  expect(host.documents).not.toHaveBeenCalled();
+});
+
+it("says when the documents could not be loaded", async () => {
+  host.documents.mockRejectedValue(new Error("refused"));
+  openView({ tasks: [task(READY)] });
+
+  expect(
+    await screen.findByText("Documents could not be loaded."),
+  ).toBeInTheDocument();
+});
+
+it("shows the layout the URL names, and switches it by a link without asking the host again", async () => {
+  host.documents.mockResolvedValue({ documents: [PROMPT, PLAN], offers: [] });
+  openView({ tasks: [task(READY)] }, { path: `${VIEW_PATH}?view=list` });
+
+  const layout = await screen.findByRole("group", { name: "Layout" });
+  const list = within(layout).getByRole("link", { name: "List" });
+  const grid = within(layout).getByRole("link", { name: "Grid" });
+  expect(list).toHaveAttribute("aria-current", "page");
+  expect(grid).not.toHaveAttribute("aria-current");
+  const rows = await screen.findAllByRole("listitem");
+  expect(rows[1]).toHaveTextContent("The planplan.md");
+
+  fireEvent.click(grid);
+
+  await vi.waitFor(() => {
+    expect(grid).toHaveAttribute("aria-current", "page");
+  });
+  expect(list).not.toHaveAttribute("aria-current");
+  await vi.waitFor(() => {
+    const cards = within(
+      screen.getByRole("list", { name: "Documents" }),
+    ).getAllByRole("listitem");
+    expect(cards[1]).toHaveTextContent("The planReproduce it first.plan.md");
+  });
+  expect(host.documents).toHaveBeenCalledTimes(1);
+});
+
+it.each(["grid", "list"])(
+  "opens a document in the panel from its link in the %s",
+  async (view) => {
+    host.documents.mockResolvedValue({ documents: [PROMPT, PLAN], offers: [] });
+    openView({ tasks: [task(READY)] }, { path: `${VIEW_PATH}?view=${view}` });
+    const list = await screen.findByRole("list", { name: "Documents" });
+    const items = await within(list).findAllByRole("listitem");
+    const plan = within(items[1] ?? list).getByRole("link");
+
+    fireEvent.click(plan);
+
+    const path = ".verdikt/tasks/fix-the-login/plan.md";
+    await vi.waitFor(() => {
+      expect(router.state.location.search).toMatchObject({
+        tabs: [path],
+        doc: path,
+      });
+    });
+    expect(within(items[0] ?? list).getByRole("link")).toHaveAttribute(
+      "href",
+      expect.stringContaining("task.md"),
+    );
+  },
+);
+
+const PAGE: Document = { ...PLAN, path: "page.html", kind: "html" };
+
+const NO_COUNT = { name: /open comment/ };
+
+it.each(["grid", "list"])(
+  "shows the open comments of each Markdown document in the %s, and their total in the header",
+  async (view) => {
+    host.documents.mockResolvedValue({
+      documents: [PROMPT, PLAN, PAGE],
+      offers: [],
+    });
+    host.countOpen.mockResolvedValue({
+      counts: [
+        { path: PROMPT.path, open: 1 },
+        { path: PLAN.path, open: 3 },
+        { path: PAGE.path, open: 2 },
+      ],
+    });
+    openView({ tasks: [task(READY)] }, { path: `${VIEW_PATH}?view=${view}` });
+
+    const header = within(await documentsSection());
+    expect(
+      await header.findByRole("img", { name: "4 open comments" }),
+    ).toHaveTextContent("4");
+    const counts = screen.getAllByRole("listitem").map((item) => {
+      const count = within(item).queryByRole("img", NO_COUNT);
+      return count && `${count.textContent ?? ""} ${count.ariaLabel ?? ""}`;
+    });
+    expect(counts).toEqual(["1 1 open comment", "3 3 open comments", null]);
+    expect(host.countOpen).toHaveBeenCalledExactlyOnceWith({ taskId: TASK_ID });
+  },
+);
+
+it.each([
+  [
+    "counts none of them",
+    () => Promise.resolve({ counts: [{ path: "gone.md", open: 2 }] }),
+  ],
+  ["fails", () => Promise.reject(new Error("refused"))],
+])(
+  "lists the documents with no open comment count when the host %s",
+  async (_case, answer: () => Promise<OpenCommentCounts>) => {
+    host.documents.mockResolvedValue({ documents: [PROMPT, PLAN], offers: [] });
+    host.countOpen.mockImplementation(answer);
+    openView({ tasks: [task(READY)] });
+
+    expect(await screen.findAllByRole("listitem")).toHaveLength(2);
+    await vi.waitFor(() => {
+      expect(host.countOpen).toHaveBeenCalledOnce();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("img", NO_COUNT)).not.toBeInTheDocument();
+    expect(await documentsSection()).not.toHaveTextContent("·");
+  },
+);
+
+function turnButton(name: "Turn off" | "Turn on"): Promise<HTMLElement> {
+  return screen.findByRole("button", { name });
+}
+
+it("says a ready task is on, and offers to turn it off", async () => {
+  openView({ tasks: [task(READY)] });
+
+  expect(await turnButton("Turn off")).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "Task" })).toHaveTextContent(
+    `Branch ${BRANCH}OnTurn off`,
+  );
+});
+
+it.each([
+  ["is being created", { status: "creating", path: null, failure: null }],
+  ["failed", { status: "failed", path: null, failure: "base-missing" }],
+  ["does not exist, for a made-up task", null],
+] as const)(
+  "offers nothing to turn while the worktree %s",
+  async (_case, worktree) => {
+    openView({ tasks: [task(worktree)] });
+
+    await titleHeading();
+    expect(
+      screen.queryByRole("button", { name: /^Turn/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Task" })).not.toHaveTextContent(
+      /\bOn\b|\bOff\b/,
+    );
+  },
+);
+
+it("turns the task off at once, says its worktree and branch are kept, and asks the host", async () => {
+  host.turn.mockReturnValue(new Promise(() => undefined));
+  openView({ tasks: [task(READY)] });
+
+  fireEvent.click(await turnButton("Turn off"));
+
+  expect(await turnButton("Turn on")).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "Task" })).toHaveTextContent(
+    "OffTurn on",
+  );
+  expect(
+    await screen.findByText("Task turned off. Worktree and branch are kept."),
+  ).toBeInTheDocument();
+  expect(host.turn).toHaveBeenCalledExactlyOnceWith({
+    taskId: TASK_ID,
+    state: "off",
+  });
+});
+
+it("turns an off task on at once, and says it is turning on", async () => {
+  host.turn.mockReturnValue(new Promise(() => undefined));
+  openView({ tasks: [task(READY, { state: "off" })] });
+
+  fireEvent.click(await turnButton("Turn on"));
+
+  expect(await turnButton("Turn off")).toBeInTheDocument();
+  expect(await screen.findByText("Turning on…")).toBeInTheDocument();
+  expect(host.turn).toHaveBeenCalledExactlyOnceWith({
+    taskId: TASK_ID,
+    state: "on",
+  });
+});
+
+it("puts the task back on and says so when the host refuses to turn it off", async () => {
+  host.turn.mockRejectedValue(new Error("refused"));
+  openView({ tasks: [task(READY)] });
+
+  fireEvent.click(await turnButton("Turn off"));
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+  expect(await turnButton("Turn off")).toBeInTheDocument();
+});
+
+it("sends two quick turns to the host one after the other, and ends in the last state", async () => {
+  const first = Promise.withResolvers<null>();
+  host.turn.mockReturnValueOnce(first.promise).mockResolvedValue(null);
+  host.list.mockResolvedValue({ tasks: [task(READY)] });
+  openView({ tasks: [task(READY)] });
+
+  fireEvent.click(await turnButton("Turn off"));
+  fireEvent.click(await turnButton("Turn on"));
+
+  expect(await turnButton("Turn off")).toBeInTheDocument();
+  expect(host.turn).toHaveBeenCalledTimes(1);
+  first.resolve(null);
+  await vi.waitFor(() => {
+    expect(host.turn).toHaveBeenCalledTimes(2);
+  });
+  expect(host.turn.mock.calls.map(([input]) => input)).toEqual([
+    { taskId: TASK_ID, state: "off" },
+    { taskId: TASK_ID, state: "on" },
+  ]);
+});
+
+it("greys Turn on out when Claude Code is missing, and turns nothing on", async () => {
+  host.find.mockResolvedValue({ installation: null });
+  openView({ tasks: [task(READY, { state: "off" })] });
+
+  const button = await turnButton("Turn on");
+  await vi.waitFor(() => {
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(button);
+
+  expect(host.turn).not.toHaveBeenCalled();
+});
+
+it("forgets what it knew of the task's scripts once the host turned it off, and not before", async () => {
+  const answer = Promise.withResolvers<null>();
+  host.turn.mockReturnValue(answer.promise);
+  const queryClient = openView({ tasks: [task(READY)] });
+  const launch = scriptRunQuery(TASK_ID, "launch").queryKey;
+  const teardown = scriptRunQuery(TASK_ID, "teardown").queryKey;
+  const passed: ScriptRun = {
+    taskId: TASK_ID,
+    script: "launch",
+    repoName: "platform",
+    worktree: "~/Verdikt/worktrees/platform/fix-the-login",
+    file: ".verdikt/launch.sh",
+    port: 4300,
+    state: { status: "passed", question: null, end: null },
+    lines: [],
+    dropped: 0,
+    next: 0,
+  };
+  queryClient.setQueryData(launch, passed);
+  queryClient.setQueryData(teardown, { ...passed, script: "teardown" });
+
+  fireEvent.click(await turnButton("Turn off"));
+  await vi.waitFor(() => {
+    expect(host.turn).toHaveBeenCalledOnce();
+  });
+
+  expect(queryClient.getQueryData(launch)).toBeDefined();
+  answer.resolve(null);
+  await vi.waitFor(() => {
+    expect(queryClient.getQueryData(launch)).toBeUndefined();
+    expect(queryClient.getQueryData(teardown)).toBeUndefined();
+  });
+});
+
+it("shows the question the route gives it beside the task", async () => {
+  openView(
+    { tasks: [task(READY, { state: "off" })] },
+    { question: <p>Trust teardown?</p> },
+  );
+
+  expect(await screen.findByText("Trust teardown?")).toBeInTheDocument();
+});
+
+const OTHER_ID = "0190a4c0-0000-7000-8000-000000000002";
+
+it("opens the task's work route once the host turned it on, and not before", async () => {
+  const answer = Promise.withResolvers<null>();
+  host.turn.mockReturnValue(answer.promise);
+  openView({ tasks: [task(READY, { state: "off" })] });
+
+  fireEvent.click(await turnButton("Turn on"));
+  await vi.waitFor(() => {
+    expect(host.turn).toHaveBeenCalledOnce();
+  });
+
+  expect(router.state.location.pathname).toBe(VIEW_PATH);
+  answer.resolve(null);
+  expect(await screen.findByText("Work route")).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(`${VIEW_PATH}/work`);
+});
+
+it("stays on the view when the host refuses to turn the task on", async () => {
+  host.turn.mockRejectedValue(new Error("refused"));
+  openView({ tasks: [task(READY, { state: "off" })] });
+
+  fireEvent.click(await turnButton("Turn on"));
+
+  expect(
+    await screen.findByText("Couldn't save your change"),
+  ).toBeInTheDocument();
+  expect(await turnButton("Turn on")).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(VIEW_PATH);
+});
+
+it("stays on the view once the host turned the task off", async () => {
+  host.turn.mockResolvedValue(null);
+  openView({ tasks: [task(READY)] });
+
+  fireEvent.click(await turnButton("Turn off"));
+  await vi.waitFor(() => {
+    expect(host.turn).toHaveBeenCalledOnce();
+  });
+  await turnButton("Turn on");
+
+  expect(router.state.location.pathname).toBe(VIEW_PATH);
+  expect(screen.queryByText("Work route")).not.toBeInTheDocument();
+});
+
+it("does not bring the user back when they left for another task before the host answered", async () => {
+  const answer = Promise.withResolvers<null>();
+  host.turn.mockReturnValue(answer.promise);
+  openView({
+    tasks: [
+      task(READY, { state: "off" }),
+      task(READY, { id: OTHER_ID, title: "Ship the billing" }),
+    ],
+  });
+  fireEvent.click(await turnButton("Turn on"));
+  await vi.waitFor(() => {
+    expect(host.turn).toHaveBeenCalledOnce();
+  });
+
+  await router.navigate({
+    to: "/tasks/$taskId",
+    params: { taskId: OTHER_ID },
+  });
+  expect(await titleHeading()).toHaveTextContent("Ship the billing");
+  answer.resolve(null);
+  await vi.waitFor(() => {
+    expect(host.list).toHaveBeenCalled();
+  });
+
+  expect(router.state.location.pathname).toBe(`/tasks/${OTHER_ID}`);
+  expect(screen.queryByText("Work route")).not.toBeInTheDocument();
+});

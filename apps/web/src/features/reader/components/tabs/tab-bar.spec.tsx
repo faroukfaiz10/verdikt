@@ -1,0 +1,337 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { TabBar } from "~/features/reader/components/tabs/tab-bar";
+
+vi.mock("~/lib/host", () => ({ hostPlatform: "darwin" }));
+
+const OPEN = `tabs=${encodeURIComponent(JSON.stringify(["docs/plan.md", "src/router.ts"]))}&doc=docs%2Fplan.md&at=rollout`;
+
+const capture = vi.fn<(pointerId: number) => void>();
+
+class NoResizeObserver {
+  public observe(): void {}
+
+  public unobserve(): void {}
+
+  public disconnect(): void {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  Element.prototype.setPointerCapture = capture;
+});
+
+afterEach(() => {
+  Reflect.deleteProperty(Element.prototype, "setPointerCapture");
+  capture.mockReset();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const NAMES = ["plan.md", "router.ts"];
+
+function laidOut(element: HTMLElement): DOMRect {
+  if (element.dataset.slot === "tab-strip") return new DOMRect(0, 0, 300, 36);
+  if (!element.hasAttribute("data-tab")) return new DOMRect();
+  return new DOMRect(NAMES.indexOf(element.textContent) * 100, 4, 100, 28);
+}
+
+function placed(element: HTMLElement): DOMRect {
+  if (element.dataset.slot === "tab-strip") return new DOMRect(0, 0, 200, 36);
+  if (element.hasAttribute("data-shown")) return new DOMRect(250, 4, 80, 28);
+  return new DOMRect(0, 0, 0, 0);
+}
+
+async function bar(doc: string | null) {
+  const onClose = vi.fn<(path: string) => void>();
+  const onMove = vi.fn<(path: string, index: number) => void>();
+  const onOpenFullPage = vi.fn<(path: string) => void>();
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => (
+        <TooltipProvider>
+          <TabBar
+            tabs={["docs/plan.md", "src/router.ts"]}
+            doc={doc}
+            onClose={onClose}
+            onMove={onMove}
+            onOpenFullPage={onOpenFullPage}
+          />
+        </TooltipProvider>
+      ),
+    }),
+    history: createMemoryHistory({ initialEntries: [`/?${OPEN}`] }),
+  });
+  const { unmount } = render(<RouterProvider router={router} />);
+  await screen.findByRole("tablist", { name: "Open files" });
+  return { onClose, onMove, onOpenFullPage, router, unmount };
+}
+
+it("names each tab by its file, and marks the one on display", async () => {
+  await bar("src/router.ts");
+
+  const tabs = screen.getAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["plan.md", "router.ts"]);
+  expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual([
+    "false",
+    "true",
+  ]);
+});
+
+it("closes a tab from its cross", async () => {
+  const { onClose } = await bar("docs/plan.md");
+
+  fireEvent.click(screen.getByLabelText("Close router.ts"));
+
+  expect(onClose).toHaveBeenCalledWith("src/router.ts");
+});
+
+it("gives the strip only tabs: each cross is for the pointer, out of the tab order", async () => {
+  await bar("docs/plan.md");
+  const strip = screen.getByRole("tablist", { name: "Open files" });
+
+  expect(within(strip).queryAllByRole("button")).toEqual([]);
+  expect(
+    within(strip)
+      .getAllByRole("button", { hidden: true })
+      .map((cross) => cross.getAttribute("tabindex")),
+  ).toEqual(["-1", "-1"]);
+});
+
+it("closes the focused tab on Delete, and on no other key", async () => {
+  const { onClose } = await bar("docs/plan.md");
+  const tab = screen.getByRole("tab", { name: "router.ts" });
+
+  expect(tab).toHaveAttribute("aria-keyshortcuts", "Delete");
+  fireEvent.keyDown(tab, { key: "Backspace" });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(tab, { key: "Delete" });
+
+  expect(onClose).toHaveBeenCalledWith("src/router.ts");
+});
+
+it("closes a tab on a middle click, and on no other button", async () => {
+  const { onClose } = await bar("docs/plan.md");
+  const tab = screen.getByRole("tab", { name: "plan.md" });
+
+  fireEvent(tab, new MouseEvent("auxclick", { bubbles: true, button: 2 }));
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent(tab, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+
+  expect(onClose).toHaveBeenCalledWith("docs/plan.md");
+});
+
+it("shows a tab by a link that keeps the other tabs", async () => {
+  const { router } = await bar("docs/plan.md");
+
+  fireEvent.click(screen.getByRole("tab", { name: "router.ts" }));
+
+  await vi.waitFor(() => {
+    expect(router.state.location.search).toEqual({
+      tabs: ["docs/plan.md", "src/router.ts"],
+      doc: "src/router.ts",
+    });
+  });
+});
+
+it("scrolls the tab on display into view when the bar is too narrow for it", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return placed(this);
+    },
+  );
+
+  await bar("src/router.ts");
+
+  expect(screen.getByRole("tablist", { name: "Open files" }).scrollLeft).toBe(
+    130,
+  );
+});
+
+it("names ⌘W on the cross of the tab on display only", async () => {
+  await bar("docs/plan.md");
+
+  act(() => {
+    screen.getByLabelText("Close plan.md").focus();
+  });
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Close tab⌘W$/);
+});
+
+describe("the tab menu", () => {
+  it("opens a tab full page, or closes it", async () => {
+    const { onOpenFullPage, onClose } = await bar("docs/plan.md");
+
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "router.ts" }));
+    const menu = await screen.findByRole("menu");
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Open full page", "Close⌘W"]);
+    expect(menu).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("menuitem", { name: /^Close/ })).getByText("⌘W"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open full page" }));
+
+    expect(onOpenFullPage).toHaveBeenCalledWith("src/router.ts");
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "plan.md" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Close/ }));
+    expect(onClose).toHaveBeenCalledWith("docs/plan.md");
+  });
+});
+
+function lift(name: string, to: { x: number; y: number }): void {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return laidOut(this);
+    },
+  );
+  fireEvent.pointerDown(screen.getByRole("tab", { name }), {
+    button: 0,
+    clientX: 50,
+    clientY: 18,
+  });
+  fireEvent.pointerMove(window, { clientX: to.x, clientY: to.y });
+}
+
+describe("dragging a tab", () => {
+  it("moves a tab where it is dropped, after a lift of 5 px", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 53, y: 18 });
+    expect(screen.getAllByText("plan.md")).toHaveLength(1);
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 18 });
+    expect(screen.getAllByText("plan.md")).toHaveLength(2);
+    fireEvent.pointerUp(window);
+
+    expect(onMove).toHaveBeenCalledExactlyOnceWith("docs/plan.md", 2);
+    expect(screen.getAllByText("plan.md")).toHaveLength(1);
+  });
+
+  it("swallows the click that ends a drag", async () => {
+    const { router } = await bar("docs/plan.md");
+
+    lift("router.ts", { x: 20, y: 18 });
+    fireEvent.pointerUp(window);
+    fireEvent.click(screen.getByRole("tab", { name: "router.ts" }));
+
+    expect(router.state.location.search).toMatchObject({
+      doc: "docs/plan.md",
+    });
+  });
+
+  it("changes nothing when the tab is dropped where it was", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 60, y: 18 });
+    fireEvent.pointerUp(window);
+
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when the tab is dropped outside the bar", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 180, y: 200 });
+    fireEvent.pointerUp(window);
+
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("cancels on Esc, and keeps Esc from anything else", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 180, y: 18 });
+    const handled = !fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window);
+
+    expect(handled).toBe(true);
+    expect(onMove).not.toHaveBeenCalled();
+    expect(screen.getAllByText("plan.md")).toHaveLength(1);
+  });
+
+  it("lets Esc through before the tab is lifted", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 51, y: 18 });
+
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(true);
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 18 });
+    fireEvent.pointerUp(window);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the browser from dragging the tab's link away", async () => {
+    await bar("docs/plan.md");
+
+    expect(screen.getByRole("tab", { name: "plan.md" })).toHaveAttribute(
+      "draggable",
+      "false",
+    );
+  });
+
+  it("captures the pointer once the tab is lifted, not before", async () => {
+    await bar("docs/plan.md");
+
+    lift("plan.md", { x: 52, y: 18 });
+    expect(capture).not.toHaveBeenCalled();
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 18 });
+
+    expect(capture).toHaveBeenCalledOnce();
+  });
+
+  it("cancels when the pointer is cancelled", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 180, y: 18 });
+    fireEvent.pointerCancel(window);
+    fireEvent.pointerUp(window);
+
+    expect(onMove).not.toHaveBeenCalled();
+    expect(screen.getAllByText("plan.md")).toHaveLength(1);
+  });
+
+  it("cancels when the tab loses the pointer", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 180, y: 18 });
+    fireEvent(
+      screen.getByRole("tab", { name: "plan.md" }),
+      new Event("lostpointercapture"),
+    );
+    fireEvent.pointerUp(window);
+
+    expect(onMove).not.toHaveBeenCalled();
+    expect(screen.getAllByText("plan.md")).toHaveLength(1);
+  });
+
+  it("stops following the pointer and the keys once the bar is gone", async () => {
+    const { onMove, unmount } = await bar("docs/plan.md");
+
+    lift("plan.md", { x: 180, y: 18 });
+    unmount();
+    fireEvent.pointerUp(window);
+
+    expect(onMove).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(true);
+  });
+
+  it("follows the left button only", async () => {
+    const { onMove } = await bar("docs/plan.md");
+
+    fireEvent.pointerDown(screen.getByRole("tab", { name: "plan.md" }), {
+      button: 2,
+    });
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 18 });
+    fireEvent.pointerUp(window);
+
+    expect(onMove).not.toHaveBeenCalled();
+  });
+});

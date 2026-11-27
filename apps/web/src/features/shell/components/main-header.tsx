@@ -1,0 +1,46 @@
+import { HeaderSlot } from "~/components/app-shell/header-slot";
+import { PanelButton } from "~/features/shell/components/panel-button";
+import type { PanelSide } from "~/features/shell/lib/panel-layout";
+
+type MainHeaderProps = {
+  title?: string | undefined;
+  folded: Record<PanelSide, boolean>;
+  onShow: (side: PanelSide) => void;
+};
+
+export function MainHeader({ title, folded, onShow }: MainHeaderProps) {
+  return (
+    <header
+      data-sidebar-folded={folded.sidebar}
+      className="app-drag flex h-11 shrink-0 items-center gap-2 border-b pr-2 pl-3 data-[sidebar-folded=true]:pl-20"
+    >
+      {folded.sidebar && (
+        <PanelButton
+          side="sidebar"
+          action="show"
+          onClick={() => {
+            onShow("sidebar");
+          }}
+        />
+      )}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {title !== undefined && (
+          <span className="truncate text-item-title">{title}</span>
+        )}
+        <HeaderSlot name="title" />
+      </div>
+      <div className="app-no-drag flex shrink-0 items-center gap-1">
+        <HeaderSlot name="actions" />
+      </div>
+      {folded.right && (
+        <PanelButton
+          side="right"
+          action="show"
+          onClick={() => {
+            onShow("right");
+          }}
+        />
+      )}
+    </header>
+  );
+}

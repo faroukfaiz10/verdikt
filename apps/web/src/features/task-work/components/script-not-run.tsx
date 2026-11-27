@@ -1,0 +1,76 @@
+import type { ScriptRun } from "@repo/sdk";
+import { FileTerminal } from "lucide-react";
+import { Fragment } from "react";
+
+import { Button } from "~/components/ui/button";
+import { Card } from "~/components/ui/card";
+import { HowScriptsWork } from "~/features/task-work/components/how-scripts-work";
+import { scriptMessages } from "~/features/task-work/lib/script-end";
+import { MESSAGES } from "~/lib/messages";
+import { scriptFileName } from "~/lib/script-file";
+
+type ScriptNotRunProps = {
+  run: ScriptRun;
+  waiting: boolean;
+  onReview: () => void;
+};
+
+const PLACEHOLDER = /(\{\w+\})/u;
+
+function withPaths(text: string, paths: Record<string, string>) {
+  return text.split(PLACEHOLDER).map((part, index) => {
+    const path = paths[part.slice(1, -1)];
+    return part.startsWith("{") && path !== undefined ? (
+      <span key={index} className="font-mono text-command leading-5">
+        {path}
+      </span>
+    ) : (
+      <Fragment key={index}>{part}</Fragment>
+    );
+  });
+}
+
+export function ScriptNotRun({ run, waiting, onReview }: ScriptNotRunProps) {
+  const declined = MESSAGES[scriptMessages(run.script).declined];
+  return (
+    <section
+      aria-label="Scripts not run"
+      className="min-h-0 flex-1 overflow-y-auto"
+    >
+      <div className="mx-auto w-full max-w-140 px-8 pt-notice pb-10">
+        <Card
+          aria-hidden="true"
+          size="list"
+          tone="code"
+          className="size-9 shrink-0 items-center justify-center"
+        >
+          <FileTerminal className="size-4.5 text-muted-foreground" />
+        </Card>
+        <p className="mt-4 text-title">
+          {waiting
+            ? MESSAGES["SCRIPT.WAITING"].text.replace(
+                "{file}",
+                scriptFileName(run),
+              )
+            : declined.text}
+        </p>
+        <p className="mt-1.5 text-body-muted">
+          {waiting
+            ? MESSAGES["SCRIPT.WAITING"].detail
+            : withPaths(declined.detail, {
+                file: `${run.repoName}/${run.file}`,
+                worktree: run.worktree,
+              })}
+        </p>
+        {!waiting && (
+          <div className="mt-5 flex items-center gap-3">
+            <Button size="sm" variant="outline" onClick={onReview}>
+              Review the script
+            </Button>
+            <HowScriptsWork />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,9 @@
+::highlight(reader-find) {
+  background-color: color-mix(in oklch, var(--brand) 28%, transparent);
+  color: inherit;
+}
+
+::highlight(reader-find-current) {
+  background-color: var(--brand);
+  color: var(--primary-foreground);
+}

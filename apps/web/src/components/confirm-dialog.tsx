@@ -1,0 +1,91 @@
+import { useRef } from "react";
+
+import { ShortcutHint } from "~/components/shortcut-hint";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { useConfirm } from "~/hooks/use-confirm";
+
+export type ConfirmFocus = {
+  opener: HTMLElement | null;
+  moveOn: () => void;
+};
+
+type ConfirmDialogProps = {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  focus: ConfirmFocus;
+  onClose: () => void;
+  onConfirm: () => void;
+};
+
+export function ConfirmDialog({
+  title,
+  description,
+  confirmLabel,
+  focus,
+  onClose,
+  onConfirm,
+}: ConfirmDialogProps) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const confirmed = useRef(false);
+  const confirm = (): void => {
+    confirmed.current = true;
+    onClose();
+    onConfirm();
+  };
+  useConfirm(confirm, true);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose();
+        }
+      }}
+    >
+      <DialogContent
+        layout="flush"
+        showCloseButton={false}
+        initialFocus={cancel}
+        returnFocusTo={focus.opener}
+        className="sm:max-w-120"
+        onCloseAutoFocus={(event) => {
+          if (confirmed.current) {
+            event.preventDefault();
+            focus.moveOn();
+          }
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle scale="dialog">{title}</DialogTitle>
+          <DialogDescription scale="dialog">{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="mt-0">
+          <DialogClose asChild>
+            <Button ref={cancel} variant="ghost" size="sm">
+              Cancel
+            </Button>
+          </DialogClose>
+          <Button variant="destructive" size="sm" onClick={confirm}>
+            {confirmLabel}
+            <ShortcutHint
+              id="confirm"
+              tone="on-destructive"
+              className="ml-0.5"
+            />
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

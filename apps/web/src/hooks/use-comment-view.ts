@@ -1,0 +1,136 @@
+import { create } from "zustand";
+
+import type { AnchorCapture, Placement } from "~/lib/comment-anchor";
+
+type KeptText = { key: string; field: string; text: string };
+
+export type SentThread = { threadId: string; placement: Placement };
+
+type Refusal = {
+  key: string;
+  threadId: string;
+  capture: AnchorCapture;
+  body: string;
+};
+
+type CommentViewActions = {
+  select: (key: string, threadId: string | null) => void;
+  compose: (key: string, capture: AnchorCapture) => void;
+  cancel: (key: string) => void;
+  submitDraft: (key: string, send: (capture: AnchorCapture) => string) => void;
+  placed: (key: string, threadId: string) => void;
+  refused: (refusal: Refusal) => void;
+  keepText: (kept: KeptText) => void;
+  textOf: (key: string, field: string) => string;
+};
+
+type CommentViewState = {
+  selected: ReadonlyMap<string, string>;
+  drafts: ReadonlyMap<string, AnchorCapture>;
+  sentThreads: ReadonlyMap<string, SentThread>;
+  actions: CommentViewActions;
+};
+
+export const NEW_COMMENT_FIELD = "new";
+
+const useCommentViewStore = create<CommentViewState>()((set, get) => {
+  const texts = new Map<string, string>();
+  const keepText = ({ key, field, text }: KeptText) => {
+    if (text === "") texts.delete(`${key}\n${field}`);
+    else texts.set(`${key}\n${field}`, text);
+  };
+  const textOf = (key: string, field: string) =>
+    texts.get(`${key}\n${field}`) ?? "";
+  const forgetSent = (key: string, threadId: string) => {
+    const { sentThreads } = get();
+    return sentThreads.get(key)?.threadId === threadId
+      ? changed(sentThreads, { key, value: null })
+      : sentThreads;
+  };
+  return {
+    selected: new Map(),
+    drafts: new Map(),
+    sentThreads: new Map(),
+    actions: {
+      select: (key, threadId) => {
+        keepText({ key, field: NEW_COMMENT_FIELD, text: "" });
+        set({
+          selected: changed(get().selected, { key, value: threadId }),
+          drafts: changed(get().drafts, { key, value: null }),
+        });
+      },
+      compose: (key, capture) => {
+        set({
+          selected: changed(get().selected, { key, value: null }),
+          drafts: changed(get().drafts, { key, value: capture }),
+        });
+      },
+      cancel: (key) => {
+        keepText({ key, field: NEW_COMMENT_FIELD, text: "" });
+        set({ drafts: changed(get().drafts, { key, value: null }) });
+      },
+      submitDraft: (key, send) => {
+        const draft = get().drafts.get(key);
+        if (draft === undefined) return;
+        const threadId = send(draft);
+        keepText({ key, field: NEW_COMMENT_FIELD, text: "" });
+        set({
+          selected: changed(get().selected, { key, value: threadId }),
+          drafts: changed(get().drafts, { key, value: null }),
+          sentThreads: changed(get().sentThreads, {
+            key,
+            value: { threadId, placement: draft.placement },
+          }),
+        });
+      },
+      placed: (key, threadId) => {
+        set({ sentThreads: forgetSent(key, threadId) });
+      },
+      refused: ({ key, threadId, capture, body }) => {
+        const { selected, drafts } = get();
+        const shown = selected.get(key);
+        const free =
+          !drafts.has(key) && (shown === undefined || shown === threadId);
+        if (!drafts.has(key)) {
+          keepText({ key, field: NEW_COMMENT_FIELD, text: body });
+        }
+        set({
+          sentThreads: forgetSent(key, threadId),
+          ...(free && {
+            selected: changed(selected, { key, value: null }),
+            drafts: changed(drafts, { key, value: capture }),
+          }),
+        });
+      },
+      keepText,
+      textOf,
+    },
+  };
+});
+
+function changed<T>(
+  map: ReadonlyMap<string, T>,
+  { key, value }: { key: string; value: T | null },
+): ReadonlyMap<string, T> {
+  if (value === null && !map.has(key)) return map;
+  const next = new Map(map);
+  if (value === null) next.delete(key);
+  else next.set(key, value);
+  return next;
+}
+
+export function useSelectedThread(key: string): string | null {
+  return useCommentViewStore((state) => state.selected.get(key) ?? null);
+}
+
+export function useCommentDraft(key: string): AnchorCapture | null {
+  return useCommentViewStore((state) => state.drafts.get(key) ?? null);
+}
+
+export function useSentThread(key: string): SentThread | null {
+  return useCommentViewStore((state) => state.sentThreads.get(key) ?? null);
+}
+
+export function useCommentViewActions(): CommentViewActions {
+  return useCommentViewStore((state) => state.actions);
+}

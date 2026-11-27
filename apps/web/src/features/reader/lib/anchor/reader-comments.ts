@@ -1,0 +1,26 @@
+import type { QuoteAnchor } from "~/features/reader/lib/anchor/quote-anchor";
+import type {
+  AnchorCapture,
+  AnchoredThread,
+  ColumnGeometry,
+  Placement,
+} from "~/lib/comment-anchor";
+
+export type ReaderComments = {
+  threads: readonly { id: string; anchor: QuoteAnchor }[];
+  selected: string | null;
+  draft: AnchorCapture | null;
+  sent: { threadId: string; placement: Placement } | null;
+  onSelect: (threadId: string | null) => void;
+  onAnchored: (placed: ReadonlyMap<string, AnchoredThread | null>) => void;
+  onPlaced: (threadId: string) => void;
+  onCapture: ((capture: AnchorCapture | null) => void) | null;
+  onHost: (under: HTMLElement | null) => void;
+  outdated: boolean;
+  onEnd: (end: HTMLElement | null) => void;
+  selectedOutdated: boolean;
+  column: {
+    onHost: (host: HTMLElement | null) => void;
+    onGeometry: (geometry: ColumnGeometry) => void;
+  } | null;
+};

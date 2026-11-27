@@ -1,0 +1,323 @@
+import type { SyncStatus, SyncStatusSnapshot } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from "vitest";
+
+import type * as Feed from "~/api/sync.queries";
+import {
+  commentThreadsQuery,
+  openCommentCountsQuery,
+  syncStatusQuery,
+  taskListQuery,
+} from "~/lib/host-queries";
+
+let feed: typeof Feed;
+let logged: MockInstance<typeof console.error>;
+
+const host = vi.hoisted(() => ({
+  status: "connected",
+  snapshot: {
+    status: { state: "solo" },
+    pulled: 0,
+    next: 0,
+  } as unknown,
+  watchStatus:
+    vi.fn<
+      (
+        input: { after: number },
+        options: { signal?: AbortSignal },
+      ) => Promise<unknown>
+    >(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: {
+      list: () => Promise.resolve([]),
+      archived: () => Promise.resolve([]),
+    },
+    comment: {
+      listThreads: () => Promise.resolve([]),
+      countOpen: () => Promise.resolve(0),
+    },
+    sync: {
+      status: () => Promise.resolve(host.snapshot),
+      watchStatus: (
+        input: { after: number },
+        options: { signal?: AbortSignal },
+      ) => host.watchStatus(input, options),
+    },
+  };
+  return {
+    orpc: createTanstackQueryUtils(client as never),
+    hostConnectionStatus: () => host.status,
+    onHostConnectionChange: () => () => undefined,
+  };
+});
+
+const UPLOADING: SyncStatus = {
+  state: "uploading",
+  tasks: { sent: 25, total: 65 },
+  documents: { sent: 90, total: 236 },
+  percent: 38,
+};
+
+let queryClient: QueryClient;
+
+function snapshot(status: SyncStatus, next: number): SyncStatusSnapshot {
+  return { status, pulled: 0, next };
+}
+
+async function* hanging(
+  signal: AbortSignal | undefined,
+  ...sent: SyncStatusSnapshot[]
+) {
+  for (const change of sent) {
+    yield await Promise.resolve(change);
+  }
+  await new Promise((resolve) => {
+    signal?.addEventListener("abort", resolve);
+  });
+}
+
+function streams(...sent: SyncStatusSnapshot[]): void {
+  host.watchStatus.mockImplementation((_input, options) =>
+    Promise.resolve(hanging(options.signal, ...sent)),
+  );
+}
+
+function wrapper({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+}
+
+function follow(onUploaded: (uploaded: Feed.SyncUploaded) => void = vi.fn()) {
+  return renderHook(
+    () => {
+      feed.useSyncStatusFeed(onUploaded);
+      return feed.useSyncStatus((status) => status.state).data ?? null;
+    },
+    { wrapper },
+  );
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  feed = await import("~/api/sync.queries");
+  queryClient = new QueryClient();
+  host.status = "connected";
+  host.snapshot = snapshot({ state: "solo" }, 0);
+  host.watchStatus.mockReset();
+  logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("writes each status the host streams into the cache the readers select from", async () => {
+  streams(snapshot({ state: "synced" }, 4), snapshot(UPLOADING, 5));
+
+  const { result } = follow();
+
+  await vi.waitFor(() => {
+    expect(result.current).toBe("uploading");
+  });
+  expect(queryClient.getQueryData(syncStatusQuery().queryKey)).toEqual(
+    snapshot(UPLOADING, 5),
+  );
+  expect(host.watchStatus).toHaveBeenCalledWith(
+    { after: 0 },
+    { signal: expect.any(AbortSignal) },
+  );
+});
+
+it("opens the stream after the status the page already holds", async () => {
+  queryClient.setQueryData(
+    syncStatusQuery().queryKey,
+    snapshot({ state: "synced" }, 7),
+  );
+  streams();
+
+  follow();
+
+  await vi.waitFor(() => {
+    expect(host.watchStatus).toHaveBeenCalledWith(
+      { after: 7 },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+});
+
+it("tells once that the upload is over, with the totals of the last progress it saw", async () => {
+  const onUploaded = vi.fn();
+  streams(
+    snapshot(UPLOADING, 1),
+    snapshot({ ...UPLOADING, percent: 90 }, 2),
+    snapshot({ state: "synced" }, 3),
+    snapshot({ state: "offline", waiting: 0, lastSyncedAt: null }, 4),
+    snapshot({ state: "synced" }, 5),
+  );
+
+  const { result } = follow(onUploaded);
+
+  await vi.waitFor(() => {
+    expect(queryClient.getQueryData(syncStatusQuery().queryKey)).toEqual(
+      snapshot({ state: "synced" }, 5),
+    );
+  });
+  expect(result.current).toBe("synced");
+  expect(onUploaded).toHaveBeenCalledExactlyOnceWith({
+    tasks: 65,
+    documents: 236,
+  });
+});
+
+it("tells that an upload the page already held is over", async () => {
+  const onUploaded = vi.fn();
+  queryClient.setQueryData(syncStatusQuery().queryKey, snapshot(UPLOADING, 6));
+  streams(snapshot({ state: "synced" }, 7));
+
+  follow(onUploaded);
+
+  await vi.waitFor(() => {
+    expect(onUploaded).toHaveBeenCalledExactlyOnceWith({
+      tasks: 65,
+      documents: 236,
+    });
+  });
+});
+
+it("tells nothing for an app already synced, nor for an upload a disconnect cut short", async () => {
+  const onUploaded = vi.fn();
+  streams(
+    snapshot({ state: "synced" }, 1),
+    snapshot(UPLOADING, 2),
+    snapshot({ state: "solo" }, 3),
+    snapshot({ state: "synced" }, 4),
+  );
+
+  follow(onUploaded);
+
+  await vi.waitFor(() => {
+    expect(queryClient.getQueryData(syncStatusQuery().queryKey)).toEqual(
+      snapshot({ state: "synced" }, 4),
+    );
+  });
+  expect(onUploaded).not.toHaveBeenCalled();
+});
+
+it("rereads the status and opens the stream once more when it breaks", async () => {
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  host.watchStatus
+    .mockRejectedValueOnce(new Error("no host"))
+    .mockImplementation((_input, options) =>
+      Promise.resolve(hanging(options.signal)),
+    );
+
+  follow();
+
+  await vi.waitFor(() => {
+    expect(host.watchStatus).toHaveBeenCalledTimes(2);
+  });
+  expect(invalidate).toHaveBeenCalledWith({
+    queryKey: syncStatusQuery().queryKey,
+  });
+  expect(logged).toHaveBeenCalledWith(expect.any(String), new Error("no host"));
+});
+
+it("opens nothing while the host is not connected", () => {
+  host.status = "connecting";
+
+  follow();
+
+  expect(host.watchStatus).not.toHaveBeenCalled();
+});
+
+it("leaves the stream when it unmounts", async () => {
+  let signal: AbortSignal | undefined;
+  host.watchStatus.mockImplementation((_input, options) => {
+    signal = options.signal;
+    return Promise.resolve(hanging(signal));
+  });
+
+  const { unmount } = follow();
+  await vi.waitFor(() => {
+    expect(signal).toBeDefined();
+  });
+
+  unmount();
+
+  expect(signal?.aborted).toBe(true);
+  expect(host.watchStatus).toHaveBeenCalledOnce();
+});
+
+it("reads the status from the host for a reader with no stream yet", async () => {
+  host.snapshot = snapshot({ state: "paused", waiting: 3 }, 2);
+
+  const { result } = renderHook(
+    () =>
+      feed.useSyncStatus((status) =>
+        status.state === "paused" ? status.waiting : null,
+      ).data,
+    { wrapper },
+  );
+
+  await vi.waitFor(() => {
+    expect(result.current).toBe(3);
+  });
+});
+
+function heldLists(): readonly (readonly unknown[])[] {
+  const keys: readonly (readonly unknown[])[] = [
+    taskListQuery().queryKey,
+    commentThreadsQuery("task-1", "plan.md").queryKey,
+    openCommentCountsQuery("task-1").queryKey,
+  ];
+  for (const key of keys) {
+    queryClient.setQueryData(key, []);
+  }
+  return keys;
+}
+
+function invalidated(keys: readonly (readonly unknown[])[]): boolean[] {
+  return keys.map(
+    (key) => queryClient.getQueryState(key)?.isInvalidated ?? false,
+  );
+}
+
+it("reads the tasks and comments again each time the host pulled rows", async () => {
+  const keys = heldLists();
+  streams(snapshot({ state: "synced" }, 4), {
+    ...snapshot({ state: "synced" }, 5),
+    pulled: 1,
+  });
+
+  follow();
+
+  await vi.waitFor(() => {
+    expect(invalidated(keys)).toEqual([true, true, true]);
+  });
+});
+
+it("leaves the tasks and comments alone while the host pulled nothing new", async () => {
+  const keys = heldLists();
+  streams(snapshot({ state: "synced" }, 4), snapshot(UPLOADING, 5));
+
+  const { result } = follow();
+
+  await vi.waitFor(() => {
+    expect(result.current).toBe("uploading");
+  });
+  expect(invalidated(keys)).toEqual([false, false, false]);
+});

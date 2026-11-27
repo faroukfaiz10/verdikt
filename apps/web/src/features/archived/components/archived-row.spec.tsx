@@ -1,0 +1,238 @@
+import type { ArchivedSession, ArchivedTask } from "@repo/sdk";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "~/components/ui/tooltip";
+import {
+  ArchivedRow,
+  type RowRestore,
+} from "~/features/archived/components/archived-row";
+
+const NOW = new Date("2026-11-15T12:00:00.000Z");
+
+const TASK: ArchivedTask = {
+  id: "0190a4c0-0000-7000-8000-000000000001",
+  title: "Rate card export",
+  repoName: "platform",
+  sessionCount: 2,
+  documentCount: 4,
+  archivedAt: "2026-11-12T12:00:00.000Z",
+};
+
+const SESSION: ArchivedSession = {
+  id: "0190a4c0-0000-7000-8000-000000000011",
+  title: "Benchmark against staging",
+  taskId: "0190a4c0-0000-7000-8000-000000000021",
+  taskTitle: "Rate limiting on the public API",
+  repoName: "platform",
+  archivedAt: "2026-10-01T12:00:00.000Z",
+};
+
+const RESTORE: RowRestore = { blockReason: null, onRestore: () => undefined };
+
+const NO_CLAUDE = "Needs Claude Code, which is not installed on this Mac.";
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+function show(row: React.ReactElement) {
+  return render(<TooltipProvider>{row}</TooltipProvider>);
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("ArchivedRow", () => {
+  it("shows a task's name, repo, sessions, documents and age", () => {
+    show(
+      <ArchivedRow
+        restore={RESTORE}
+        row={{ kind: "task", task: TASK, nameMarks: [] }}
+      />,
+    );
+
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent("Rate card export");
+    expect(row).toHaveTextContent("platform");
+    expect(row).toHaveTextContent("2 sessions · 4 documents");
+    expect(screen.getByTitle("Archived")).toHaveTextContent("3d");
+  });
+
+  it("puts one session and one document in the singular", () => {
+    show(
+      <ArchivedRow
+        restore={RESTORE}
+        row={{
+          kind: "task",
+          task: { ...TASK, sessionCount: 1, documentCount: 1 },
+          nameMarks: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "1 session · 1 document",
+    );
+  });
+
+  it("leaves the documents out while their count is unknown, and the repo cell empty without a repo", () => {
+    show(
+      <ArchivedRow
+        restore={RESTORE}
+        row={{
+          kind: "task",
+          task: { ...TASK, documentCount: null, repoName: null },
+          nameMarks: [],
+        }}
+      />,
+    );
+
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent("2 sessions");
+    expect(row).not.toHaveTextContent("documents");
+    expect(row).not.toHaveTextContent("platform");
+  });
+
+  it("highlights the matched part of a task's name", () => {
+    show(
+      <ArchivedRow
+        restore={RESTORE}
+        row={{ kind: "task", task: TASK, nameMarks: [[0, 4]] }}
+      />,
+    );
+
+    expect(screen.getByText("Rate", { selector: "mark" })).toBeInTheDocument();
+  });
+
+  it("shows a session in its task, with its conversation kept", () => {
+    show(
+      <ArchivedRow
+        restore={RESTORE}
+        row={{
+          kind: "session",
+          session: SESSION,
+          nameMarks: [],
+          contextMarks: [[0, 4]],
+        }}
+      />,
+    );
+
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent("Benchmark against staging");
+    expect(row).toHaveTextContent("in Rate limiting on the public API");
+    expect(row).toHaveTextContent("Conversation kept");
+    expect(screen.getByText("Rate", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.getByTitle("Archived")).toHaveTextContent("1mo");
+  });
+
+  it("restores a task from its Restore button, which says what it does", async () => {
+    const onRestore = vi.fn<RowRestore["onRestore"]>();
+    show(
+      <ArchivedRow
+        restore={{ blockReason: null, onRestore }}
+        row={{ kind: "task", task: TASK, nameMarks: [] }}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Restore" });
+
+    act(() => {
+      button.focus();
+    });
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Recreate the worktree, run launch and resume$/,
+    );
+    fireEvent.click(button);
+    expect(onRestore).toHaveBeenCalledWith({
+      kind: "task",
+      task: TASK,
+      nameMarks: [],
+    });
+  });
+
+  it("greys Restore out without Claude Code, gives the reason, and restores nothing", async () => {
+    const onRestore = vi.fn<RowRestore["onRestore"]>();
+    show(
+      <ArchivedRow
+        restore={{ blockReason: NO_CLAUDE, onRestore }}
+        row={{ kind: "task", task: TASK, nameMarks: [] }}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Restore" });
+
+    act(() => {
+      button.focus();
+    });
+
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Needs Claude Code, which is not installed on this Mac\.$/,
+    );
+    fireEvent.click(button);
+    expect(onRestore).not.toHaveBeenCalled();
+  });
+
+  it("restores a session from its Restore button, which says what it does", async () => {
+    const onRestore = vi.fn<RowRestore["onRestore"]>();
+    const row = {
+      kind: "session",
+      session: SESSION,
+      nameMarks: [],
+      contextMarks: [],
+    } as const;
+    show(<ArchivedRow restore={{ blockReason: null, onRestore }} row={row} />);
+    const button = screen.getByRole("button", { name: "Restore" });
+
+    act(() => {
+      button.focus();
+    });
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Put it back under its task and open it$/,
+    );
+    fireEvent.click(button);
+    expect(onRestore).toHaveBeenCalledWith(row);
+  });
+
+  it("greys a session's Restore out without Claude Code, and restores nothing", async () => {
+    const onRestore = vi.fn<RowRestore["onRestore"]>();
+    show(
+      <ArchivedRow
+        restore={{ blockReason: NO_CLAUDE, onRestore }}
+        row={{
+          kind: "session",
+          session: SESSION,
+          nameMarks: [],
+          contextMarks: [],
+        }}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Restore" });
+
+    act(() => {
+      button.focus();
+    });
+
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Needs Claude Code, which is not installed on this Mac\.$/,
+    );
+    fireEvent.click(button);
+    expect(onRestore).not.toHaveBeenCalled();
+  });
+});

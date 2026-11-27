@@ -1,0 +1,653 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": [
+    ".size-limit.ts",
+    "e2e/**",
+    "playwright.config.ts",
+    "vite.config.ts",
+    "**/routeTree.gen.ts",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.turbo/**"
+  ],
+  "extends": ["../../config/oxlint/react.json"],
+  "jsPlugins": [
+    "../../oxlint-plugins/front/layout/index.js",
+    "@tanstack/eslint-plugin-query",
+    "@shadcn/lint",
+    "eslint-plugin-better-tailwindcss",
+    "../../oxlint-plugins/front/zustand/index.js",
+    "../../oxlint-plugins/front/react/index.js",
+    "../../oxlint-plugins/front/design-system/index.js",
+    "../../oxlint-plugins/front/data/index.js",
+    "../../oxlint-plugins/front/terminal/index.js",
+    "eslint-plugin-testing-library",
+    "eslint-plugin-jest-dom"
+  ],
+  "env": {
+    "browser": true,
+    "builtin": true,
+    "es2024": true
+  },
+  "settings": {
+    "better-tailwindcss": { "cwd": "apps/web", "entryPoint": "src/index.css" },
+    "boundaries/include": ["apps/web/src/**/*.{ts,tsx,css,js,mjs,cjs}"],
+    "boundaries/ignore": ["**/__tests__/**", "**/*.{test,spec}.{ts,tsx}"],
+    "boundaries/elements": [
+      {
+        "type": "routes",
+        "partialMatch": false,
+        "pattern": "apps/web/src/routes"
+      },
+      {
+        "type": "feature",
+        "partialMatch": false,
+        "pattern": "apps/web/src/features/*",
+        "capture": ["feature"]
+      },
+      {
+        "type": "ui",
+        "partialMatch": false,
+        "pattern": "apps/web/src/components/ui"
+      },
+      {
+        "type": "shared",
+        "partialMatch": false,
+        "pattern": [
+          "apps/web/src/lib",
+          "apps/web/src/hooks",
+          "apps/web/src/config",
+          "apps/web/src/components",
+          "apps/web/src/api"
+        ]
+      }
+    ],
+    "boundaries/files": [
+      {
+        "category": "data-layer",
+        "pattern": [
+          "apps/web/src/**/*.mutations.{ts,tsx}",
+          "apps/web/src/lib/error-handler.ts",
+          "apps/web/src/lib/api.ts"
+        ]
+      },
+      {
+        "category": "theme",
+        "pattern": ["apps/web/src/index.css"]
+      },
+      {
+        "category": "app",
+        "pattern": [
+          "apps/web/src/*.d.ts",
+          "apps/web/src/*.css",
+          "apps/web/src/main.tsx",
+          "apps/web/src/routeTree.gen.ts"
+        ]
+      },
+      {
+        "category": "presentation",
+        "pattern": ["apps/web/src/components/*.tsx"]
+      }
+    ],
+    "import-x/resolver": {
+      "typescript": {
+        "project": ["apps/web/tsconfig.json"],
+        "alwaysTryTypes": true
+      }
+    },
+    "import/resolver": {
+      "typescript": {
+        "project": ["apps/web/tsconfig.json"],
+        "alwaysTryTypes": true
+      }
+    }
+  },
+  "rules": {
+    // jest-dom registers its matchers on Vitest's expect, and their types, through this side-effect import.
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": ["**/*.css", "@testing-library/jest-dom/vitest"]
+      }
+    ],
+    "better-tailwindcss/enforce-canonical-classes": "error",
+    "boundaries/dependencies": [
+      "error",
+      {
+        "checkUnknownLocals": true,
+        "checkAllOrigins": true,
+        "default": "disallow",
+        "policies": [
+          {
+            "allow": {
+              "to": {
+                "module": {
+                  "origin": ["core", "external"]
+                }
+              }
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "types": "feature"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "types": "feature",
+                    "captured": {
+                      "feature": "{{from.element.captured.feature}}"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "types": ["ui", "shared"]
+                  }
+                },
+                {
+                  "file": {
+                    "categories": ["data-layer"]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "types": "routes"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "file": {
+                    "categories": ["data-layer"]
+                  }
+                },
+                {
+                  "element": {
+                    "types": ["routes", "ui", "shared", "feature"]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "types": "shared"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "file": {
+                    "categories": ["data-layer"]
+                  }
+                },
+                {
+                  "element": {
+                    "types": ["ui", "shared"]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "types": "ui"
+              }
+            },
+            "allow": {
+              "to": {
+                "element": {
+                  "types": ["shared", "ui"]
+                }
+              }
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": ["data-layer"]
+              }
+            },
+            "allow": {
+              "to": {
+                "element": {
+                  "types": ["feature", "ui", "shared"]
+                }
+              }
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": ["app"]
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "file": {
+                    "categories": ["app", "data-layer"]
+                  }
+                },
+                {
+                  "element": {
+                    "types": ["ui", "shared", "routes"]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "types": "feature"
+              }
+            },
+            "allow": {
+              "to": {
+                "file": {
+                  "categories": ["theme"]
+                }
+              },
+              "dependency": {
+                "nodeKind": "css-import"
+              }
+            }
+          },
+          {
+            "from": [
+              {
+                "element": {
+                  "types": ["routes", "shared", "feature"]
+                }
+              },
+              {
+                "file": {
+                  "categories": ["app", "data-layer", "presentation"]
+                }
+              }
+            ],
+            "message": "Primitive UI packages (Radix, cmdk, vaul, cva, sonner) are wrapped once in ~/components/ui. Import the wrapped component from there (toasts from ~/components/ui/sonner, added with pnpm exec shadcn add sonner).",
+            "disallow": {
+              "to": {
+                "module": {
+                  "origin": ["core", "external"],
+                  "source": [
+                    "class-variance-authority",
+                    "vaul",
+                    "cmdk",
+                    "radix-ui",
+                    "@radix-ui/*",
+                    "sonner"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "types": ["routes", "shared", "feature"]
+              }
+            },
+            "message": "The raw oRPC client stays inside the data layer (lib/api, lib/error-handler, *.mutations.ts). Reach the server through a query or mutation hook.",
+            "disallow": {
+              "to": {
+                "module": {
+                  "origin": ["core", "external"],
+                  "source": "@orpc/client"
+                }
+              }
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": ["data-layer"]
+              }
+            },
+            "allow": {
+              "to": {
+                "module": {
+                  "origin": ["core", "external"],
+                  "source": "@orpc/client"
+                }
+              }
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": ["presentation"]
+              }
+            },
+            "message": "Root-level components in ~/components only render their props. Reading data, the session or the URL, or navigating, belongs to ~/components/app-shell, a container or a route, which passes the result or a callback down.",
+            "disallow": {
+              "dependency": {
+                "source": [
+                  "@tanstack/react-router",
+                  "@tanstack/react-query",
+                  "~/api/**",
+                  "~/lib/auth-client"
+                ]
+              }
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": ["presentation"]
+              }
+            },
+            "allow": {
+              "dependency": {
+                "specifiers": "*",
+                "source": "@tanstack/react-router"
+              }
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": ["presentation"]
+              }
+            },
+            "message": "Root-level components in ~/components only render their props. Reading data, the session or the URL, or navigating, belongs to ~/components/app-shell, a container or a route, which passes the result or a callback down.",
+            "disallow": {
+              "dependency": {
+                "source": "@tanstack/react-router",
+                "specifiers": [
+                  "useSearch",
+                  "useRouterState",
+                  "useRouter",
+                  "useRouteContext",
+                  "useParentMatches",
+                  "useParams",
+                  "useMatchRoute",
+                  "useMatches",
+                  "useMatch",
+                  "useNavigate",
+                  "useLocation",
+                  "useLoaderDeps",
+                  "useLoaderData",
+                  "useChildMatches",
+                  "useCanGoBack",
+                  "getRouteApi"
+                ]
+              }
+            }
+          },
+          {
+            "from": [
+              {
+                "element": {
+                  "types": ["routes", "shared", "feature", "ui"]
+                }
+              },
+              {
+                "file": {
+                  "categories": ["app", "data-layer", "presentation"]
+                }
+              }
+            ],
+            "message": "@xterm/addon-clipboard answers a program that asks to read the clipboard and has no size limit. OSC 52 goes through the handler of features/terminal/lib/xterm-factory.ts, which only writes.",
+            "disallow": {
+              "to": {
+                "module": {
+                  "origin": ["core", "external"],
+                  "source": "@xterm/addon-clipboard"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "react/forbid-elements": [
+      "error",
+      {
+        "forbid": [
+          {
+            "element": "a",
+            "message": "In-app navigation goes through Link from @tanstack/react-router; external links use a link component from ~/components/ui."
+          },
+          {
+            "element": "button",
+            "message": "Use the Button component from ~/components/ui/button."
+          },
+          {
+            "element": "h1"
+          },
+          {
+            "element": "h2",
+            "message": "Put the heading in the title slot of the surrounding design-system component: CardTitle from ~/components/ui/card, DialogTitle from ~/components/ui/dialog, FieldTitle or FieldLegend from ~/components/ui/field."
+          },
+          {
+            "element": "h3",
+            "message": "Put the heading in the title slot of the surrounding design-system component: CardTitle from ~/components/ui/card, DialogTitle from ~/components/ui/dialog, FieldTitle or FieldLegend from ~/components/ui/field."
+          },
+          {
+            "element": "h4",
+            "message": "Put the heading in the title slot of the surrounding design-system component: CardTitle from ~/components/ui/card, DialogTitle from ~/components/ui/dialog, FieldTitle or FieldLegend from ~/components/ui/field."
+          },
+          {
+            "element": "h5",
+            "message": "Put the heading in the title slot of the surrounding design-system component: CardTitle from ~/components/ui/card, DialogTitle from ~/components/ui/dialog, FieldTitle or FieldLegend from ~/components/ui/field."
+          },
+          {
+            "element": "h6",
+            "message": "Put the heading in the title slot of the surrounding design-system component: CardTitle from ~/components/ui/card, DialogTitle from ~/components/ui/dialog, FieldTitle or FieldLegend from ~/components/ui/field."
+          },
+          {
+            "element": "input",
+            "message": "Use the Input component from ~/components/ui/input, or InputGroupInput from ~/components/ui/input-group."
+          },
+          {
+            "element": "label",
+            "message": "Use the Label component from ~/components/ui/label, or FieldLabel from ~/components/ui/field."
+          },
+          {
+            "element": "select",
+            "message": "Use the Select component from ~/components/ui/select."
+          },
+          {
+            "element": "table",
+            "message": "Add the shadcn Table component to ~/components/ui with the shadcn CLI when a screen needs one, and use it."
+          },
+          {
+            "element": "textarea",
+            "message": "Use the Textarea component from ~/components/ui/textarea."
+          }
+        ]
+      }
+    ],
+    "shadcn/require-static-classes": "error",
+    "shadcn/no-inline-styles": "error",
+    "shadcn/no-arbitrary-values": [
+      "error",
+      {
+        "allow": ["layout"]
+      }
+    ],
+    "shadcn/no-restyle": [
+      "error",
+      {
+        "ignoreImports": ["^[^~./]"],
+        "allow": ["layout"],
+        "contracts": [
+          {
+            "pattern": "^Card(Header|Content|Footer)$",
+            "allow": ["layout", "spacing"]
+          },
+          {
+            "pattern": "^Dialog(Header|Footer)$",
+            "allow": ["layout", "spacing"]
+          },
+          {
+            "pattern": "^(Field|FieldGroup|FieldSet)$",
+            "allow": ["layout", "spacing"]
+          },
+          {
+            "pattern": "^Skeleton$",
+            "allow": ["layout", "shape"]
+          }
+        ]
+      }
+    ],
+    "shadcn/no-unknown-classes": "error",
+    "verdikt-front-layout/api-folder-holds-only-queries-and-mutations": "error",
+    "verdikt-front-layout/container-mounted-by-one-route": "error",
+    "verdikt-front-layout/feature-folder-names-a-role": "error",
+    "verdikt-front-layout/feature-root-holds-only-containers": "error",
+    "verdikt-front-layout/no-support-files": "error",
+    "verdikt-front-layout/no-spec-in-routes": "error",
+    "verdikt-front-layout/routes-enter-features-through-their-container": "error",
+    "verdikt-design-system/no-raw-text-style": "error",
+    "verdikt-design-system/no-raw-color": "error",
+    "verdikt-design-system/no-hand-made-surface": "error",
+    "verdikt-design-system/no-conditional-variant": "error",
+    "verdikt-design-system/no-inert-motion-reduce": "error",
+    "@tanstack/query/stable-query-client": "error",
+    "@tanstack/query/prefer-query-options": "error",
+    "@tanstack/query/no-unstable-deps": "error",
+    "@tanstack/query/no-rest-destructuring": "error",
+    "@tanstack/query/exhaustive-deps": "error",
+    "verdikt-data/queries-and-mutations-export-only-hooks": "error",
+    "verdikt-data/no-raw-fetch": "error",
+    "verdikt-data/no-direct-query-hooks": "error",
+    "verdikt-terminal/xterm-escape-hatches-stay-in-the-factory": "error",
+    "verdikt-react/no-manual-memoization": "error",
+    "verdikt-react/no-leaked-conditional-rendering": "error",
+    "verdikt-react/no-form-watch": "error",
+    "verdikt-zustand/no-zustand-whole-store-select": "error",
+    "verdikt-zustand/no-exported-zustand-store": "error",
+    "verdikt-style/declarations-before-functions": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/components/virtual-list.tsx",
+        "src/components/virtual-columns.tsx"
+      ],
+      "rules": {
+        "react/incompatible-library": "off"
+      }
+    },
+    {
+      "files": ["src/routes/**"],
+      "rules": {
+        "unicorn/filename-case": "off",
+        "check-file/no-index": "off"
+      }
+    },
+    {
+      "files": ["src/components/ui/**"],
+      "rules": {
+        "typescript/strict-boolean-expressions": "off",
+        "verdikt-style/declarations-before-functions": "off",
+        "verdikt-design-system/no-raw-text-style": "off",
+        "shadcn/require-static-classes": "off",
+        "shadcn/no-restyle": "off",
+        "shadcn/no-arbitrary-values": "off",
+        "react/forbid-elements": "off",
+        "verdikt-style/max-params-outside-callbacks": "off",
+        "max-lines": "off",
+        "verdikt-design-system/no-hand-made-surface": "off",
+        "verdikt-design-system/no-conditional-variant": "off"
+      }
+    },
+    {
+      "files": ["src/components/ui/input-group.tsx"],
+      "rules": {
+        "jsx-a11y/click-events-have-key-events": "off",
+        "jsx-a11y/no-noninteractive-element-interactions": "off"
+      }
+    },
+    {
+      "files": ["src/components/app-shell/page.tsx"],
+      "rules": {
+        "react/forbid-elements": "off"
+      }
+    },
+    {
+      "files": ["**/*.{config,spec,test}.ts", "**/*.{config,spec,test}.tsx"],
+      "rules": {
+        "verdikt-zustand/no-zustand-whole-store-select": "off",
+        "verdikt-zustand/no-exported-zustand-store": "off",
+        "verdikt-react/no-leaked-conditional-rendering": "off",
+        "verdikt-design-system/no-raw-text-style": "off",
+        "verdikt-design-system/no-raw-color": "off",
+        "verdikt-data/queries-and-mutations-export-only-hooks": "off",
+        "verdikt-data/no-raw-fetch": "off",
+        "verdikt-data/no-direct-query-hooks": "off",
+        "react/forbid-elements": "off",
+        "check-file/folder-match-with-fex": "off",
+        "@tanstack/query/stable-query-client": "off",
+        "@tanstack/query/prefer-query-options": "off",
+        "@tanstack/query/no-unstable-deps": "off",
+        "@tanstack/query/no-rest-destructuring": "off",
+        "@tanstack/query/exhaustive-deps": "off",
+        "verdikt-design-system/no-hand-made-surface": "off",
+        "verdikt-design-system/no-conditional-variant": "off"
+      }
+    },
+    {
+      "files": ["src/**/*.spec.ts", "src/**/*.spec.tsx"],
+      "rules": {
+        "testing-library/await-async-events": [
+          "error",
+          {
+            "eventModule": "userEvent"
+          }
+        ],
+        "testing-library/await-async-queries": "error",
+        "testing-library/await-async-utils": "error",
+        "testing-library/no-await-sync-events": [
+          "error",
+          {
+            "eventModules": ["fire-event"]
+          }
+        ],
+        "testing-library/no-await-sync-queries": "error",
+        "testing-library/no-container": "error",
+        "testing-library/no-debugging-utils": "error",
+        "testing-library/no-dom-import": ["error", "react"],
+        "testing-library/no-global-regexp-flag-in-query": "error",
+        "testing-library/no-manual-cleanup": "error",
+        "testing-library/no-node-access": "error",
+        "testing-library/no-promise-in-fire-event": "error",
+        "testing-library/no-render-in-lifecycle": "error",
+        "testing-library/no-unnecessary-act": "error",
+        "testing-library/no-wait-for-multiple-assertions": "error",
+        "testing-library/no-wait-for-side-effects": "error",
+        "testing-library/no-wait-for-snapshot": "error",
+        "testing-library/prefer-find-by": "error",
+        "testing-library/prefer-presence-queries": "error",
+        "testing-library/prefer-query-by-disappearance": "error",
+        "testing-library/prefer-screen-queries": "error",
+        "testing-library/render-result-naming-convention": "error",
+        "jest-dom/prefer-checked": "error",
+        "jest-dom/prefer-empty": "error",
+        "jest-dom/prefer-enabled-disabled": "error",
+        "jest-dom/prefer-focus": "error",
+        "jest-dom/prefer-in-document": "error",
+        "jest-dom/prefer-required": "error",
+        "jest-dom/prefer-to-have-attribute": "error",
+        "jest-dom/prefer-to-have-class": "error",
+        "jest-dom/prefer-to-have-style": "error",
+        "jest-dom/prefer-to-have-text-content": "error",
+        "jest-dom/prefer-to-have-value": "error"
+      }
+    }
+  ]
+}

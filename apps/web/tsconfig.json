@@ -1,0 +1,27 @@
+{
+  "extends": "@repo/typescript-config/react.json",
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.js",
+    ".size-limit.ts",
+    "cn-tables.mts"
+  ],
+  "exclude": ["node_modules", "dist"],
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node", "react", "react-dom"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": false,
+    "paths": {
+      "~/*": ["./src/*"]
+    },
+    "allowJs": true,
+    "checkJs": true
+  }
+}

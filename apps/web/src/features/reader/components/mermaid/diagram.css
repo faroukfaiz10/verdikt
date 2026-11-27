@@ -1,0 +1,191 @@
+[data-diagram] {
+  position: relative;
+}
+
+[data-diagram-bar] {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: flex;
+  gap: 2px;
+}
+
+[data-diagram-waiting] {
+  height: 280px;
+}
+
+[data-diagram-svg] {
+  display: flex;
+  justify-content: center;
+  padding: 32px 16px 28px;
+}
+
+[data-diagram-svg] > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+[data-diagram-source] {
+  padding: 12px 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-prose-code);
+  line-height: var(--text-prose-code--line-height);
+  font-variant-ligatures: none;
+  color: var(--code-foreground);
+  tab-size: 2;
+}
+
+[data-diagram-line] {
+  display: flex;
+  padding-right: 16px;
+}
+
+[data-diagram-line][data-bad] {
+  background: var(--diff-removed-line);
+}
+
+[data-diagram-gutter] {
+  flex-shrink: 0;
+  width: 40px;
+  padding-right: 14px;
+  text-align: right;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+[data-diagram-line][data-bad] [data-diagram-gutter] {
+  color: var(--diff-removed-foreground);
+}
+
+[data-diagram-text] {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-diagram-caption] {
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+}
+
+[data-diagram-caption] > svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+[data-diagram-caption] code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  font-variant-ligatures: none;
+}
+
+[data-diagram-overlay] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+[data-diagram-overlay-head] {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-diagram-overlay-head] > h2 {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+
+[data-diagram-file] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+[data-diagram-zoom] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+[data-zoom-level] {
+  width: 44px;
+  color: var(--muted-foreground);
+  font-size: var(--text-note-muted);
+  font-weight: var(--text-note-muted--font-weight);
+  line-height: var(--text-note-muted--line-height);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-diagram-rule] {
+  display: flex;
+  height: 16px;
+  margin: 0 6px;
+}
+
+[data-diagram-canvas] {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--card);
+  background-image: radial-gradient(
+    color-mix(in oklch, var(--foreground) 9%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+[data-diagram-canvas][data-dragging] {
+  cursor: grabbing;
+}
+
+[data-diagram-layer] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  transform-origin: 0 0;
+}
+
+[data-diagram-layer] [data-diagram-svg] {
+  display: block;
+  padding: 0;
+}
+
+[data-diagram-layer] [data-diagram-svg] > svg {
+  max-width: none;
+}
+
+[data-diagram-overlay-source] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--code);
+}

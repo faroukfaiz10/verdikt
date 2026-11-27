@@ -1,0 +1,83 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { DOCUMENT_FRAME_URL } from "@repo/sdk/electron-bridge";
+import type {
+  AppLink,
+  QuitAnswer,
+  QuitSubject,
+  ShortcutFired,
+} from "@repo/sdk/electron-bridge";
+import {
+  connectElectronHost,
+  getDesktopBridge,
+  isDesktopShell,
+} from "@repo/sdk/electron-client";
+import type { HostConnectionStatus } from "@repo/sdk/electron-client";
+import { attachTerminal, openTerminal } from "@repo/sdk/terminal-channel";
+import type {
+  OpenTerminalOptions,
+  TerminalHandle,
+} from "@repo/sdk/terminal-channel";
+
+export const hostAvailable = isDesktopShell();
+
+export const hostPlatform = getDesktopBridge()?.platform ?? null;
+
+export const documentFrameUrl: string | null = hostAvailable
+  ? DOCUMENT_FRAME_URL
+  : null;
+
+const connection = connectElectronHost();
+
+export const orpc = createTanstackQueryUtils(connection.client);
+
+export function onHostReconnect(listener: () => void): () => void {
+  return connection.onReconnect(listener);
+}
+
+export function hostConnectionStatus(): HostConnectionStatus {
+  return connection.status();
+}
+
+export function onHostConnectionChange(listener: () => void): () => void {
+  return connection.onStatusChange(listener);
+}
+
+export function restartHost(): void {
+  connection.restart();
+}
+
+export function onShortcut(
+  listener: (fired: ShortcutFired) => void,
+): () => void {
+  return connection.onShortcut(listener);
+}
+
+export function onAppLink(listener: (link: AppLink) => void): () => void {
+  return connection.onAppLink(listener);
+}
+
+export function reportTerminalFocus(focused: boolean): void {
+  connection.reportTerminalFocus(focused);
+}
+
+export function onQuitRequest(
+  listener: (subject: QuitSubject) => void,
+): () => void {
+  return connection.onQuitRequest(listener);
+}
+
+export function answerQuit(answer: QuitAnswer): void {
+  connection.answerQuit(answer);
+}
+
+export function openHostTerminal(
+  options: OpenTerminalOptions,
+): Promise<TerminalHandle> {
+  return openTerminal(connection, options);
+}
+
+export function attachHostTerminal(
+  terminalId: string,
+): Promise<TerminalHandle> {
+  return attachTerminal(connection, terminalId);
+}

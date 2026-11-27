@@ -1,0 +1,479 @@
+import type { FileContent } from "@repo/sdk";
+import { exceptionCodeOf } from "@repo/sdk/electron-client";
+import { useEffect, useRef, useState } from "react";
+
+import { useCommentThreads } from "~/api/comment.queries";
+import {
+  CommentSurfaceProvider,
+  type DocumentOwner,
+} from "~/components/app-shell/comment-surface";
+import { SelectionBubble } from "~/components/ui/selection-bubble";
+import { useFileContent } from "~/features/reader/api/file.queries";
+import { CodeReader } from "~/features/reader/components/code-reader";
+import { FindBar } from "~/features/reader/components/find/find-bar";
+import { FindButton } from "~/features/reader/components/find/find-button";
+import { FindProvider } from "~/features/reader/components/find/find-context";
+import { AddToDocumentsButton } from "~/features/reader/components/header/add-to-documents-button";
+import { CommentColumnButton } from "~/features/reader/components/header/comment-column-button";
+import { CopyButton } from "~/features/reader/components/header/copy-button";
+import { MemberOrigin } from "~/features/reader/components/header/member-origin";
+import {
+  type DocumentListing,
+  ReaderHeader,
+  type ShownKind,
+} from "~/features/reader/components/header/reader-header";
+import { HtmlReader } from "~/features/reader/components/html-reader";
+import { MarkdownReader } from "~/features/reader/components/markdown-reader";
+import { useCommentsSlot } from "~/features/reader/components/panel/comments-slot";
+import { FileNotShown } from "~/features/reader/components/panel/file-not-shown";
+import { HeaderComments } from "~/features/reader/components/panel/header-comments";
+import { useFindBar } from "~/features/reader/hooks/use-find-bar";
+import { useOpenFile } from "~/features/reader/hooks/use-open-file";
+import type { PanelActions } from "~/features/reader/hooks/use-panel-actions";
+import type { ShownPlace } from "~/features/reader/hooks/use-panel-state";
+import { useReaderAtLeast } from "~/features/reader/hooks/use-reader-at-least";
+import { useSelectionBubble } from "~/features/reader/hooks/use-selection-bubble";
+import type { ReaderComments } from "~/features/reader/lib/anchor/reader-comments";
+import {
+  documentKindOf,
+  fileName,
+  iconKindOf,
+} from "~/features/reader/lib/file-path";
+import { languageOf } from "~/features/reader/lib/highlight/languages";
+import type {
+  ReaderDocument,
+  ReaderLinks,
+  ReaderSource,
+} from "~/features/reader/lib/reader-document";
+import { useColumnGeometryActions } from "~/hooks/use-comment-column";
+import {
+  useCommentDraft,
+  useCommentViewActions,
+  useSelectedThread,
+  useSentThread,
+} from "~/hooks/use-comment-view";
+import { useDocumentCopy } from "~/hooks/use-document-copy";
+import { useShortcut } from "~/hooks/use-shortcut";
+import { formatAge } from "~/lib/age";
+import type { AnchoredThread } from "~/lib/comment-anchor";
+import { outdatedThreads } from "~/lib/comment-threads";
+import { documentFrameUrl } from "~/lib/host";
+import { MESSAGES } from "~/lib/messages";
+
+type TabReaderProps = {
+  taskId: string;
+  path: string;
+  source: ReaderSource;
+  listing: DocumentListing | null;
+  onAddDocument?: ((path: string) => void) | undefined;
+  shown: boolean;
+  focusOnShow: boolean;
+  place: ShownPlace;
+  links: ReaderLinks;
+  actions: PanelActions;
+  column: boolean;
+};
+
+type Readable = FileContent & {
+  kind: ShownKind;
+  content: string;
+  fingerprint: string;
+};
+
+type BodyProps = {
+  document: ReaderDocument;
+  kind: ShownKind;
+  shown: boolean;
+  place: ShownPlace;
+  links: ReaderLinks;
+  onAnchorChange: (anchor: string | null) => void;
+};
+
+type CommentsMenu = { host: HTMLElement | null; close: () => void };
+
+type CommentedBodyProps = {
+  taskId: string;
+  owner: DocumentOwner;
+  path: string;
+  slot: React.ReactNode;
+  body: BodyProps;
+  menu: CommentsMenu;
+  columned: boolean;
+};
+
+const COLUMN_READER_WIDTH = 720;
+
+function isReadable(file: FileContent): file is Readable {
+  return (
+    file.kind !== "other" &&
+    !file.tooLarge &&
+    file.content !== null &&
+    file.fingerprint !== null
+  );
+}
+
+function ReaderBody({
+  document,
+  kind,
+  place,
+  links,
+  shown,
+  comments,
+  onAnchorChange,
+}: BodyProps & { comments: ReaderComments | undefined }) {
+  switch (kind) {
+    case "markdown": {
+      return (
+        <MarkdownReader
+          document={document}
+          view={place.view}
+          lines={place.lines}
+          initialAnchor={place.at}
+          onAnchorChange={onAnchorChange}
+          links={links}
+          comments={comments}
+        />
+      );
+    }
+    case "html": {
+      return place.view === "rendered" && documentFrameUrl !== null ? (
+        <HtmlReader
+          title={document.name}
+          tabKey={document.id}
+          html={document.text}
+          fingerprint={document.fingerprint}
+          shown={shown}
+        />
+      ) : (
+        <CodeReader document={document} language="html" lines={place.lines} />
+      );
+    }
+    case "text": {
+      return (
+        <CodeReader
+          document={document}
+          language={languageOf(document.name)}
+          lines={place.lines}
+        />
+      );
+    }
+  }
+}
+
+function CommentedBody({
+  taskId,
+  owner,
+  path,
+  slot,
+  body,
+  menu,
+  columned,
+}: CommentedBodyProps) {
+  const threads = useCommentThreads(taskId, path);
+  const key = body.document.id;
+  const selected = useSelectedThread(key);
+  const draft = useCommentDraft(key);
+  const sent = useSentThread(key);
+  const { select, compose, placed: confirmPlaced } = useCommentViewActions();
+  const bubble = useSelectionBubble();
+  const [placed, setPlaced] = useState<ReadonlyMap<
+    string,
+    AnchoredThread | null
+  > | null>(null);
+  const [under, setUnder] = useState<HTMLElement | null>(null);
+  const [end, setEnd] = useState<HTMLElement | null>(null);
+  const [columnHost, setColumnHost] = useState<HTMLElement | null>(null);
+  const { place, forget } = useColumnGeometryActions();
+  useEffect(() => {
+    if (!columned) return;
+    return () => {
+      forget(key);
+    };
+  }, [columned, key, forget]);
+  const outdated =
+    !columned &&
+    placed !== null &&
+    outdatedThreads({ threads, placed }).length > 0;
+  return (
+    <>
+      <ReaderBody
+        {...body}
+        comments={{
+          threads,
+          selected,
+          draft,
+          sent,
+          onSelect: (threadId) => {
+            select(key, threadId);
+          },
+          onAnchored: setPlaced,
+          onPlaced: (threadId) => {
+            confirmPlaced(key, threadId);
+          },
+          onCapture: bubble.onCapture,
+          onHost: setUnder,
+          outdated,
+          onEnd: setEnd,
+          selectedOutdated:
+            !columned && selected !== null && placed?.get(selected) === null,
+          column: columned
+            ? {
+                onHost: setColumnHost,
+                onGeometry: (geometry) => {
+                  place(key, geometry);
+                },
+              }
+            : null,
+        }}
+      />
+      <SelectionBubble
+        anchor={body.shown && draft === null ? bubble.anchor : null}
+        onPress={() => {
+          if (bubble.capture === null) return;
+          compose(key, bubble.capture);
+          bubble.onCapture(null);
+          document.getSelection()?.removeAllRanges();
+        }}
+      >
+        Comment
+      </SelectionBubble>
+      <CommentSurfaceProvider
+        value={{
+          taskId,
+          owner,
+          path,
+          key,
+          view: body.place.view,
+          placed,
+          under,
+          end,
+          menu: menu.host,
+          closeMenu: menu.close,
+          column: columned ? columnHost : null,
+        }}
+      >
+        {slot}
+      </CommentSurfaceProvider>
+    </>
+  );
+}
+
+function NotLoaded({
+  error,
+  source,
+  name,
+}: {
+  error: Error | null;
+  source: ReaderSource;
+  name: string;
+}) {
+  if (error === null) return <div className="min-h-0 flex-1" />;
+  if (
+    source.kind === "member" &&
+    exceptionCodeOf(error) === "TEAM.DOCUMENT_UNAVAILABLE"
+  ) {
+    return (
+      <FileNotShown name={name} why="READER.MEMBER_DOCUMENT_UNAVAILABLE" />
+    );
+  }
+  return (
+    <p className="px-4 py-3 text-row-muted">
+      {MESSAGES["FILES.NOT_LOADED"].text}
+    </p>
+  );
+}
+
+export function TabReader({
+  taskId,
+  path,
+  source,
+  listing,
+  onAddDocument,
+  shown,
+  focusOnShow,
+  place,
+  links,
+  actions,
+  column,
+}: TabReaderProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
+  const wide = useReaderAtLeast(bodyElement, COLUMN_READER_WIDTH);
+  const file = useFileContent({ taskId, path }, source);
+  useEffect(() => {
+    if (!focusOnShow) return;
+    root.current
+      ?.querySelector<HTMLElement>('[role="document"]')
+      ?.focus({ preventScroll: true });
+  }, [focusOnShow]);
+  const openFile = useOpenFile(taskId);
+  const copyChoices = useDocumentCopy({
+    taskId,
+    path,
+    ofMember: source.kind === "member",
+    shown,
+  });
+  const bar = useFindBar(shown);
+  useShortcut("find", () => {
+    if (shown) bar.show();
+  });
+  const closeFind = () => {
+    bar.close();
+    root.current
+      ?.querySelector<HTMLElement>('[role="document"]')
+      ?.focus({ preventScroll: true });
+  };
+  const slot = useCommentsSlot();
+  const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const commenting =
+    slot !== null && slot !== undefined && iconKindOf(path) === "markdown";
+  const name = fileName(path);
+  if (file.data === undefined) {
+    return <NotLoaded error={file.error} source={source} name={name} />;
+  }
+  const read = file.data;
+  if (read === null) {
+    return (
+      <FileNotShown
+        name={name}
+        why="READER.NOT_IN_TASK"
+        action={{
+          label: "Close tab",
+          onPress: () => {
+            actions.close(path);
+          },
+        }}
+      />
+    );
+  }
+  if (!isReadable(read)) {
+    return (
+      <FileNotShown
+        name={name}
+        why="READER.CANNOT_SHOW"
+        action={
+          source.kind === "task"
+            ? {
+                label: `Open in ${links.editorName}`,
+                onPress: () => {
+                  openFile({ path, target: "editor" });
+                },
+              }
+            : undefined
+        }
+      />
+    );
+  }
+  const document: ReaderDocument = {
+    id: `${taskId}\n${path}`,
+    name,
+    path,
+    text: read.content,
+    fingerprint: read.fingerprint,
+  };
+  const commented = commenting && read.kind === "markdown";
+  const offered = commented && place.view === "rendered" && wide;
+  const body: BodyProps = {
+    document,
+    kind: read.kind,
+    place,
+    links,
+    shown,
+    onAnchorChange: (anchor) => {
+      if (shown) actions.followAnchor(anchor);
+    },
+  };
+  return (
+    <FindProvider value={bar.state}>
+      <div ref={root} className="flex min-h-0 flex-1 flex-col">
+        <ReaderHeader
+          path={path}
+          kind={read.kind}
+          listing={listing}
+          addToDocuments={
+            listing !== "worktree" ||
+            documentKindOf(path) === null ||
+            onAddDocument === undefined ? null : (
+              <AddToDocumentsButton
+                onAdd={() => {
+                  onAddDocument(path);
+                }}
+              />
+            )
+          }
+          copy={<CopyButton choices={copyChoices} />}
+          age={formatAge(
+            new Date(read.modifiedAt),
+            new Date(file.dataUpdatedAt),
+          )}
+          origin={
+            source.kind === "member" ? (
+              <MemberOrigin name={source.owner.name} />
+            ) : undefined
+          }
+          view={place.view}
+          lines={place.lines}
+          onViewChange={actions.setView}
+          onClearLines={actions.clearLines}
+          find={<FindButton pressed={bar.open} onToggle={bar.toggle} />}
+          comments={
+            commented ? (
+              <>
+                <HeaderComments
+                  taskId={taskId}
+                  path={path}
+                  open={menuOpen}
+                  onOpenChange={setMenuOpen}
+                  onHost={setMenuHost}
+                />
+                {offered ? (
+                  <CommentColumnButton
+                    pressed={column}
+                    onToggle={actions.toggleColumn}
+                  />
+                ) : null}
+              </>
+            ) : null
+          }
+        />
+        <div
+          ref={setBodyElement}
+          className="relative flex min-h-0 flex-1 flex-col"
+        >
+          {bar.open && (
+            <FindBar
+              query={bar.query}
+              current={bar.result.current}
+              total={bar.result.total}
+              pending={bar.result.pending}
+              focusToken={bar.focus}
+              onQuery={bar.setQuery}
+              onNext={bar.next}
+              onPrevious={bar.previous}
+              onClose={closeFind}
+            />
+          )}
+          {commented ? (
+            <CommentedBody
+              columned={column && offered}
+              taskId={taskId}
+              owner={source.kind === "member" ? "member" : "me"}
+              path={path}
+              slot={slot}
+              body={body}
+              menu={{
+                host: menuHost,
+                close: () => {
+                  setMenuOpen(false);
+                },
+              }}
+            />
+          ) : (
+            <ReaderBody {...body} comments={undefined} />
+          )}
+        </div>
+      </div>
+    </FindProvider>
+  );
+}

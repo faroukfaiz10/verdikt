@@ -1,0 +1,209 @@
+import { useParams, useSearch } from "@tanstack/react-router";
+
+import { BannerSlot } from "~/components/app-shell/banner-slot";
+import { HeaderSlotProvider } from "~/components/app-shell/header-slot";
+import { TabOpenedProvider } from "~/components/app-shell/tab-link";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "~/components/ui/resizable";
+import { MainHeader } from "~/features/shell/components/main-header";
+import { ReopenHandle } from "~/features/shell/components/reopen-handle";
+import { RightPanel } from "~/features/shell/components/right-panel";
+import { SidebarHeader } from "~/features/shell/components/sidebar-header";
+import { usePanelLayout } from "~/features/shell/hooks/use-panel-layout";
+import { PANEL_ACTIONS } from "~/features/shell/lib/panel-actions";
+import {
+  COLLAPSE_BELOW_MIN,
+  MAIN_MIN_WIDTH,
+  PANEL_IDS,
+  type PanelSide,
+  rightPanelMode,
+} from "~/features/shell/lib/panel-layout";
+import { usePanel, usePanelsActions } from "~/features/shell/stores/panels";
+import { useShortcut } from "~/hooks/use-shortcut";
+import { isFullPage } from "~/lib/panel-search";
+
+type ShellContainerProps = {
+  sidebar: React.ReactNode;
+  children: React.ReactNode;
+  title?: string | undefined;
+  rightPanel: React.ReactNode;
+  list: boolean;
+};
+
+const HIT_TARGET = { coarse: 20, fine: 8 };
+
+const SEPARATOR_LABELS: Record<PanelSide, string> = {
+  sidebar: "Resize sidebar",
+  right: "Resize right panel",
+};
+
+export function ShellContainer({
+  sidebar,
+  children,
+  title,
+  rightPanel,
+  list,
+}: ShellContainerProps) {
+  const actions = usePanelsActions();
+  const rightFolded = usePanel("right").folded;
+  const taskId = useParams({
+    strict: false,
+    select: (params) => params.taskId ?? null,
+  });
+  const panel = useSearch({
+    strict: false,
+    select: (search) => ({
+      tabs: search.tabs?.length ?? 0,
+      width: search.dw ?? null,
+      fullPage: isFullPage({ taskId, search }),
+    }),
+  });
+  const mode = rightPanelMode({ taskId, tabs: panel.tabs, list });
+  const layout = usePanelLayout({ mode, width: panel.width });
+  const reading = mode === "reading";
+  const { fullPage } = panel;
+
+  const sidePanel = (
+    side: PanelSide,
+  ): React.ComponentProps<typeof ResizablePanel> => ({
+    id: PANEL_IDS[side],
+    collapsible: true,
+    collapsedSize: 0,
+    collapsedThreshold: COLLAPSE_BELOW_MIN,
+    minSize: layout.bounds[side].min,
+    maxSize: layout.bounds[side].max,
+    defaultSize: layout.initialWidths[side],
+    groupResizeBehavior: "preserve-pixel-size",
+  });
+
+  const separator = (
+    side: PanelSide,
+  ): React.ComponentProps<typeof ResizableHandle> => ({
+    "aria-label": SEPARATOR_LABELS[side],
+    disabled: layout.folded[side] || (side === "right" && mode === "none"),
+    disableDoubleClick: true,
+    onFocusCapture: () => {
+      layout.grabbed(side);
+    },
+    onDoubleClick: () => {
+      layout.reset(side);
+    },
+  });
+
+  const show = (side: PanelSide): void => {
+    actions.unfold(side);
+  };
+
+  const toggle = (side: PanelSide): void => {
+    if (layout.folded[side]) {
+      actions.unfold(side);
+    } else {
+      actions.fold(side);
+    }
+  };
+
+  useShortcut(PANEL_ACTIONS.sidebar.shortcut, () => {
+    toggle("sidebar");
+  });
+  useShortcut(PANEL_ACTIONS.right.shortcut, () => {
+    if (mode !== "none") {
+      toggle("right");
+    }
+  });
+
+  const unfoldToRead = (): void => {
+    if (rightFolded) {
+      actions.unfold("right");
+    }
+  };
+
+  return (
+    <TabOpenedProvider onOpened={unfoldToRead}>
+      <div
+        className="relative flex h-dvh min-h-0 overflow-hidden"
+        style={{ "--sidebar-width": `${layout.sidebarWidth}px` }}
+      >
+        <ResizablePanelGroup
+          orientation="horizontal"
+          groupRef={layout.groupRef}
+          elementRef={layout.groupElementRef}
+          resizeTargetMinimumSize={HIT_TARGET}
+          onLayoutChange={layout.onLayoutChange}
+          onLayoutChanged={layout.onLayoutChanged}
+          className="min-w-0 flex-1"
+        >
+          <ResizablePanel {...sidePanel("sidebar")}>
+            <aside
+              aria-label="Sidebar"
+              className="flex h-full min-w-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
+            >
+              <SidebarHeader
+                onHide={() => {
+                  actions.fold("sidebar");
+                }}
+              />
+              {sidebar}
+            </aside>
+          </ResizablePanel>
+          <ResizableHandle {...separator("sidebar")} />
+          <ResizablePanel
+            id={PANEL_IDS.main}
+            minSize={MAIN_MIN_WIDTH}
+            inert={fullPage}
+            className="isolate"
+          >
+            <HeaderSlotProvider>
+              <div className="flex h-full min-w-0 flex-col">
+                <MainHeader
+                  title={title}
+                  folded={{
+                    sidebar: layout.folded.sidebar,
+                    right: list && layout.folded.right,
+                  }}
+                  onShow={show}
+                />
+                <BannerSlot />
+                <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+              </div>
+            </HeaderSlotProvider>
+          </ResizablePanel>
+          <ResizableHandle {...separator("right")} />
+          <ResizablePanel {...sidePanel("right")}>
+            {mode !== "none" && (
+              <RightPanel
+                reading={reading}
+                fullPage={fullPage}
+                folded={layout.folded.right}
+                besideLights={fullPage && layout.folded.sidebar}
+                onHide={() => {
+                  actions.fold("right");
+                }}
+              >
+                {rightPanel}
+              </RightPanel>
+            )}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+        {layout.folded.sidebar && (
+          <ReopenHandle
+            side="sidebar"
+            onOpen={() => {
+              show("sidebar");
+            }}
+          />
+        )}
+        {list && layout.folded.right && (
+          <ReopenHandle
+            side="right"
+            onOpen={() => {
+              show("right");
+            }}
+          />
+        )}
+      </div>
+    </TabOpenedProvider>
+  );
+}

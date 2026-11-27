@@ -1,0 +1,178 @@
+import type { ClaudeModel, ClaudeModels, Preferences } from "@repo/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { NewTaskContainer } from "~/features/new-task/new-task.container";
+import {
+  claudeModelsQuery,
+  preferencesQuery,
+  repoListQuery,
+  skillListQuery,
+  taskListQuery,
+} from "~/lib/host-queries";
+
+const host = vi.hoisted(() => ({
+  create: vi.fn<(input: unknown) => Promise<unknown>>(),
+  pending: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock("~/lib/host", async () => {
+  const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
+  const client = {
+    task: { list: () => host.pending(), create: host.create },
+    repo: { list: () => host.pending(), add: () => host.pending() },
+    preference: { get: () => host.pending(), set: () => host.pending() },
+    skill: { list: () => host.pending() },
+    claudeCode: { find: () => host.pending(), models: () => host.pending() },
+  };
+  return {
+    hostPlatform: "darwin",
+    orpc: createTanstackQueryUtils(client as never),
+  };
+});
+
+const REPO = {
+  id: "0190a4c0-0000-7000-8000-0000000000aa",
+  name: "platform",
+  firstName: "ada",
+};
+const PREFERENCES: Preferences = {
+  theme: "system",
+  firstLaunch: "done",
+  lastRepo: null,
+  model: "claude-opus-4-1",
+  effort: "high",
+  permissionMode: "own",
+  fastMode: false,
+};
+const OPUS: ClaudeModel = {
+  value: "opus",
+  displayName: "Opus",
+  description: null,
+  effortLevels: ["high"],
+  supportsFastMode: false,
+  isDefault: false,
+  disabled: false,
+  version: null,
+  older: false,
+  resolvedModel: null,
+};
+
+class NoResizeObserver {
+  observe(): void {
+    return;
+  }
+  unobserve(): void {
+    return;
+  }
+  disconnect(): void {
+    return;
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  host.create.mockReset();
+  host.create.mockReturnValue(new Promise(() => undefined));
+  host.pending.mockReturnValue(new Promise(() => undefined));
+  localStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+async function openNewTask(models: ClaudeModels): Promise<void> {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  queryClient.setQueryData(repoListQuery().queryKey, { repos: [REPO] });
+  queryClient.setQueryData(preferencesQuery().queryKey, PREFERENCES);
+  queryClient.setQueryData(skillListQuery(REPO.id).queryKey, { skills: [] });
+  queryClient.setQueryData(claudeModelsQuery().queryKey, models);
+  queryClient.setQueryData(taskListQuery().queryKey, { tasks: [] });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <TooltipProvider>
+        <Outlet />
+      </TooltipProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/new-task",
+        component: NewTaskContainer,
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/tasks/$taskId/sessions/$sessionId",
+        component: () => <p>Session</p>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/new-task"] }),
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const prompt = await screen.findByRole("textbox", { name: "Prompt" });
+  fireEvent.change(prompt, { target: { value: "Fix the login" } });
+}
+
+function pressConfirm(): void {
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+}
+
+it("refuses a kept model Claude Code no longer offers: says why, and Launch and ⌘↵ create nothing", async () => {
+  await openNewTask({ models: [OPUS], source: "claude-code", hooksOff: false });
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Claude Code no longer offers this session's model. Start a new session with another model.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Model: claude-opus-4-1" }),
+  ).toBeVisible();
+  pressConfirm();
+  fireEvent.click(screen.getByRole("button", { name: /^Launch/u }));
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(host.create).not.toHaveBeenCalled();
+});
+
+it("launches a kept full id while Claude Code gave no list", async () => {
+  await openNewTask({ models: [OPUS], source: "aliases", hooksOff: false });
+
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  pressConfirm();
+
+  await vi.waitFor(() => {
+    expect(host.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        session: expect.objectContaining({ model: "claude-opus-4-1" }),
+      }),
+    );
+  });
+});

@@ -4,11 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type SyncOutbox,
-  syncOutboxNamed,
-} from "@repo/core/libs/sync/sync-outbox";
-import { CommentService } from "@repo/core/modules/comment/comment.service";
-import {
   PreferenceService,
   type WriteIdentity,
 } from "@repo/core/modules/preference/preference.service";
@@ -29,11 +24,12 @@ import {
   type SyncOrganisationRepositoryPort,
 } from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
 import type { SyncOrganisationAggregate } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.aggregate";
+import { SYNC_UPLOAD_PHASES } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.types";
 import { SyncEngineService } from "@repo/core/modules/sync/services/sync-engine/sync-engine.service";
+import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
 import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
-import { TaskService } from "@repo/core/modules/task/task.service";
 import {
   resolveTheirThread,
   writeCommentThread,
@@ -48,7 +44,6 @@ import {
   retitleTask,
   seedArchivedTasks,
 } from "@repo/core/test-utils/sync-testing";
-import type { SyncMutationName } from "@repo/server-contract/sync.contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const OPEN = {
@@ -128,8 +123,7 @@ describe("SyncEngineService", () => {
   let bed: DocumentBed;
   let engine: SyncEngineService;
   let server: ServerService;
-  let tasks: TaskService;
-  let comments: CommentService;
+  let outboxes: SyncOutboxesService;
   let preferences: PreferenceService;
   let organisations: SyncOrganisationRepositoryPort;
   let statuses: SyncStatusService;
@@ -153,8 +147,7 @@ describe("SyncEngineService", () => {
     });
     engine = bed.module.get(SyncEngineService);
     server = bed.module.get(ServerService);
-    tasks = bed.module.get(TaskService);
-    comments = bed.module.get(CommentService);
+    outboxes = bed.module.get(SyncOutboxesService);
     preferences = bed.module.get(PreferenceService);
     organisations = bed.module.get<symbol, SyncOrganisationRepositoryPort>(
       SYNC_ORGANISATION_REPOSITORY,
@@ -181,18 +174,6 @@ describe("SyncEngineService", () => {
     await bed.module.close();
     await rm(directory, { recursive: true, force: true });
   });
-
-  function commentOutbox(name: SyncMutationName): SyncOutbox {
-    return syncOutboxNamed(comments.syncOutboxes(), name);
-  }
-
-  function documentQueue(): SyncOutbox {
-    const [queue] = bed.documents.syncOutboxes();
-    if (queue === undefined) {
-      throw new Error("the document module hands out no outbox");
-    }
-    return queue;
-  }
 
   async function connect(): Promise<void> {
     await server.connect({
@@ -260,9 +241,8 @@ describe("SyncEngineService", () => {
     await expect(preferences.writeIdentity(bed.clock.now())).resolves.toEqual(
       member,
     );
-    await expect(tasks.restamp(member, 1)).resolves.toBe(false);
-    for (const outbox of comments.syncOutboxes()) {
-      await expect(outbox.restamp(member, 1)).resolves.toBe(false);
+    for (const phase of SYNC_UPLOAD_PHASES) {
+      await expect(outboxes.of(phase).restamp(member, 1)).resolves.toBe(false);
     }
     expect(
       applied.flatMap(({ mutations }) =>
@@ -298,13 +278,11 @@ describe("SyncEngineService", () => {
     expect(rowsOf(applied, "task.save")).toContain(documentTaskId(1));
     expect(rowsOf(applied, "commentThread.save")).toEqual([commentId(20)]);
     expect(rowsOf(applied, "comment.save")).toEqual([commentId(21)]);
-    await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
-    await expect(
-      commentOutbox("commentThread.save").waiting(member.orgId),
-    ).resolves.toBe(0);
-    await expect(
-      commentOutbox("comment.save").waiting(member.orgId),
-    ).resolves.toBe(0);
+    await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
+    await expect(outboxes.of("threads").waiting(member.orgId)).resolves.toBe(0);
+    await expect(outboxes.of("comments").waiting(member.orgId)).resolves.toBe(
+      0,
+    );
   });
 
   it("closes the outboxes on Disconnect, and keeps what waits and the organisation's row", async () => {
@@ -322,7 +300,7 @@ describe("SyncEngineService", () => {
     const kept = await organisations.find(member);
     expect(kept?.attached).toBe(false);
     expect(kept?.detachedAt).toEqual(bed.clock.now());
-    await expect(tasks.waiting(member.orgId)).resolves.toBe(1);
+    await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(1);
     await expect(
       preferences.writeIdentity(bed.clock.now()),
     ).resolves.not.toEqual(member);
@@ -562,12 +540,16 @@ describe("SyncEngineService", () => {
         await engine.wake();
 
         expect(attempts).toHaveLength(2);
-        await expect(tasks.waiting(member.orgId)).resolves.toBe(1);
+        await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(
+          1,
+        );
 
         pusher = null;
         await engine.wake();
 
-        await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+        await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(
+          0,
+        );
       },
     );
 
@@ -590,7 +572,7 @@ describe("SyncEngineService", () => {
       await bed.turnTask({ index: 2, state: "off" });
       await engine.wake();
 
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
       expect(bed.logger.messages("warn")).toContain(
         "the server refused a change",
       );
@@ -617,7 +599,7 @@ describe("SyncEngineService", () => {
 
         expect(rowsOf(attempts, "commentThread.resolve")).toEqual([threadId]);
         await expect(
-          commentOutbox("commentThread.resolve").outboxPage(member.orgId, 9),
+          outboxes.of("resolutions").outboxPage(member.orgId, 9),
         ).resolves.toEqual([]);
         expect(
           bed.logger.messages("warn").includes("the server refused a change"),
@@ -639,7 +621,7 @@ describe("SyncEngineService", () => {
       await engine.wake();
 
       expect(idsOf(attempts)).toEqual([[11], [3]]);
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
     });
 
     it("stops after one realignment when the server still finds a gap", async () => {
@@ -653,7 +635,7 @@ describe("SyncEngineService", () => {
       await engine.wake();
 
       expect(attempts).toHaveLength(4);
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(1);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(1);
     });
 
     it("sends again with the same numbers after a lost answer, and acknowledges what the server had already applied", async () => {
@@ -671,7 +653,7 @@ describe("SyncEngineService", () => {
       await engine.wake();
 
       expect(idsOf(attempts)).toEqual([[3], [3], [3]]);
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
     });
 
     it("sends again a write made while its push was in flight, with one push in flight at a time", async () => {
@@ -702,7 +684,7 @@ describe("SyncEngineService", () => {
           mutations.map(({ args }) => args.state),
         ),
       ).toEqual(["off", "on"]);
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
     });
 
     it("acknowledges each write on its own answer in a batch where some were already applied", async () => {
@@ -719,7 +701,7 @@ describe("SyncEngineService", () => {
       await engine.wake();
 
       expect(rowsOf(attempts, "task.save")).toHaveLength(2);
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
     });
 
     it("marks no sync when the server had already applied everything it was sent", async () => {
@@ -754,7 +736,7 @@ describe("SyncEngineService", () => {
       await bed.turnTask({ index: 2, state: "off" });
       await engine.wake();
 
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(2);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(2);
       await expect(organisations.findAttached()).resolves.toMatchObject({
         lastMutationId: 4,
       });
@@ -831,7 +813,7 @@ describe("SyncEngineService", () => {
         createHash("sha256").update("# Plan, rewritten").digest("hex"),
       ]);
       await expect(
-        documentQueue().outboxPage(member.orgId, 10),
+        outboxes.of("displayed").outboxPage(member.orgId, 10),
       ).resolves.toEqual([]);
     });
 
@@ -889,7 +871,7 @@ describe("SyncEngineService", () => {
       expect(refused).toHaveLength(2);
       expect(rowsOf(applied, "document.save")).toEqual([refused[0]]);
       await expect(
-        documentQueue().outboxPage(member.orgId, 10),
+        outboxes.of("displayed").outboxPage(member.orgId, 10),
       ).resolves.toEqual([]);
     });
 
@@ -927,7 +909,7 @@ describe("SyncEngineService", () => {
       await engine.wake();
 
       expect(rowsOf(applied, "task.save")).toEqual([documentTaskId(2)]);
-      await expect(tasks.waiting(member.orgId)).resolves.toBe(0);
+      await expect(outboxes.of("tasks").waiting(member.orgId)).resolves.toBe(0);
       expect(bed.logger.messages("warn")).toContain(
         "a change is too large for the server and is dropped",
       );
@@ -1002,7 +984,7 @@ describe("SyncEngineService", () => {
 
     it("opens no poke socket when the host shuts down while it reads the last outbox", async () => {
       const opened = vi.spyOn(bed.module.get(SyncPokeService), "open");
-      const last = commentOutbox("comment.save");
+      const last = outboxes.of("comments");
       const outboxPage = last.outboxPage.bind(last);
       let closing: Promise<void> = Promise.resolve();
       vi.spyOn(last, "outboxPage").mockImplementation(async (orgId, limit) => {

@@ -7,6 +7,7 @@ import {
 import { EventsHandler, type IEventHandler } from "@nestjs/cqrs";
 import { CoalescedRun } from "@repo/core/libs/async/coalesced-run";
 import { uuidV7 } from "@repo/core/libs/ids/uuid-v7";
+import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CommentThreadSavedEvent } from "@repo/core/modules/comment/domain/comment-thread/comment-thread-saved.event";
 import { DocumentSavedEvent } from "@repo/core/modules/document/domain/document/document-saved.event";
@@ -45,12 +46,11 @@ import {
 } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.types";
 import type {
   Carried,
-  Lane,
   PushInput,
   Pushed,
   SyncArgs,
 } from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
-import { SyncLanesService } from "@repo/core/modules/sync/services/sync-lanes/sync-lanes.service";
+import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
 import { SyncPullService } from "@repo/core/modules/sync/services/sync-pull/sync-pull.service";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
@@ -64,7 +64,7 @@ type SyncTrigger =
   | DocumentSavedEvent;
 
 interface UploadPageInput {
-  lane: Lane;
+  outbox: SyncOutbox;
   rows: readonly SyncArgs[];
 }
 
@@ -120,7 +120,7 @@ export class SyncEngineService
     @Inject(SYNC_PORT) private readonly sync: SyncPort,
     @Inject(SYNC_ORGANISATION_REPOSITORY)
     private readonly organisations: SyncOrganisationRepositoryPort,
-    private readonly lanes: SyncLanesService,
+    private readonly outboxes: SyncOutboxesService,
     private readonly preferences: PreferenceService,
     private readonly clock: ClockService,
     private readonly statuses: SyncStatusService,
@@ -193,7 +193,7 @@ export class SyncEngineService
       }
     }
     for (const phase of SYNC_UPLOAD_PHASES) {
-      const drained = await this.drain(organisation, this.lanes.of(phase));
+      const drained = await this.drain(organisation, this.outboxes.of(phase));
       if (!drained) {
         return;
       }
@@ -220,8 +220,8 @@ export class SyncEngineService
       after: upload?.after ?? null,
     };
     while (!this.closed) {
-      const lane = this.lanes.of(position.phase);
-      const page = await lane.page({
+      const outbox = this.outboxes.of(position.phase);
+      const page = await outbox.uploadPage({
         orgId: organisation.orgId,
         since: upload?.since ?? null,
         after: position.after,
@@ -230,7 +230,7 @@ export class SyncEngineService
       if (page.length === 0) {
         const next = nextPhase(position.phase);
         if (next === null) {
-          await this.lanes.restampAll(identity);
+          await this.outboxes.restampAll(identity);
           organisation.uploadFinished(this.clock.now());
           await this.saved(organisation);
           return true;
@@ -238,7 +238,7 @@ export class SyncEngineService
         position = { phase: next, after: null };
         continue;
       }
-      const sent = await this.uploadPage(organisation, { lane, rows: page });
+      const sent = await this.uploadPage(organisation, { outbox, rows: page });
       if (sent === null) {
         return false;
       }
@@ -260,15 +260,15 @@ export class SyncEngineService
 
   private async uploadPage(
     organisation: SyncOrganisationAggregate,
-    { lane, rows }: UploadPageInput,
+    { outbox, rows }: UploadPageInput,
   ): Promise<UploadedPage | null> {
-    const { name } = lane;
+    const { name } = outbox;
     const { kept, tooLarge } = this.bounded(organisation, { name, rows });
     if (tooLarge !== null) {
       this.tooLarge(name, tooLarge.id);
       return { passed: [tooLarge], counted: 0 };
     }
-    const carried = await this.carried(organisation, { lane, rows: kept });
+    const carried = await this.carried(organisation, { outbox, rows: kept });
     if (carried === null) {
       return null;
     }
@@ -281,24 +281,24 @@ export class SyncEngineService
         return null;
       }
       this.pushed(organisation, pushed);
-      await lane.drop(organisation.orgId, refusedIds(carried.rows, pushed));
+      await outbox.drop(organisation.orgId, refusedIds(carried.rows, pushed));
     }
     return { passed: kept, counted: carried.rows.length + carried.refused };
   }
 
   private carried(
     { orgId, owner }: SyncOrganisationAggregate,
-    { lane, rows }: UploadPageInput,
+    { outbox, rows }: UploadPageInput,
   ): Promise<Carried | null> {
-    return lane.carry({ orgId, owner }, rows);
+    return this.outboxes.carry({ orgId, owner }, { outbox, rows });
   }
 
   private async drain(
     organisation: SyncOrganisationAggregate,
-    lane: Lane,
+    outbox: SyncOutbox,
   ): Promise<boolean> {
     while (!this.closed) {
-      const entries = await lane.outboxPage(
+      const entries = await outbox.outboxPage(
         organisation.orgId,
         PUSH_MUTATIONS_MAX,
       );
@@ -306,16 +306,16 @@ export class SyncEngineService
         return true;
       }
       const { kept, tooLarge } = this.bounded(organisation, {
-        name: lane.name,
+        name: outbox.name,
         rows: entries.map(({ args }) => args),
       });
       if (tooLarge !== null) {
-        this.tooLarge(lane.name, tooLarge.id);
-        await lane.drop(organisation.orgId, [tooLarge.id]);
+        this.tooLarge(outbox.name, tooLarge.id);
+        await outbox.drop(organisation.orgId, [tooLarge.id]);
         continue;
       }
       const sent = entries.slice(0, kept.length);
-      const carried = await this.carried(organisation, { lane, rows: kept });
+      const carried = await this.carried(organisation, { outbox, rows: kept });
       if (carried === null) {
         return false;
       }
@@ -323,18 +323,18 @@ export class SyncEngineService
       const pushed =
         rows.length === 0
           ? null
-          : await this.push(organisation, { name: lane.name, rows });
+          : await this.push(organisation, { name: outbox.name, rows });
       if (rows.length > 0 && pushed === null) {
         return false;
       }
       const refused = new Set(refusedIds(rows, pushed));
-      await lane.acknowledge(
+      await outbox.acknowledge(
         organisation.orgId,
         sent
           .filter(({ args }) => !refused.has(args.id))
           .map(({ args, revision }) => ({ id: args.id, revision })),
       );
-      await lane.drop(organisation.orgId, [...refused]);
+      await outbox.drop(organisation.orgId, [...refused]);
       if (pushed !== null) {
         this.pushed(organisation, pushed);
       }
@@ -450,7 +450,7 @@ export class SyncEngineService
     if (attached === null) {
       return;
     }
-    await this.lanes.close();
+    await this.outboxes.close();
     await this.preferences.detachOrganisation();
     attached.detach(this.clock.now());
     await this.saved(attached);
@@ -475,10 +475,10 @@ export class SyncEngineService
       });
     organisation.reattach(at);
     await this.saved(organisation);
-    await this.lanes.open(identity.orgId);
+    await this.outboxes.open(identity.orgId);
     await this.preferences.attachOrganisation(identity);
-    await this.lanes.restampAll(identity);
-    const total = await this.lanes.totals({
+    await this.outboxes.restampAll(identity);
+    const total = await this.outboxes.totals({
       orgId: identity.orgId,
       since: organisation.upload?.since ?? null,
     });

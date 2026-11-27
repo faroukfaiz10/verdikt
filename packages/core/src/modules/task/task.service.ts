@@ -7,7 +7,6 @@ import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
-import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
 import type { CreateTaskProps } from "@repo/core/modules/task/commands/create-task/create-task.command";
 import {
   TASK_REPOSITORY,
@@ -29,29 +28,13 @@ import {
   type TaskListPort,
 } from "@repo/core/modules/task/services/task-list/task-list.port";
 import { TaskOutboxService } from "@repo/core/modules/task/services/task-outbox/task-outbox.service";
-import type {
-  TaskOutboxEntry,
-  TaskSent,
-  TaskSaveArgs,
-  TaskUploadPageInput,
-  TaskUploadScope,
-} from "@repo/core/modules/task/services/task-outbox/task-outbox.types";
 import { WorktreeService } from "@repo/core/modules/worktree/worktree.service";
 
 export type { CreateTaskProps } from "@repo/core/modules/task/commands/create-task/create-task.command";
 
 export type { CreateTaskOptions };
 
-export type {
-  TaskOutboxEntry,
-  TaskSent,
-  TaskArchive,
-  TaskResponseDto,
-  TaskSaveArgs,
-  TaskState,
-  TaskUploadPageInput,
-  TaskUploadScope,
-};
+export type { TaskArchive, TaskResponseDto, TaskState };
 
 export interface RemoteTaskRows {
   orgId: string;
@@ -147,42 +130,6 @@ export class TaskService implements OnApplicationBootstrap {
 
   public syncOutboxes(): readonly SyncOutbox[] {
     return [this.outbox];
-  }
-
-  public openOutbox(orgId: string): Promise<void> {
-    return this.outbox.open(orgId);
-  }
-
-  public closeOutbox(): Promise<void> {
-    return this.outbox.close();
-  }
-
-  public waiting(orgId: string): Promise<number> {
-    return this.outbox.waiting(orgId);
-  }
-
-  public restamp(identity: WriteIdentity, limit: number): Promise<boolean> {
-    return this.outbox.restamp(identity, limit);
-  }
-
-  public uploadPage(input: TaskUploadPageInput): Promise<TaskSaveArgs[]> {
-    return this.outbox.uploadPage(input);
-  }
-
-  public uploadCount(scope: TaskUploadScope): Promise<number> {
-    return this.outbox.uploadCount(scope);
-  }
-
-  public outboxPage(orgId: string, limit: number): Promise<TaskOutboxEntry[]> {
-    return this.outbox.outboxPage(orgId, limit);
-  }
-
-  public acknowledge(orgId: string, sent: readonly TaskSent[]): Promise<void> {
-    return this.outbox.acknowledge(orgId, sent);
-  }
-
-  public drop(orgId: string, ids: readonly string[]): Promise<void> {
-    return this.outbox.drop(orgId, ids);
   }
 
   public applyRemote({ orgId, rows }: RemoteTaskRows): Promise<void> {

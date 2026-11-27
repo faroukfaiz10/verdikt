@@ -1,0 +1,119 @@
+import { Injectable } from "@nestjs/common";
+import type { SyncOutbox } from "@repo/core/libs/sync/sync-outbox";
+import { CommentService } from "@repo/core/modules/comment/comment.service";
+import {
+  type DocumentSaveArgs,
+  DocumentService,
+} from "@repo/core/modules/document/document.service";
+import type { WriteIdentity } from "@repo/core/modules/preference/preference.service";
+import {
+  SYNC_UPLOAD_PHASES,
+  type SyncUploadPhase,
+  type SyncUploadTotals,
+} from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.types";
+import { SyncDocumentCarryService } from "@repo/core/modules/sync/services/sync-document-carry/sync-document-carry.service";
+import type {
+  Carried,
+  SyncArgs,
+} from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
+import { TaskService } from "@repo/core/modules/task/task.service";
+
+const RESTAMP_PAGE_SIZE = 500;
+
+const WAITING_PHASES: readonly SyncUploadPhase[] = [
+  "tasks",
+  "threads",
+  "comments",
+];
+
+export interface SyncTotalsInput {
+  orgId: string;
+  since: Date | null;
+}
+
+export interface SyncCarryInput {
+  outbox: SyncOutbox;
+  rows: readonly SyncArgs[];
+}
+
+function isDocumentSave(row: SyncArgs): row is DocumentSaveArgs {
+  return "contentHash" in row;
+}
+
+async function restampAll(
+  page: (limit: number) => Promise<boolean>,
+): Promise<void> {
+  if (await page(RESTAMP_PAGE_SIZE)) {
+    await restampAll(page);
+  }
+}
+
+@Injectable()
+export class SyncOutboxesService {
+  private readonly outboxes: readonly SyncOutbox[];
+
+  public constructor(
+    tasks: TaskService,
+    comments: CommentService,
+    private readonly documents: DocumentService,
+    private readonly carrier: SyncDocumentCarryService,
+  ) {
+    this.outboxes = [
+      ...tasks.syncOutboxes(),
+      ...comments.syncOutboxes(),
+      ...documents.syncOutboxes(),
+    ];
+    if (this.outboxes.length !== SYNC_UPLOAD_PHASES.length) {
+      throw new Error("each upload phase needs exactly one outbox");
+    }
+  }
+
+  public of(phase: SyncUploadPhase): SyncOutbox {
+    const outbox = this.outboxes[SYNC_UPLOAD_PHASES.indexOf(phase)];
+    if (outbox === undefined) {
+      throw new Error(`no outbox for the ${phase} phase`);
+    }
+    return outbox;
+  }
+
+  public async open(orgId: string): Promise<void> {
+    for (const outbox of this.outboxes) {
+      await outbox.open(orgId);
+    }
+  }
+
+  public async close(): Promise<void> {
+    for (const outbox of this.outboxes) {
+      await outbox.close();
+    }
+  }
+
+  public async restampAll(identity: WriteIdentity): Promise<void> {
+    for (const outbox of this.outboxes) {
+      await restampAll((limit) => outbox.restamp(identity, limit));
+    }
+  }
+
+  public async waiting(orgId: string): Promise<number> {
+    const counts = await Promise.all(
+      WAITING_PHASES.map((phase) => this.of(phase).waiting(orgId)),
+    );
+    return counts.reduce((sum, count) => sum + count, 0);
+  }
+
+  public async totals(input: SyncTotalsInput): Promise<SyncUploadTotals> {
+    const documents = await this.documents.inventory(input);
+    const tasks = await this.of("tasks").uploadCount(input);
+    return { tasks, documents };
+  }
+
+  public carry(
+    identity: WriteIdentity,
+    { outbox, rows }: SyncCarryInput,
+  ): Promise<Carried | null> {
+    if (outbox.name !== "document.save") {
+      return Promise.resolve({ rows, refused: 0 });
+    }
+    return this.carrier.carry({ identity, rows: rows.filter(isDocumentSave) });
+  }
+}

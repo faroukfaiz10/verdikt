@@ -1,11 +1,10 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { CommentService } from "@repo/core/modules/comment/comment.service";
 import {
   SYNC_ORGANISATION_REPOSITORY,
   type SyncOrganisationRepositoryPort,
 } from "@repo/core/modules/sync/database/sync-organisation/sync-organisation.repository.port";
 import type { SyncProgress } from "@repo/core/modules/sync/domain/sync-status/sync-status.types";
-import { TaskService } from "@repo/core/modules/task/task.service";
+import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 
 const NOTHING_SENT = { sent: 0, total: 0 };
 
@@ -14,8 +13,7 @@ export class SyncProgressService {
   public constructor(
     @Inject(SYNC_ORGANISATION_REPOSITORY)
     private readonly organisations: SyncOrganisationRepositoryPort,
-    private readonly tasks: TaskService,
-    private readonly comments: CommentService,
+    private readonly outboxes: SyncOutboxesService,
   ) {}
 
   public async progress(): Promise<SyncProgress> {
@@ -23,13 +21,6 @@ export class SyncProgressService {
     if (attached === null) {
       return { upload: null, waiting: 0, lastSyncedAt: null };
     }
-    const counted = this.comments
-      .syncOutboxes()
-      .filter(({ name }) => name !== "commentThread.resolve");
-    const [tasks, ...comments] = await Promise.all([
-      this.tasks.waiting(attached.orgId),
-      ...counted.map((outbox) => outbox.waiting(attached.orgId)),
-    ]);
     return {
       upload:
         attached.stage === "live"
@@ -38,7 +29,7 @@ export class SyncProgressService {
               tasks: attached.upload?.tasks ?? NOTHING_SENT,
               documents: attached.upload?.documents ?? NOTHING_SENT,
             },
-      waiting: comments.reduce((sum, count) => sum + count, tasks),
+      waiting: await this.outboxes.waiting(attached.orgId),
       lastSyncedAt: attached.lastSyncedAt?.toISOString() ?? null,
     };
   }

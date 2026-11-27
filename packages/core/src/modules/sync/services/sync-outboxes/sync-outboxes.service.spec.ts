@@ -1,0 +1,54 @@
+import { SYNC_UPLOAD_PHASES } from "@repo/core/modules/sync/domain/sync-organisation/sync-organisation.types";
+import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
+import { CoreSyncModule } from "@repo/core/modules/sync/sync.module";
+import {
+  bootDocuments,
+  type DocumentBed,
+} from "@repo/core/test-utils/document-testing";
+import {
+  soloServerModules,
+  withoutComputerName,
+} from "@repo/core/test-utils/server-testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ORG_ID = "0193f5a0-7c1e-7a00-8000-000000000001";
+
+describe("SyncOutboxesService", () => {
+  let bed: DocumentBed;
+  let outboxes: SyncOutboxesService;
+
+  beforeEach(async () => {
+    bed = await bootDocuments({
+      imports: [
+        ...soloServerModules(),
+        CoreSyncModule.forRoot({ scriptFile: null }),
+      ],
+      overrides: withoutComputerName(),
+    });
+    outboxes = bed.module.get(SyncOutboxesService);
+  });
+
+  afterEach(async () => {
+    await bed.module.close();
+  });
+
+  it("hands out one outbox per upload phase, each sending its own mutation", () => {
+    expect(SYNC_UPLOAD_PHASES.map((phase) => outboxes.of(phase).name)).toEqual([
+      "task.save",
+      "commentThread.save",
+      "comment.save",
+      "commentThread.resolve",
+      "document.save",
+      "document.save",
+      "document.save",
+    ]);
+  });
+
+  it("counts as waiting the tasks, threads and comments queued, never the resolutions nor the documents", async () => {
+    SYNC_UPLOAD_PHASES.forEach((phase, index) => {
+      vi.spyOn(outboxes.of(phase), "waiting").mockResolvedValue(10 ** index);
+    });
+
+    await expect(outboxes.waiting(ORG_ID)).resolves.toBe(111);
+  });
+});

@@ -1,0 +1,17 @@
+---
+status: accepted
+---
+
+# 0118 — Every upload phase sends through one outbox contract
+
+The sync engine sends seven upload phases in order: tasks, threads, comments, resolutions, then the displayed, Markdown and HTML documents (ADR-0097, ADR-0100). Each phase reached its module through a relay of its own in the sync module, and each module answered with methods named its own way: `TaskService.openOutbox`, `CommentService.restamp`, `DocumentService.uploadPage` with a kind. A new synced module meant editing the engine's relays, and nothing proved that two outboxes behaved alike. [ADR-0096](0096-each-writing-module-keeps-its-outbox-labelled-by-organisation.md) keeps each outbox in the module that writes; this ADR fixes how the sync module reaches them.
+
+**One contract, `SyncOutbox`, in `libs/sync`.** An outbox names the mutation it sends and answers `open`, `close`, `waiting`, `restamp`, `uploadPage`, `uploadCount`, `outboxPage`, `acknowledge` and `drop`, the same for every module. A writing module hands its outboxes out through `syncOutboxes()`, in the order its phases run: the task module one, the comment module three (threads, comments, resolutions), the document module three (displayed, Markdown, HTML). An outbox that has nothing of one kind answers it empty: the resolutions upload and restamp nothing, the Markdown and HTML documents queue nothing, since the displayed one drains the whole document queue as it did before.
+
+**One contract suite proves every implementation.** `sync-outbox.spec.ts` runs the same cases on each of the seven outboxes, with what each one does declared beside it (queues, writable once closed, uploads, restamps), and a case that an outbox does not do proves it answers empty. A new outbox joins the suite by one entry.
+
+**One ordered registry in the sync module.** `SyncOutboxesService` concatenates the outboxes of the task, comment and document modules and pairs them with the upload phases, refusing to start when the counts differ. The engine asks it for the outbox of a phase; it opens, closes and restamps every outbox, counts the totals of the first upload, and carries the content of a `document.save` row before its push (ADR-0100). The relays are gone.
+
+**What waits is counted as before.** Each outbox answers its own `waiting`, honestly: the resolutions and the document queue count their entries. The count the sync status shows (ADR-0095) stays the tasks, threads and comments waiting, as the user saw it: counting the resolutions and the documents would change the number the Server row shows, which no product decision asked for. The registry keeps that choice in one list of phases, so counting them later is one line.
+
+Set aside: one outbox per module with a kind argument, which keeps the document module's three phases behind a parameter the contract would have to know; counting every outbox in what waits, a change the user sees that no product decision asked for; keeping the relays beside the contract, two ways to reach one outbox.

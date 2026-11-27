@@ -23,7 +23,7 @@ import { GetSyncStatusQueryHandler } from "@repo/core/modules/sync/queries/get-s
 import { SyncAnnouncementService } from "@repo/core/modules/sync/services/sync-announcement/sync-announcement.service";
 import { SyncDocumentCarryService } from "@repo/core/modules/sync/services/sync-document-carry/sync-document-carry.service";
 import { SyncEngineService } from "@repo/core/modules/sync/services/sync-engine/sync-engine.service";
-import { SyncLanesService } from "@repo/core/modules/sync/services/sync-lanes/sync-lanes.service";
+import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
 import { SyncProgressService } from "@repo/core/modules/sync/services/sync-progress/sync-progress.service";
 import { SyncPullService } from "@repo/core/modules/sync/services/sync-pull/sync-pull.service";
@@ -85,7 +85,7 @@ export class CoreSyncModule {
         },
         SyncSessionService,
         SyncEngineService,
-        SyncLanesService,
+        SyncOutboxesService,
         SyncDocumentCarryService,
         SyncPokeService,
         SyncPullService,

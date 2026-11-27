@@ -4,8 +4,6 @@ import { firstWindowSeenBy } from "./first-document.js";
 
 export type Renders = { count: number; outside: string[] };
 
-const QUIET_FRAMES = 3;
-
 export function recordRenders(): void {
   const performedWork = 1;
   const componentTags = new Set([0, 1, 11, 14, 15]);
@@ -124,28 +122,6 @@ export async function windowRecordingRenders(
 ): Promise<Page> {
   await app.context().addInitScript(recordRenders);
   return firstWindowSeenBy(app, "__renders");
-}
-
-export async function waitForRendersToSettle(page: Page): Promise<void> {
-  await page.evaluate(
-    (quietFrames) =>
-      new Promise<void>((resolve) => {
-        const renders = Reflect.get(window, "__renders") as {
-          commits: () => number;
-        };
-        let last = renders.commits();
-        let quiet = 0;
-        const tick = () => {
-          const now = renders.commits();
-          quiet = now === last ? quiet + 1 : 0;
-          last = now;
-          if (quiet >= quietFrames) resolve();
-          else requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      }),
-    QUIET_FRAMES,
-  );
 }
 
 export async function startRecordingRenders(page: Page): Promise<void> {

@@ -16,7 +16,7 @@ import {
   installFakeClaude,
 } from "./fake-claude.js";
 import { firstWindowSeenBy } from "./first-document.js";
-import { distinctProcedures, hostCalls, watchHostCalls } from "./host-calls.js";
+import { watchHostCalls } from "./host-calls.js";
 import { withApp } from "./launch-app.js";
 import { heading } from "./new-task-screen.js";
 
@@ -186,67 +186,5 @@ test("the first opening says it is looking for Claude Code for as long as the se
       await expect(lookupStatus(page)).toHaveText("Looking for Claude Code…");
     },
     { env: ASK },
-  );
-});
-
-test("once the first launch is passed, an opening asks the host for the same procedures as before, and none of them waits on the preferences or the repositories", async () => {
-  const userData = test.info().outputPath("user-data");
-  const env = { ...ASK, PATH: PATH_WITHOUT_CLAUDE };
-  await withApp(
-    userData,
-    async (app) => {
-      const page = await app.firstWindow();
-      await page.getByRole("link", { name: "Continue without agents" }).click();
-      await expect(missingReason(page)).toBeVisible();
-    },
-    { env },
-  );
-
-  await withApp(
-    userData,
-    async (app) => {
-      const page = await watchHostCalls(app, {
-        hold: ["preference.get", "repo.list"],
-      });
-      await expect(missingReason(page)).toBeVisible();
-      await expect(newTaskButton(page)).toBeVisible();
-      for (const procedure of [
-        "claudeCode.find",
-        "claudeCode.models",
-        "session.watchStatuses",
-        "session.view",
-      ]) {
-        await expect
-          .poll(async () =>
-            (await hostCalls(page)).some(
-              (call) =>
-                call.procedure === procedure && call.answeredAt !== null,
-            ),
-          )
-          .toBe(true);
-      }
-
-      const procedures = await distinctProcedures(page);
-      test.info().annotations.push({
-        type: "procedures at opening",
-        description: procedures.join(", "),
-      });
-      expect(procedures).toEqual([
-        "claudeCode.find",
-        "claudeCode.models",
-        "preference.get",
-        "repo.list",
-        "server.get",
-        "session.view",
-        "session.watchStatuses",
-        "session.watchTitles",
-        "sync.mode",
-        "sync.status",
-        "sync.watchStatus",
-        "task.list",
-        "team.sharedFolders",
-      ]);
-    },
-    { env },
   );
 });

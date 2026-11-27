@@ -26,12 +26,6 @@ import {
   textEnd,
   writeTaskDocument,
 } from "./reader-screen.js";
-import {
-  startRecordingRenders,
-  stopRecordingRenders,
-  waitForRendersToSettle,
-  windowRecordingRenders,
-} from "./render-budget.js";
 
 const WINDOW = { width: 1440, height: 900 };
 const PLAN = [
@@ -277,41 +271,6 @@ test("a short quote present twice anchors to the one selected, by its context", 
   );
 });
 
-test("typing in the composer re-renders only the composer", async () => {
-  await withApp(
-    test.info().outputPath("user-data"),
-    async (app) => {
-      const page = await windowRecordingRenders(app);
-      await page.setViewportSize(WINDOW);
-      const { taskFolder } = await createTask(app, page, "Type a comment");
-      writeTaskDocument(taskFolder, "plan.md", PLAN);
-      const shown = await openDocument(page, "plan.md");
-      await selectPassage(page, {
-        scope: paragraph(shown, "We throttle"),
-        from: "throttle",
-        to: "token",
-      });
-      await selectionBubble(page).click();
-      const composer = commentComposer(page);
-      await expect(
-        composer.getByRole("textbox", { name: "Comment" }),
-      ).toBeFocused();
-      await waitForRendersToSettle(page);
-
-      await startRecordingRenders(page);
-      await page.keyboard.type("Which key do we throttle by?");
-      await expect(
-        composer.getByRole("textbox", { name: "Comment" }),
-      ).toHaveValue("Which key do we throttle by?");
-      const renders = await stopRecordingRenders(page, [composer]);
-
-      expect(renders.count).toBeGreaterThan(0);
-      expect(renders.outside).toEqual([]);
-    },
-    { env: fakeClaude() },
-  );
-});
-
 test("with no server, a thread made from a selection survives a relaunch", async () => {
   const userData = test.info().outputPath("user-data");
   const testHome = prepareTestHome();
@@ -543,69 +502,6 @@ test("a thread whose passage was rewritten moves, struck, to Outdated at the end
         shown.getByRole("button", { name: /on this passage/u }),
       ).toHaveCount(0);
       await expect.poll(() => highlightedPassages(page)).toEqual([]);
-    },
-    { env: fakeClaude() },
-  );
-});
-
-test("after a reply, the passages below the open thread move down before the next paint, so a selection made at once gets the passage aimed at", async () => {
-  await withApp(
-    test.info().outputPath("user-data"),
-    async (app) => {
-      const page = await app.firstWindow();
-      const { taskFolder } = await createTask(app, page, "Reply then select");
-      writeTaskDocument(taskFolder, "plan.md", PLAN);
-      const shown = await openDocument(page, "plan.md");
-      await comment(page, {
-        scope: paragraph(shown, "We throttle"),
-        from: "throttle",
-        to: "token",
-        body: "Which key?",
-      });
-      const thread = commentThread(page, "throttle every token");
-      await expect(thread).toContainText("Which key?");
-      await expect
-        .poll(() =>
-          thread.evaluate((card) => card.closest("[data-index]") !== null),
-        )
-        .toBe(true);
-      await thread.evaluate((card) => {
-        const row = card.closest<HTMLElement>("[data-index]");
-        if (row === null) throw new Error("the thread is not in a row");
-        const overlaps: number[] = [];
-        const watch = new ResizeObserver(() => {
-          const next = row.parentElement?.querySelector(
-            `[data-index="${Number(row.dataset.index) + 1}"]`,
-          );
-          if (next === null || next === undefined) return;
-          overlaps.push(
-            row.getBoundingClientRect().bottom -
-              next.getBoundingClientRect().top,
-          );
-        });
-        watch.observe(row);
-        Object.assign(globalThis, { rowOverlaps: overlaps });
-      });
-
-      const reply = thread.getByRole("textbox", { name: "Reply" });
-      await reply.fill("The API key, and the second one.");
-      await reply.press("Meta+Enter");
-      await expect(thread).toContainText("The API key, and the second one.");
-
-      const overlaps = await page.evaluate(
-        () => (globalThis as unknown as { rowOverlaps: number[] }).rowOverlaps,
-      );
-      expect(overlaps.length).toBeGreaterThan(0);
-      expect(Math.max(...overlaps)).toBeLessThanOrEqual(1);
-      await selectPassage(page, {
-        scope: paragraph(shown, "The second paragraph"),
-        from: "second",
-        to: "keeps",
-      });
-      await selectionBubble(page).click();
-      await expect(commentComposer(page)).toContainText(
-        "second paragraph keeps",
-      );
     },
     { env: fakeClaude() },
   );

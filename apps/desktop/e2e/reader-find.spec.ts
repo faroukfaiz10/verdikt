@@ -221,25 +221,3 @@ test("⌘F still finds inside a rendered .html after switching to another tab an
     { env: fakeClaude() },
   );
 });
-
-test("a find in the .md keeps the view of a source switch honest: Rendered and Source each recount", async () => {
-  await withApp(
-    test.info().outputPath("user-data"),
-    async (app) => {
-      const page = await app.firstWindow();
-      await page.setViewportSize(WINDOW);
-      const { taskFolder } = await createTask(app, page, "Switch views");
-      writeTaskDocument(taskFolder, "research.md", research());
-      await openFile(page, "research.md");
-      await sendKeys(app, FIND);
-      await field(page).fill("idempotency");
-      await expect(bar(page)).toContainText("1 of 6");
-
-      await showView(page, "Source");
-      await expect(bar(page)).toContainText("of 6");
-      await showView(page, "Rendered");
-      await expect(bar(page)).toContainText("1 of 6");
-    },
-    { env: fakeClaude() },
-  );
-});

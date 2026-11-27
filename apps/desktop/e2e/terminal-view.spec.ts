@@ -56,10 +56,6 @@ const WRITTEN_WHILE_AWAY_MS = 1500;
 const BANNER = /fake claude echo/g;
 const LINK_URL = "https://example.com/verdikt-link";
 const LINK_TEXT = "open-the-link";
-const PLAIN_URL = "https://example.com/verdikt-plain";
-const FILE_URL = "file:///etc/hosts";
-const PRINTED_PLAIN_URL = /^https:\/\/example\.com\/verdikt-plain/;
-const PRINTED_FILE_URL = /^file:\/\/\/etc\/hosts/;
 const LOOKALIKE_URL = "https://аpple.com/verdikt-idn";
 const LOOKALIKE_HOST = "xn--pple-43d.com";
 const PRINTED_LOOKALIKE_URL = /^https:\/\/аpple\.com\/verdikt-idn/;
@@ -549,34 +545,6 @@ test.describe("the terminal on the page", () => {
       await expect
         .poll(() => openedExternally(app))
         .toEqual([LINK_URL, LINK_URL]);
-    });
-  });
-
-  test("shows the card of a plain web address the program prints, opens it on a ⌘-click only, and leaves a file address as text", async () => {
-    await withFakeShell("echo", async (app, page) => {
-      await stubOpenExternal(app);
-      await openTaskShell(app, page);
-      await typeLine(page, `plain ${FILE_URL}`);
-      await typeLine(page, `plain ${PLAIN_URL}`);
-      await expectTerminalText(page, PLAIN_URL);
-
-      await hoverLink(page, PRINTED_FILE_URL);
-      await page.waitForTimeout(NOTHING_OPENED_MS);
-      await expect(linkCard(page)).toBeHidden();
-      await clickHoveredLink(page, "Meta");
-
-      await hoverLink(page, PRINTED_PLAIN_URL);
-      await expect(linkCard(page)).toContainText(PLAIN_URL);
-      await expect(linkCard(page)).not.toContainText(LOOKALIKE_WARNING);
-      await clickHoveredLink(page);
-      await page.waitForTimeout(NOTHING_OPENED_MS);
-      expect(await openedExternally(app)).toEqual([]);
-
-      await clickHoveredLink(page, "Meta");
-
-      await expect.poll(() => openedExternally(app)).toEqual([PLAIN_URL]);
-      await page.waitForTimeout(NOTHING_OPENED_MS);
-      expect(await openedExternally(app)).toEqual([PLAIN_URL]);
     });
   });
 

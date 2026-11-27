@@ -118,8 +118,3 @@ export async function answeredAtLoad(
       ).length >= (ANSWERS_AT_LOAD[procedure] ?? 1),
   );
 }
-
-export async function distinctProcedures(page: Page): Promise<string[]> {
-  const calls = await hostCalls(page);
-  return [...new Set(calls.map((call) => call.procedure))].toSorted();
-}

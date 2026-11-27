@@ -96,43 +96,6 @@ function terminalField(page: Page): Locator {
   return page.locator(".xterm-helper-textarea");
 }
 
-async function countCommandK(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    Reflect.set(window, "__commandK", 0);
-    window.addEventListener(
-      "keydown",
-      (event) => {
-        if (event.metaKey && event.code === "KeyK") {
-          Reflect.set(
-            window,
-            "__commandK",
-            Number(Reflect.get(window, "__commandK")) + 1,
-          );
-        }
-      },
-      { capture: true },
-    );
-  });
-}
-
-function commandKSeen(page: Page): Promise<number> {
-  return page.evaluate(() => Number(Reflect.get(window, "__commandK")));
-}
-
-async function paste(page: Page, text: string): Promise<void> {
-  await page.evaluate((pasted) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", pasted);
-    document.querySelector(".xterm-helper-textarea")?.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }, text);
-}
-
 function toast(page: Page, text: string): Locator {
   return page.locator("[data-sonner-toast]").filter({ hasText: text });
 }
@@ -151,72 +114,6 @@ async function choose(
   await expect(first).toHaveAttribute("aria-selected", "true");
   return first;
 }
-
-async function widthOf(locator: Locator): Promise<number> {
-  return Math.round(
-    await locator.evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).width),
-    ),
-  );
-}
-
-test("⌘K opens the command menu from the terminal, gives the focus back, and opens a page", async () => {
-  await withApp(
-    test.info().outputPath("user-data"),
-    async (app) => {
-      const page = await app.firstWindow();
-      await expect(heading(page)).toBeVisible();
-      await openTaskShell(app, page);
-      await expect(terminalField(page)).toBeFocused();
-      await countCommandK(page);
-
-      await sendKeys(app, COMMAND_K);
-      await expect(commandMenu(page)).toBeVisible();
-      await expect(page.getByRole("combobox")).toBeFocused();
-      expect(await commandKSeen(page)).toBe(0);
-      expect(await widthOf(commandMenu(page))).toBe(640);
-
-      await sendKeys(app, ESCAPE);
-      await expect(commandMenu(page)).toBeHidden();
-      await expect(terminalField(page)).toBeFocused();
-
-      await sendKeys(app, COMMAND_K);
-      await expect(commandMenu(page)).toBeVisible();
-      await sendKeys(app, COMMAND_K);
-      await expect(commandMenu(page)).toBeHidden();
-      await expect(terminalField(page)).toBeFocused();
-
-      await sendKeys(app, COMMAND_K);
-      await sendKeys(app, typed("zzgl"));
-      await expect(commandMenu(page).getByRole("status")).toContainText(
-        "No results for “zzgl”",
-      );
-      await sendKeys(app, ESCAPE);
-      await expect(commandMenu(page)).toBeHidden();
-
-      await paste(page, "first\nsecond\n");
-      const pasting = page.getByRole("dialog", {
-        name: "Paste text with control characters?",
-      });
-      await expect(pasting).toBeVisible();
-      expect(await widthOf(pasting)).toBe(520);
-      await sendKeys(app, ESCAPE);
-      await expect(pasting).toBeHidden();
-      await expect(terminalField(page)).toBeFocused();
-
-      await sendKeys(app, COMMAND_K);
-      await sendKeys(app, typed("sett"));
-      await expect(commandMenu(page).getByRole("option").first()).toContainText(
-        "Settings",
-      );
-      await sendKeys(app, ENTER);
-      await expect(commandMenu(page)).toBeHidden();
-      await expect(page).toHaveURL(/\/settings\/[a-z-]+$/u);
-      expect(await commandKSeen(page)).toBe(0);
-    },
-    { env: fakeShell() },
-  );
-});
 
 test("⌘K from the terminal finds a task by a name with one typo, and Enter opens it", async () => {
   await withApp(

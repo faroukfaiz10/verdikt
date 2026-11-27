@@ -10,13 +10,18 @@ export type HostCall = {
 
 export type WatchHostCallsOptions = {
   hold?: readonly string[];
+  slow?: Readonly<Record<string, number>>;
 };
 
-type Recording = { record: string; held: readonly string[] };
+type Recording = {
+  record: string;
+  held: readonly string[];
+  slowed: Readonly<Record<string, number>>;
+};
 
 const RECORD = "__verdiktHostCalls";
 
-function recordHostCalls({ record, held }: Recording): void {
+function recordHostCalls({ record, held, slowed }: Recording): void {
   const calls = new Map<string, HostCall>();
   const watched = new WeakSet<MessagePort>();
   Reflect.set(window, record, calls);
@@ -73,6 +78,13 @@ function recordHostCalls({ record, held }: Recording): void {
       if (held.includes(procedure)) {
         return;
       }
+      const delayMs = slowed[procedure];
+      if (delayMs !== undefined) {
+        setTimeout(() => {
+          send.apply(this, args);
+        }, delayMs);
+        return;
+      }
     }
     send.apply(this, args);
   }
@@ -85,11 +97,13 @@ function recordHostCalls({ record, held }: Recording): void {
 
 export async function watchHostCalls(
   app: ElectronApplication,
-  { hold = [] }: WatchHostCallsOptions = {},
+  { hold = [], slow = {} }: WatchHostCallsOptions = {},
 ): Promise<Page> {
-  await app
-    .context()
-    .addInitScript(recordHostCalls, { record: RECORD, held: hold });
+  await app.context().addInitScript(recordHostCalls, {
+    record: RECORD,
+    held: hold,
+    slowed: slow,
+  });
   return firstWindowSeenBy(app, RECORD);
 }
 

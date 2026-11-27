@@ -158,7 +158,7 @@ test("a click opens, selects and expands a task, a click opens a session, and th
   });
 });
 
-test("the arrows move the selection, open the task they reach, unfold a task and fold it back from a session", async () => {
+test("the arrows move the selection without opening a task, Enter opens it, and the arrows unfold a task and fold it back from a session", async () => {
   await withFakeTasks(async (app) => {
     const page = await openApp(app);
     await tree(page).focus();
@@ -166,13 +166,17 @@ test("the arrows move the selection, open the task they reach, unfold a task and
 
     await page.keyboard.press("ArrowDown");
     await expect.poll(() => activeRow(page)).toBe("Widget dark mode");
-    await expect(page).toHaveURL(WIDGET_VIEW);
+    await expect(page).toHaveURL(PINNED_FIRST_VIEW);
     await expect(item(page, PINNED_FIRST)).toHaveAttribute(
       "aria-expanded",
       "false",
     );
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(WIDGET_VIEW);
     await page.keyboard.press("ArrowUp");
     await expect.poll(() => activeRow(page)).toBe(PINNED_FIRST);
+    await expect(page).toHaveURL(WIDGET_VIEW);
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(PINNED_FIRST_VIEW);
     await expect(tree(page)).toBeFocused();
 

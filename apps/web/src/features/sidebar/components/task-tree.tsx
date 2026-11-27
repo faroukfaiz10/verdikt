@@ -170,6 +170,10 @@ export function TaskTree({
     }
     if (key === "Enter") {
       const row = rows.find((candidate) => candidate.key === active);
+      if (row?.kind === "task") {
+        onOpen(row.task.id);
+        return;
+      }
       if (row?.kind !== "session") return;
       cancelWake();
       onSessionOpen(placeOf(row));
@@ -181,10 +185,6 @@ export function TaskTree({
     event.preventDefault();
     const move = moveSelection(rows, { selected: active, key });
     onNavigate(move);
-    if (key !== "ArrowUp" && key !== "ArrowDown") return;
-    if (move.selected === active) return;
-    const reached = rows.find((row) => row.key === move.selected);
-    if (reached?.kind === "task") onOpen(reached.task.id);
   };
 
   const endDrag = (): void => {

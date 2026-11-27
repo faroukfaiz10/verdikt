@@ -171,20 +171,28 @@ async function renderTree(renamingAtStart: string | null = null) {
   };
 }
 
-it("opens the task the up and down arrows reach", async () => {
+it("moves the selection with the up and down arrows without opening the tasks it passes", async () => {
   const { onOpen, tree } = await renderTree();
 
   fireEvent.keyDown(tree, { key: "ArrowDown" });
-  expect(onOpen).toHaveBeenLastCalledWith(FIRST);
   fireEvent.keyDown(tree, { key: "ArrowDown" });
-  expect(onOpen).toHaveBeenLastCalledWith(SECOND);
   fireEvent.keyDown(tree, { key: "ArrowUp" });
 
-  expect(onOpen.mock.calls).toEqual([[FIRST], [SECOND], [FIRST]]);
+  expect(onOpen).not.toHaveBeenCalled();
   expect(tree).toHaveAttribute(
     "aria-activedescendant",
     `row-${taskRowKey(FIRST)}`,
   );
+});
+
+it("opens the selected task on Enter", async () => {
+  const { onOpen, tree } = await renderTree();
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+  fireEvent.keyDown(tree, { key: "ArrowDown" });
+
+  fireEvent.keyDown(tree, { key: "Enter" });
+
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(SECOND);
 });
 
 it("opens nothing when an arrow stays put, unfolds a task or reaches a session", async () => {
@@ -212,13 +220,16 @@ async function onNewSession() {
 it("reaches New session, the last row of an expanded task, with the arrows, without opening anything", async () => {
   const { onOpen, tree } = await onNewSession();
 
-  expect(onOpen.mock.calls).toEqual([[FIRST]]);
   expect(tree).toHaveAttribute(
     "aria-activedescendant",
     `row-new-session:${FIRST}`,
   );
   fireEvent.keyDown(tree, { key: "ArrowDown" });
-  expect(onOpen).toHaveBeenLastCalledWith(SECOND);
+  expect(tree).toHaveAttribute(
+    "aria-activedescendant",
+    `row-${taskRowKey(SECOND)}`,
+  );
+  expect(onOpen).not.toHaveBeenCalled();
 });
 
 it("folds its task and selects it from New session with the left arrow", async () => {

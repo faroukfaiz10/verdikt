@@ -23,6 +23,11 @@ export default defineConfig({
     ),
     ...testSuites({
       unit: ["src/**/*.spec.ts", "scripts/**/*.spec.ts"],
+      integration: [
+        "src/main.spec.ts",
+        "src/process-lifecycle.spec.ts",
+        "src/pty-process.spec.ts",
+      ],
       perf: ["src/**/*.perf.spec.ts"],
     }),
     environment: "node",

@@ -162,12 +162,15 @@ test("200 threads re-anchor after a rewrite of half the document with no long ta
       ).toBeVisible();
       await scrollReader(shown, "bottom");
 
+      const readerByCss = page.locator(
+        '[role="document"][aria-label="review.md"]',
+      );
+      const outdated = page.locator('section[aria-label="Outdated comments"]');
       await watchLongTasks(page);
       writeTaskDocument(taskFolder, "review.md", documentOf(REWRITTEN));
-      const outdated = page.getByRole("region", { name: "Outdated comments" });
       await expect
         .poll(async () => {
-          await scrollReader(shown, "bottom");
+          await scrollReader(readerByCss, "bottom");
           return outdated.count();
         })
         .toBe(1);

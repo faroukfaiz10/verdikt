@@ -13,7 +13,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { BannerSlotProvider } from "~/components/app-shell/banner-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { FirstLaunchContainer } from "~/features/first-launch/first-launch.container";
 import { completeFirstLaunch, guardFirstLaunch } from "~/lib/first-launch";
@@ -54,7 +53,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toast.dismiss();
   vi.unstubAllGlobals();
 });
 

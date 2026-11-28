@@ -1,9 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { AppearanceContainer } from "~/features/settings/appearance.container";
 
 const host = vi.hoisted(() => ({
@@ -23,10 +22,6 @@ vi.mock("~/lib/host", async () => {
 
 beforeEach(() => {
   host.set.mockReset();
-});
-
-afterEach(() => {
-  toast.dismiss();
 });
 
 function renderAppearance() {

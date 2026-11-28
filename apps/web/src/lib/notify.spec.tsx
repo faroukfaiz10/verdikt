@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { toast, Toaster } from "~/components/ui/sonner";
+import { Toaster } from "~/components/ui/sonner";
 import {
   notify,
   notifyDismissible,
@@ -16,7 +16,6 @@ import {
 const NOT_SAVED = "Couldn't save your change";
 
 afterEach(() => {
-  toast.dismiss();
   vi.restoreAllMocks();
 });
 
@@ -292,4 +291,28 @@ it("says a notice filled with its values and an action that runs what its caller
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show in Finder" }));
   expect(reveal).toHaveBeenCalledOnce();
+});
+
+describe("a toast a test leaves open", () => {
+  it("is open at the end of its test", async () => {
+    render(<Toaster />);
+
+    notifySaveRefused();
+
+    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
+  });
+
+  it("does not show again in the next test", async () => {
+    render(<Toaster />);
+
+    notifyWithAction("EXPORT.DONE", {
+      values: { file: "~/Downloads/verdikt-export-2026-11-13.zip" },
+      onAction: vi.fn(),
+    });
+
+    expect(
+      await screen.findByText("Exported a copy of your work"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(NOT_SAVED)).not.toBeInTheDocument();
+  });
 });

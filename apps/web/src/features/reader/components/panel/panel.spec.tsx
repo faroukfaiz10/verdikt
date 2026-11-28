@@ -27,7 +27,6 @@ import {
   PanelSlotProvider,
 } from "~/components/app-shell/panel-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { Panel } from "~/features/reader/components/panel/panel";
 import { createEngineHandler } from "~/features/reader/lib/engine/engine-handler";
@@ -353,7 +352,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toast.dismiss();
   heard = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

@@ -19,7 +19,6 @@ import {
   PanelSlotProvider,
 } from "~/components/app-shell/panel-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { Panel } from "~/features/reader/components/panel/panel";
 import { documentListQuery, taskListQuery } from "~/lib/host-queries";
@@ -211,7 +210,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toast.dismiss();
   Reflect.deleteProperty(window, DESKTOP_GLOBAL);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

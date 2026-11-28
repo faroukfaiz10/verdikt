@@ -25,7 +25,6 @@ import {
   HeaderSlotProvider,
 } from "~/components/app-shell/header-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { NewSessionContainer } from "~/features/new-task/new-session.container";
 import {
@@ -174,7 +173,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toast.dismiss();
   vi.unstubAllGlobals();
 });
 

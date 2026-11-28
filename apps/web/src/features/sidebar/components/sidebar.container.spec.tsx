@@ -21,7 +21,6 @@ import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import type { SessionRename } from "~/api/session-title.mutations";
 import { useSyncMode } from "~/api/sync.queries";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { SidebarContainer } from "~/features/sidebar/sidebar.container";
 import {
@@ -285,7 +284,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   takeWake(SESSION);
-  toast.dismiss();
 });
 
 function SyncModeProbe() {

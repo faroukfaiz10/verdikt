@@ -21,7 +21,6 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { NewTaskContainer } from "~/features/new-task/new-task.container";
 import {
@@ -149,7 +148,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toast.dismiss();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, DESKTOP_GLOBAL);
 });

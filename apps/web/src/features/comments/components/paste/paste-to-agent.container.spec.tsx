@@ -19,7 +19,6 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { PasteToAgentContainer } from "~/features/comments/paste-to-agent.container";
 import {
   type PasteRequest,
@@ -142,7 +141,6 @@ afterEach(() => {
   act(() => {
     actions?.close();
   });
-  toast.dismiss();
 });
 
 function mount(

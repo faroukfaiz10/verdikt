@@ -31,7 +31,6 @@ import {
   HeaderSlotProvider,
 } from "~/components/app-shell/header-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
-import { toast } from "~/components/ui/sonner";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { TaskViewContainer } from "~/features/task-view/task-view.container";
 import { scriptRunQuery, taskListQuery } from "~/lib/host-queries";
@@ -194,7 +193,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toast.dismiss();
   vi.restoreAllMocks();
 });
 

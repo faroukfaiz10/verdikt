@@ -70,6 +70,7 @@ it("leads to the organization's settings", async () => {
 });
 
 it.each([
+  [{ state: "syncing" } as const, "Syncing"],
   [{ state: "synced" } as const, "Synced"],
   [{ state: "offline" } as const, "Offline"],
   [{ state: "paused" } as const, "Sync paused"],

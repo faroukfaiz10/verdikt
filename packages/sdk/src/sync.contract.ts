@@ -18,6 +18,7 @@ export const syncStatusSchema = z.discriminatedUnion("state", [
     documents: syncSentSchema,
     percent: z.number().int().min(0).max(100),
   }),
+  z.strictObject({ state: z.literal("syncing") }),
   z.strictObject({ state: z.literal("synced") }),
   z.strictObject({
     state: z.literal("offline"),

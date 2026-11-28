@@ -10,7 +10,7 @@ import { SYNC_STATUS_LABELS } from "~/lib/sync-status-labels";
 
 export type SidebarFooterStatus =
   | { state: "uploading"; percent: number }
-  | { state: "synced" | "offline" | "paused" };
+  | { state: "syncing" | "synced" | "offline" | "paused" };
 
 type SidebarFooterProps =
   | { mode: "solo"; action?: ReactNode }
@@ -79,12 +79,31 @@ function SyncStatusNote({ status }: { status: SidebarFooterStatus }) {
     <>
       <span
         aria-hidden="true"
-        className={cn(
-          "size-1.5 rounded-full bg-current",
-          status.state === "synced" ? "text-success" : "text-warning",
+        className="flex size-3 items-center justify-center"
+      >
+        {status.state === "syncing" ? (
+          <UploadingSpinner className="size-3" />
+        ) : (
+          <span
+            className={cn(
+              "size-1.5 rounded-full bg-current",
+              status.state === "synced" ? "text-success" : "text-warning",
+            )}
+          />
         )}
-      />
-      {SYNC_STATUS_LABELS[status.state]}
+      </span>
+      {status.state === "syncing" || status.state === "synced" ? (
+        <span
+          data-widest={SYNC_STATUS_LABELS.syncing}
+          className="inline-grid after:invisible after:[grid-area:1/1] after:content-[attr(data-widest)]"
+        >
+          <span className="[grid-area:1/1]">
+            {SYNC_STATUS_LABELS[status.state]}
+          </span>
+        </span>
+      ) : (
+        SYNC_STATUS_LABELS[status.state]
+      )}
     </>
   );
 }

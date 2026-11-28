@@ -98,6 +98,13 @@ export class SyncOutboxesService {
     return counts.reduce((sum, count) => sum + count, 0);
   }
 
+  public async pending(orgId: string): Promise<boolean> {
+    const counts = await Promise.all(
+      this.outboxes.map((outbox) => outbox.waiting(orgId)),
+    );
+    return counts.some((count) => count > 0);
+  }
+
   public async totals(input: SyncTotalsInput): Promise<SyncUploadTotals> {
     const documents = await this.documents.inventory(input);
     const tasks = await this.of("tasks").uploadCount(input);

@@ -1,0 +1,17 @@
+---
+status: accepted
+---
+
+# 0125 — Synced means every outbox is empty and the pull caught up
+
+[ADR-0095](0095-the-sync-status-is-a-host-stream-fed-by-the-server-module-s-events.md) has the sidebar's foot say "Synced" whenever no first upload runs. It said so while a write still waited in an outbox, while a push was in flight, before the first pull after the app connected, and for as long as a pull of what another Mac pushed took: on a server holding 1,500 changes, the foot said "Synced" for 40 s while the tasks came in. A user who reads "Synced" and closes the lid, or looks for a colleague's task, was told something false. This ADR amends the order of states of ADR-0095 and "When it pulls" of [ADR-0098](0098-the-sync-engine-also-runs-on-a-poke-and-a-wake-and-yields-to-what-waits.md).
+
+**A sixth state, `syncing`, sits between `uploading` and `synced`.** `SyncStatusDomainService.statusOf` now reads, in this order: `solo`, `offline`, `paused`, `uploading`, then `syncing` while a write waits or the pull is behind, and `synced` otherwise. The SDK's `syncStatusSchema` gains `{ state: "syncing" }`, with no field: the foot says "Syncing" with the spinner of the upload, and nothing counts what is left.
+
+**Synced has three conditions, all read in the host.** Every one of the seven outboxes of `SYNC_UPLOAD_PHASES` is empty, the document and resolution outboxes included, though the count of what waits still covers tasks, threads and comments only ([ADR-0118](0118-every-upload-phase-sends-through-one-outbox-contract.md)). This Mac pulled at least once since it attached, or since its poke socket last closed. And the `cursor` of the `sync_organisation` row reached the highest number the server announced: in a poke, in the `reached` of a push answer, or in the `reached` of a pull page. `SyncPokeService.behind(cursor)` answers the last two; it starts behind and `close()` makes it behind again. `SyncProgressService` adds `pending` and `behind` to the facts it reads.
+
+**A push's echo is pulled in the run that pushed it.** The push answer already carried the server's `reached`; the app now keeps it, so after its drains the run sees the cursor behind and pulls the echo at once, without waiting for the poke the server sends to every socket of the organisation. Without that, a write would show "Syncing" until the poke came, or for good when the server skipped it for a full socket buffer.
+
+**The status moves when the facts move.** The engine refreshes it when a run starts, when it ends, and as soon as a poke comes in, before the run that poke wakes: a poke heard during a long pull shows "Syncing" at once. A change of state is never held back by the 250 ms throttle, which still applies only to the steps of one upload.
+
+Set aside: counting what is left to pull, which would need the server to count the changes of other members visible to this one; saying "Synced" as soon as the outboxes are empty, which would keep the lie of the 40 s pull; waiting for the poke to pull the echo, which a skipped poke turns into a "Syncing" that never ends.

@@ -41,6 +41,8 @@ const SYNCED: SyncFacts = {
   compatible: true,
   upload: null,
   waiting: 0,
+  pending: false,
+  behind: false,
   lastSyncedAt: null,
 };
 
@@ -57,6 +59,8 @@ function sending(tasks: number, total = 100): SyncFacts {
 const NO_PROGRESS: SyncProgress = {
   upload: null,
   waiting: 0,
+  pending: false,
+  behind: false,
   lastSyncedAt: null,
 };
 
@@ -75,6 +79,8 @@ function playedBy(facts: SyncLinkFacts | SyncFacts): SyncSessionStatus {
         ? {
             upload: facts.upload,
             waiting: facts.waiting,
+            pending: facts.pending,
+            behind: facts.behind,
             lastSyncedAt: facts.lastSyncedAt,
           }
         : null,
@@ -293,14 +299,22 @@ describe("SyncStatusService", () => {
     });
   });
 
-  it("follows the engine's progress under the adapter's link, and never skips the synced that ends it", async () => {
+  it("follows the engine's progress under the adapter's link, and never skips the syncing nor the synced that end it", async () => {
     port.facts = { connected: true, link: "reachable", compatible: true };
     const { upload } = sending(30);
-    engine.progress = { upload, waiting: 2, lastSyncedAt: null };
+    engine.progress = { ...NO_PROGRESS, upload, waiting: 2 };
     await statuses.refresh();
 
     await expect(shown()).resolves.toMatchObject({
       status: { state: "uploading", percent: 30 },
+    });
+
+    clock.advance(10);
+    engine.progress = { ...NO_PROGRESS, behind: true };
+    await statuses.refresh();
+
+    await expect(shown()).resolves.toMatchObject({
+      status: { state: "syncing" },
     });
 
     clock.advance(10);
@@ -313,7 +327,7 @@ describe("SyncStatusService", () => {
 
     port.facts = { ...port.facts, link: "unreachable" };
     engine.progress = {
-      upload: null,
+      ...NO_PROGRESS,
       waiting: 2,
       lastSyncedAt: "2026-11-20T09:00:00.000Z",
     };

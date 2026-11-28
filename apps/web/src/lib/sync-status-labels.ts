@@ -5,6 +5,7 @@ export const SYNC_STATUS_LABELS: Record<
   string
 > = {
   uploading: "Uploading",
+  syncing: "Syncing",
   synced: "Synced",
   offline: "Offline",
   paused: "Sync paused",

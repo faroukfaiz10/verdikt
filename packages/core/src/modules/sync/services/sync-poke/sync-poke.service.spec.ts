@@ -120,13 +120,13 @@ describe("SyncPokeService", () => {
 
   it("asks for one pull after each socket it opens, even with no poke above the cursor", () => {
     open();
-    const first = pokes.pullDue(0);
+    const first = pokes.behind(0);
     pokes.pulled();
-    const after = pokes.pullDue(0);
+    const after = pokes.behind(0);
     sockets.last.closed("lost", null);
     open();
 
-    expect([first, after, pokes.pullDue(0)]).toEqual([true, false, true]);
+    expect([first, after, pokes.behind(0)]).toEqual([true, false, true]);
   });
 
   it("asks for a pull when a poke goes past the cursor", () => {
@@ -135,7 +135,27 @@ describe("SyncPokeService", () => {
 
     sockets.last.poke(4);
 
-    expect([pokes.pullDue(4), pokes.pullDue(3)]).toEqual([false, true]);
+    expect([pokes.behind(4), pokes.behind(3)]).toEqual([false, true]);
+  });
+
+  it("is behind before its first pull, and again once closed", () => {
+    const before = pokes.behind(0);
+    open();
+    pokes.pulled();
+    const pulled = pokes.behind(0);
+    pokes.close();
+
+    expect([before, pulled, pokes.behind(0)]).toEqual([true, false, true]);
+  });
+
+  it("stays behind until its cursor reaches the highest number a push or a pull announced", () => {
+    open();
+    pokes.pulled();
+
+    pokes.announced(9);
+    pokes.announced(5);
+
+    expect([pokes.behind(5), pokes.behind(9)]).toEqual([true, false]);
   });
 
   it.each(["signed-out", "lost"] as const)(

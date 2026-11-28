@@ -183,6 +183,36 @@ it("tells once that the upload is over, with the totals of the last progress it 
   });
 });
 
+it("tells that the upload is over only once the host says synced, not while it still syncs", async () => {
+  const onUploaded = vi.fn();
+  streams(snapshot(UPLOADING, 1), snapshot({ state: "syncing" }, 2));
+
+  const { result } = follow(onUploaded);
+
+  await vi.waitFor(() => {
+    expect(result.current).toBe("syncing");
+  });
+  expect(onUploaded).not.toHaveBeenCalled();
+});
+
+it("tells that an upload is over once the host says synced after syncing", async () => {
+  const onUploaded = vi.fn();
+  streams(
+    snapshot(UPLOADING, 1),
+    snapshot({ state: "syncing" }, 2),
+    snapshot({ state: "synced" }, 3),
+  );
+
+  follow(onUploaded);
+
+  await vi.waitFor(() => {
+    expect(onUploaded).toHaveBeenCalledExactlyOnceWith({
+      tasks: 65,
+      documents: 236,
+    });
+  });
+});
+
 it("tells that an upload the page already held is over", async () => {
   const onUploaded = vi.fn();
   queryClient.setQueryData(syncStatusQuery().queryKey, snapshot(UPLOADING, 6));

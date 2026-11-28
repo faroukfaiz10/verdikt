@@ -39,6 +39,12 @@ export class SyncStatusDomainService {
     if (!facts.compatible) {
       return { state: "paused", waiting: facts.waiting };
     }
-    return uploadingOf(facts.upload) ?? { state: "synced" };
+    const uploading = uploadingOf(facts.upload);
+    if (uploading !== null) {
+      return uploading;
+    }
+    return facts.pending || facts.behind
+      ? { state: "syncing" }
+      : { state: "synced" };
   }
 }

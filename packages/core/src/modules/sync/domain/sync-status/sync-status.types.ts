@@ -17,6 +17,8 @@ export interface SyncLinkFacts {
 export interface SyncProgress {
   upload: SyncUpload | null;
   waiting: number;
+  pending: boolean;
+  behind: boolean;
   lastSyncedAt: string | null;
 }
 
@@ -30,6 +32,7 @@ export type SyncStatus =
       documents: SyncSent;
       percent: number;
     }
+  | { state: "syncing" }
   | { state: "synced" }
   | { state: "offline"; waiting: number; lastSyncedAt: string | null }
   | { state: "paused"; waiting: number };

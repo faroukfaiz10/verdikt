@@ -19,6 +19,7 @@ const sentSchema = z.object({
 const fakeSyncScriptSchema = z.object({
   upload: z.object({ tasks: sentSchema, documents: sentSchema }).nullable(),
   waiting: z.number().int().nonnegative().default(0),
+  behind: z.boolean().default(false),
   lastSyncedAt: z.iso.datetime().nullable().default(null),
 });
 
@@ -37,13 +38,20 @@ export interface FakeSyncSessionInput {
 function playedOf({
   upload,
   waiting,
+  behind,
   lastSyncedAt,
 }: FakeSyncScript): SyncProgress {
   const finished =
     upload !== null &&
     upload.tasks.sent >= upload.tasks.total &&
     upload.documents.sent >= upload.documents.total;
-  return { upload: finished ? null : upload, waiting, lastSyncedAt };
+  return {
+    upload: finished ? null : upload,
+    waiting,
+    pending: waiting > 0,
+    behind,
+    lastSyncedAt,
+  };
 }
 
 export class FakeSyncSessionService extends SyncSessionService {

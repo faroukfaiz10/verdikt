@@ -139,6 +139,27 @@ describe("SyncPullService, run by the sync engine", () => {
     await until(async () => (await cursor()) > 0);
   }
 
+  function shownState(): Promise<string> {
+    return bed.module
+      .get(SyncStatusService)
+      .current()
+      .then(({ status }) => status.state);
+  }
+
+  function holdPulls(): { release: () => void } {
+    const held = Promise.withResolvers<void>();
+    vi.mocked(server.pullChanges).mockImplementation(async (window) => {
+      windows.push(window);
+      await held.promise;
+      return pullAll(window);
+    });
+    return {
+      release: () => {
+        held.resolve();
+      },
+    };
+  }
+
   async function cursor(): Promise<number> {
     return (await organisations.findAttached())?.cursor ?? 0;
   }
@@ -524,6 +545,65 @@ describe("SyncPullService, run by the sync engine", () => {
         (await cursor()) >= (await pullAll({ after: 0, limit: 500 })).reached,
     );
     expect(sockets).toHaveLength(2);
+  });
+
+  describe("the sync status", () => {
+    it("says syncing after the first upload until its first pull answered, then synced", async () => {
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      const pulls = holdPulls();
+      await server.connect({
+        server: "https://verdikt.northwind.dev",
+        email: EMAIL,
+        password: "pw",
+      });
+      void engine.wake();
+      await until(() => Promise.resolve(windows.length > 0));
+
+      const during = await shownState();
+      pulls.release();
+
+      await until(async () => (await shownState()) === "synced");
+      expect(during).toBe("syncing");
+    });
+
+    it("says syncing from the poke of a change another Mac pushed until its pull answered", async () => {
+      await connectWithTask();
+      const pulls = holdPulls();
+      const before = windows.length;
+
+      await renamedElsewhere("Renamed elsewhere");
+      await until(() => Promise.resolve(windows.length > before));
+
+      const during = await shownState();
+      pulls.release();
+
+      await until(async () => (await shownState()) === "synced");
+      expect([during, await title()]).toEqual(["syncing", "Renamed elsewhere"]);
+    });
+
+    it("says syncing while a new write waits for the server's answer, and synced once its echo is pulled", async () => {
+      await connectWithTask();
+      const answered = Promise.withResolvers<void>();
+      const push = vi.mocked(server.pushMutations).getMockImplementation();
+      let calls = 0;
+      vi.mocked(server.pushMutations).mockImplementation(async (batch) => {
+        calls += 1;
+        await answered.promise;
+        return push === undefined ? server.pushMutations(batch) : push(batch);
+      });
+
+      await bed.createTask({ index: 2, title: "Ship the export" });
+      await until(() => Promise.resolve(calls > 0));
+
+      const during = await shownState();
+      answered.resolve();
+
+      await until(async () => (await shownState()) === "synced");
+      expect(during).toBe("syncing");
+      expect(await cursor()).toBe(
+        (await pullAll({ after: 0, limit: 500 })).reached,
+      );
+    });
   });
 
   it("pulls once after it opens its socket again on a wake, with no poke past its cursor", async () => {

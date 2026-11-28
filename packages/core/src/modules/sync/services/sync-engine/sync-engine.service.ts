@@ -155,6 +155,7 @@ export class SyncEngineService
       return;
     }
     try {
+      await this.showStatus();
       await this.run();
     } finally {
       await this.showStatus();
@@ -195,8 +196,11 @@ export class SyncEngineService
     if (this.closed) {
       return;
     }
-    this.pokes.open(() => void this.wake());
-    if (!this.pokes.pullDue(organisation.cursor)) {
+    this.pokes.open(() => {
+      void this.showStatus();
+      void this.wake();
+    });
+    if (!this.pokes.behind(organisation.cursor)) {
       return;
     }
     const pulled = await this.pulls.pull({

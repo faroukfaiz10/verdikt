@@ -51,4 +51,25 @@ describe("SyncOutboxesService", () => {
 
     await expect(outboxes.waiting(ORG_ID)).resolves.toBe(111);
   });
+
+  it.each(SYNC_UPLOAD_PHASES)(
+    "says a write is pending while the %s outbox alone holds one",
+    async (holding) => {
+      for (const phase of SYNC_UPLOAD_PHASES) {
+        vi.spyOn(outboxes.of(phase), "waiting").mockResolvedValue(
+          phase === holding ? 1 : 0,
+        );
+      }
+
+      await expect(outboxes.pending(ORG_ID)).resolves.toBe(true);
+    },
+  );
+
+  it("says nothing is pending once every outbox is empty", async () => {
+    for (const phase of SYNC_UPLOAD_PHASES) {
+      vi.spyOn(outboxes.of(phase), "waiting").mockResolvedValue(0);
+    }
+
+    await expect(outboxes.pending(ORG_ID)).resolves.toBe(false);
+  });
 });

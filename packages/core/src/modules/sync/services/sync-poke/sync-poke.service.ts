@@ -31,7 +31,7 @@ export class SyncPokeService {
   private readonly logger: LoggerPort;
   private current: Watched | null = null;
   private highest = 0;
-  private unpulled = false;
+  private unpulled = true;
   private recovering = false;
   private retrying: Retrying | null = null;
 
@@ -47,7 +47,7 @@ export class SyncPokeService {
     return this.highest;
   }
 
-  public pullDue(cursor: number): boolean {
+  public behind(cursor: number): boolean {
     return this.unpulled || this.highest > cursor;
   }
 
@@ -86,7 +86,7 @@ export class SyncPokeService {
 
   public close(): void {
     this.highest = 0;
-    this.unpulled = false;
+    this.unpulled = true;
     this.recovering = false;
     this.stopRetrying();
     if (this.current === null) {

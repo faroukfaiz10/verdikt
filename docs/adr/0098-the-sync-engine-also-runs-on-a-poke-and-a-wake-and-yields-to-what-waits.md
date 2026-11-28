@@ -21,3 +21,5 @@ Set aside: a timer that reopens the socket or pulls now and then, which ADR-0034
 [ADR-0104](0104-the-rows-of-other-members-are-kept-apart-from-what-this-mac-writes.md) replaces two sentences of "How a pulled row meets this Mac": the rows of other members now apply, to tables of their own.
 
 [ADR-0119](0119-the-app-recovers-its-poke-socket-from-silence-proxies-and-restarts.md) replaces the section "The socket is not a timer" and the clause of "Set aside" that rules out every timer: a silent socket has a deadline, and a lost socket starts a bounded series of checks.
+
+[ADR-0125](0125-synced-means-every-outbox-is-empty-and-the-pull-caught-up.md) adds to "When it pulls": a run also pulls when the `reached` of a push answer or of a pull page went past the cursor, so the echo of a push comes in the run that sent it.

@@ -11,6 +11,8 @@ const CONNECTED: SyncFacts = {
   compatible: true,
   upload: null,
   waiting: 0,
+  pending: false,
+  behind: false,
   lastSyncedAt: null,
 };
 
@@ -107,9 +109,30 @@ describe("SyncStatusDomainService", () => {
     ).toMatchObject({ state: "uploading", percent: 0 });
   });
 
-  it("is synced once no upload is running", () => {
-    expect(sync.statusOf({ ...CONNECTED, upload: null, waiting: 2 })).toEqual({
-      state: "synced",
+  it("is uploading rather than syncing while the first upload runs and its echo is not pulled", () => {
+    expect(
+      sync.statusOf({
+        ...CONNECTED,
+        upload: uploading([1, 10], [0, 0]),
+        pending: true,
+        behind: true,
+      }),
+    ).toMatchObject({ state: "uploading" });
+  });
+
+  it.each([
+    ["a write waits in an outbox", { pending: true, behind: false }],
+    [
+      "the pull has not reached what the server announced",
+      { pending: false, behind: true },
+    ],
+  ])("is syncing while %s", (_why, facts) => {
+    expect(sync.statusOf({ ...CONNECTED, ...facts })).toEqual({
+      state: "syncing",
     });
+  });
+
+  it("is synced once every outbox is empty and the pull reached what the server announced", () => {
+    expect(sync.statusOf(CONNECTED)).toEqual({ state: "synced" });
   });
 });

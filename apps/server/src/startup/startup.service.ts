@@ -6,7 +6,7 @@ import { sql } from "kysely";
 import { AccountsService } from "~/accounts/accounts.service";
 import { AuthService } from "~/auth/auth.service";
 import { DocumentsService } from "~/documents/documents.service";
-import { reachDatabase } from "~/startup/reach-database";
+import { DatabaseReachService } from "~/startup/database-reach.service";
 import { SyncService } from "~/sync/sync.service";
 
 const SORTING_COLLATION = "C";
@@ -24,18 +24,13 @@ export class StartupService implements OnApplicationShutdown {
     private readonly sync: SyncService,
     private readonly documents: DocumentsService,
     private readonly logger: LoggingService,
+    private readonly databaseReach: DatabaseReachService,
   ) {}
 
   public async run(): Promise<void> {
     try {
-      await reachDatabase({
+      await this.databaseReach.reach({
         probe: () => sql`select 1`.execute(this.database.forTables<unknown>()),
-        onRetry: (error, retryInMs) => {
-          this.logger.warn("the database cannot be reached yet", {
-            err: error,
-            retryInMs,
-          });
-        },
         signal: this.#shutdown.signal,
       });
       await this.database.migrate();

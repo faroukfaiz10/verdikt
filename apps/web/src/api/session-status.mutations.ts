@@ -4,6 +4,9 @@ import { useEffect, useRef } from "react";
 
 import { orpc } from "~/lib/host";
 
+const VIEW_ATTEMPTS = 2;
+const held: { sessionId: string | null | undefined } = { sessionId: null };
+
 async function sendView(input: ViewSessionInput): Promise<boolean> {
   try {
     await orpc.session.view.call(input);
@@ -11,6 +14,24 @@ async function sendView(input: ViewSessionInput): Promise<boolean> {
   } catch (error) {
     console.error("Verdikt could not say which session it shows.", error);
     return false;
+  }
+}
+
+async function tellView(
+  input: ViewSessionInput,
+  latest: () => boolean,
+): Promise<void> {
+  held.sessionId = undefined;
+  for (let attempt = 0; attempt < VIEW_ATTEMPTS; attempt += 1) {
+    if (await sendView(input)) {
+      if (latest()) {
+        held.sessionId = input.sessionId;
+      }
+      return;
+    }
+    if (!latest()) {
+      return;
+    }
   }
 }
 
@@ -23,13 +44,12 @@ export function useViewSession(): (input: ViewSessionInput) => void {
     [],
   );
   return (input) => {
+    if (input.sessionId === null && held.sessionId === null) {
+      return;
+    }
     latest.current += 1;
     const sent = latest.current;
-    void sendView(input).then((accepted) => {
-      if (!accepted && latest.current === sent) {
-        void sendView(input);
-      }
-    });
+    void tellView(input, () => latest.current === sent);
   };
 }
 

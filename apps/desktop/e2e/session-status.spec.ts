@@ -9,7 +9,9 @@ import {
 
 import { prepareTestHome } from "../../../scripts/test-env/isolated-env.mts";
 import { fakeClaudeState, hookedLater } from "./fake-claude.js";
+import { hostCalls, watchHostCalls } from "./host-calls.js";
 import { withApp } from "./launch-app.js";
+import { mockupTasks } from "./mockup-tasks.js";
 import type { ScriptRepo } from "./script-tasks.js";
 import { openOrganization } from "./server-screen.js";
 import { sessionRow, sessionTerminal } from "./session-screen.js";
@@ -33,6 +35,9 @@ const TITLE = "Fix the login";
 const BASH = { tool_name: "Bash", tool_input: { command: "rm -rf build" } };
 const EIGHT_MIB = 8 * 1024 * 1024;
 const REPLY_ENDS_IN_SETTINGS_MS = 3000;
+const FIRST_BATCH_LATE_MS = 2000;
+const AFTER_FIRST_BATCH_MS = 500;
+const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
 
 const scratch: ScriptRepo[] = [];
 
@@ -169,6 +174,34 @@ test("a reply that ends while the session is not shown is Unread and makes the t
     await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
     await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
   });
+});
+
+test("the first batch of statuses tells the host nothing when the page shows no session, even when it comes late", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await watchHostCalls(app, {
+        slow: { "session.watchStatuses": FIRST_BATCH_LATE_MS },
+      });
+      await expect(page).toHaveURL(TASK_VIEW);
+      await expect
+        .poll(async () =>
+          (await hostCalls(page)).some(
+            ({ procedure, answeredAt }) =>
+              procedure === "session.watchStatuses" && answeredAt !== null,
+          ),
+        )
+        .toBe(true);
+      await page.waitForTimeout(AFTER_FIRST_BATCH_MS);
+
+      expect(
+        (await hostCalls(page)).filter(
+          ({ procedure }) => procedure === "session.view",
+        ),
+      ).toEqual([]);
+    },
+    { seed: mockupTasks(3) },
+  );
 });
 
 test("a reply that ends while Settings is open is Unread back in the app, since Settings shows no session", async () => {

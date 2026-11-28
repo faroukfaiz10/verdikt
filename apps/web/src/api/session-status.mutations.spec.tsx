@@ -10,10 +10,7 @@ import {
   vi,
 } from "vitest";
 
-import {
-  useMarkSessionUnread,
-  useViewSession,
-} from "~/api/session-status.mutations";
+import type * as Mutations from "~/api/session-status.mutations";
 
 const host = vi.hoisted(() => ({
   view: vi.fn<(input: unknown) => Promise<unknown>>(),
@@ -35,6 +32,8 @@ const ONE = "0190a4c0-0000-7000-9000-000000000001";
 const TWO = "0190a4c0-0000-7000-9000-000000000002";
 
 let logged: MockInstance<typeof console.error>;
+let useViewSession: typeof Mutations.useViewSession;
+let useMarkSessionUnread: typeof Mutations.useMarkSessionUnread;
 
 let queryClient: QueryClient;
 
@@ -54,7 +53,10 @@ function settled(): Promise<void> {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ useViewSession, useMarkSessionUnread } =
+    await import("~/api/session-status.mutations"));
   host.view.mockReset();
   host.markUnread.mockReset();
   queryClient = new QueryClient();
@@ -88,15 +90,59 @@ it("logs a send the host refused and sends the viewed session once more", async 
   host.view.mockRejectedValueOnce(refusal).mockResolvedValue(null);
   const { result } = renderHook(() => useViewSession(), { wrapper });
 
-  result.current({ sessionId: null, opened: false });
+  result.current({ sessionId: ONE, opened: false });
 
   await vi.waitFor(() => {
     expect(sent()).toEqual([
-      { sessionId: null, opened: false },
-      { sessionId: null, opened: false },
+      { sessionId: ONE, opened: false },
+      { sessionId: ONE, opened: false },
     ]);
   });
   expect(logged).toHaveBeenCalledWith(expect.any(String), refusal);
+});
+
+it("tells the host the page shows no session only while the host may hold one", async () => {
+  host.view.mockResolvedValue(null);
+  const { result } = renderHook(() => useViewSession(), { wrapper });
+
+  result.current({ sessionId: null, opened: false });
+  await settled();
+  result.current({ sessionId: ONE, opened: false });
+  result.current({ sessionId: null, opened: false });
+  await settled();
+  result.current({ sessionId: null, opened: false });
+  await settled();
+
+  expect(sent()).toEqual([
+    { sessionId: ONE, opened: false },
+    { sessionId: null, opened: false },
+  ]);
+});
+
+it("tells the host the page shows no session again once telling it so failed", async () => {
+  const refusal = new Error("the host is gone");
+  host.view
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(refusal)
+    .mockRejectedValueOnce(refusal)
+    .mockResolvedValue(null);
+  const { result } = renderHook(() => useViewSession(), { wrapper });
+
+  result.current({ sessionId: ONE, opened: false });
+  await settled();
+  result.current({ sessionId: null, opened: false });
+  await settled();
+  result.current({ sessionId: null, opened: false });
+  await settled();
+  result.current({ sessionId: null, opened: false });
+  await settled();
+
+  expect(sent()).toEqual([
+    { sessionId: ONE, opened: false },
+    { sessionId: null, opened: false },
+    { sessionId: null, opened: false },
+    { sessionId: null, opened: false },
+  ]);
 });
 
 it("sends once more only once, logging each refusal", async () => {

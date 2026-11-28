@@ -176,6 +176,14 @@ function viewed(): unknown[] {
   return host.view.mock.calls.map(([input]) => input);
 }
 
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, SETTLE_MS);
+    });
+  });
+}
+
 function fire(type: "focus" | "blur"): void {
   act(() => {
     window.dispatchEvent(new Event(type));
@@ -215,17 +223,71 @@ it("shows the viewed session of the route as idle at once, and tells the host on
   expect(screen.getByRole("paragraph")).toHaveTextContent("idle");
 });
 
-it("tells the host the page shows no session outside a session's route", async () => {
+it("tells the host nothing when the stream opens or opens again outside a session's route, since the host holds no session until told one", async () => {
   await showAt(`/tasks/${TASK_ID}`);
   await send(0);
+  await vi.waitFor(() => {
+    expect(hooks.readSessionStatusEpoch()).toBe(1);
+  });
+  act(() => {
+    host.streams[0]?.fail();
+  });
+  await send(1);
+  await vi.waitFor(() => {
+    expect(hooks.readSessionStatusEpoch()).toBe(2);
+  });
+  await settle();
+
+  expect(viewed()).toEqual([]);
+  expect(screen.getByRole("paragraph")).toHaveTextContent("unread");
+});
+
+it("tells the host the page left its session once, and not again when the stream opens again", async () => {
+  await showAt(SESSION_PATH);
+  await send(0);
+  await goTo(TASK_PATH);
+  await vi.waitFor(() => {
+    expect(viewed().at(-1)).toEqual({ sessionId: null, opened: false });
+  });
+
+  act(() => {
+    host.streams[0]?.fail();
+  });
+  await send(1);
+  await vi.waitFor(() => {
+    expect(hooks.readSessionStatusEpoch()).toBe(2);
+  });
+  await settle();
+
+  expect(viewed()).toEqual([
+    { sessionId: SESSION_ID, opened: false },
+    { sessionId: null, opened: false },
+  ]);
+});
+
+it("tells the host the page shows no session again when the stream opens, once telling it so failed", async () => {
+  await showAt(SESSION_PATH);
+  await send(0);
+  await vi.waitFor(() => {
+    expect(viewed()).toHaveLength(1);
+  });
+  host.view.mockRejectedValue(new Error("the host is gone"));
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await goTo(TASK_PATH);
+  await vi.waitFor(() => {
+    expect(viewed()).toHaveLength(3);
+  });
+  host.view.mockResolvedValue(null);
+
+  act(() => {
+    host.streams[0]?.fail();
+  });
+  await send(1);
 
   await vi.waitFor(() => {
-    expect(viewed()).toContainEqual({ sessionId: null, opened: false });
+    expect(viewed()).toHaveLength(4);
   });
-  expect(viewed()).not.toContainEqual(
-    expect.objectContaining({ sessionId: SESSION_ID }),
-  );
-  expect(screen.getByRole("paragraph")).toHaveTextContent("unread");
+  expect(viewed().at(-1)).toEqual({ sessionId: null, opened: false });
 });
 
 it("tells the host the page shows no session while the window is in the background, and the session again when it comes back", async () => {
@@ -352,8 +414,12 @@ it("tells the host the user opened a session the route moved to while the window
   fire("blur");
   await goTo(OTHER_PATH);
   await vi.waitFor(() => {
-    expect(viewed().at(-1)).toEqual({ sessionId: null, opened: false });
+    expect(hooks.readSessionStatusEpoch()).toBe(1);
   });
+  await settle();
+  expect(viewed()).not.toContainEqual(
+    expect.objectContaining({ sessionId: OTHER_ID }),
+  );
 
   fire("focus");
 
@@ -369,8 +435,10 @@ it("opens nothing when the app starts on the landing route and it sends the page
   expect(await screen.findByRole("status")).toHaveTextContent("Loading");
   await send(0);
   await vi.waitFor(() => {
-    expect(viewed()).toEqual([{ sessionId: null, opened: false }]);
+    expect(hooks.readSessionStatusEpoch()).toBe(1);
   });
+  await settle();
+  expect(viewed()).toEqual([]);
 
   await act(async () => {
     resolve(SESSION_PATH);

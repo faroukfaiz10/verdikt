@@ -1,7 +1,13 @@
-import { useEffect, useSyncExternalStore } from "react";
+import {
+  type ComponentType,
+  createElement,
+  type ReactNode,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
 
 export type LoadedCode<Loaded> = {
-  load: () => void;
+  load: () => Promise<void>;
   subscribe: (listener: () => void) => () => void;
   loaded: () => Loaded | null;
 };
@@ -23,7 +29,7 @@ export function loadedCode<Loaded>(
   }
   return {
     load: () => {
-      loading ??= load().then(show, reportLoadFailure);
+      return (loading ??= load().then(show, reportLoadFailure));
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -38,7 +44,17 @@ export function loadedCode<Loaded>(
 export function useLoadedCode<Loaded>(code: LoadedCode<Loaded>): Loaded | null {
   const loaded = useSyncExternalStore(code.subscribe, code.loaded);
   useEffect(() => {
-    if (loaded === null) code.load();
+    if (loaded === null) void code.load();
   }, [code, loaded]);
   return loaded;
+}
+
+export function loadedComponent<Props extends object>(
+  code: LoadedCode<ComponentType<Props>>,
+  untilLoaded: ReactNode = null,
+): (props: Props) => ReactNode {
+  return function LoadedComponent(props: Props) {
+    const Loaded = useLoadedCode(code);
+    return Loaded === null ? untilLoaded : createElement(Loaded, props);
+  };
 }

@@ -4,14 +4,7 @@ import {
   useParams,
   useRouter,
 } from "@tanstack/react-router";
-import {
-  lazy,
-  type ReactNode,
-  Suspense,
-  useEffect,
-  useEffectEvent,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { useAgentLaunchBlock } from "~/api/claude-code.queries";
 import { useNewerRelease } from "~/api/release.queries";
@@ -43,6 +36,7 @@ import {
 import { useOwnTaskId } from "~/hooks/use-own-task-id";
 import { useRunRowAction } from "~/hooks/use-row-actions";
 import { useTaskReadings } from "~/hooks/use-task-running";
+import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 import { MESSAGES } from "~/lib/messages";
 import { notifySaveRefused } from "~/lib/notify";
 import { rowActions, rowContextOf } from "~/lib/row-actions";
@@ -57,10 +51,14 @@ type OpenPlace = {
 
 type SidebarContainerProps = { footer: ReactNode };
 
-const LazyRowMenu = lazy(() =>
-  import("~/features/sidebar/components/row-menu").then((module) => ({
-    default: module.RowMenu,
-  })),
+const RowMenu = loadedComponent(
+  loadedCode(
+    () =>
+      import("~/features/sidebar/components/row-menu").then(
+        (module) => module.RowMenu,
+      ),
+    "row menu",
+  ),
 );
 
 function selectionOf({ taskId, sessionId, newSession }: OpenPlace): TreeMove {
@@ -246,17 +244,15 @@ export function SidebarContainer({ footer }: SidebarContainerProps) {
         )
       )}
       {menuAsked && (
-        <Suspense fallback={null}>
-          <LazyRowMenu
-            menu={menu}
-            target={menuTarget}
-            actions={
-              menuTarget === null ? [] : rowActions(menuTarget, rowContext)
-            }
-            onRun={runRowAction}
-            onClose={actions.closeMenu}
-          />
-        </Suspense>
+        <RowMenu
+          menu={menu}
+          target={menuTarget}
+          actions={
+            menuTarget === null ? [] : rowActions(menuTarget, rowContext)
+          }
+          onRun={runRowAction}
+          onClose={actions.closeMenu}
+        />
       )}
       <div className="mt-auto flex shrink-0 flex-col">
         {newerRelease !== null && <NewerReleaseNotice release={newerRelease} />}

@@ -1,15 +1,20 @@
 import type { QuitDecision, QuitSubject } from "@repo/sdk/electron-bridge";
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useTaskList } from "~/api/task.queries";
 import { readSessionWorking } from "~/hooks/use-session-statuses";
 import { answerQuit, onQuitRequest } from "~/lib/host";
 import { taskListQuery } from "~/lib/host-queries";
+import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 
-const QuitConfirmDialog = lazy(() =>
-  import("~/features/session-status/components/quit-confirm-dialog").then(
-    (module) => ({ default: module.QuitConfirmDialog }),
+const QuitConfirmDialog = loadedComponent(
+  loadedCode(
+    () =>
+      import("~/features/session-status/components/quit-confirm-dialog").then(
+        (module) => module.QuitConfirmDialog,
+      ),
+    "quit question",
   ),
 );
 
@@ -74,18 +79,16 @@ function QuitQuestion({
       })),
   );
   return (
-    <Suspense fallback={null}>
-      <QuitConfirmDialog
-        subject={subject}
-        sessions={sessions}
-        onShown={sayAsking}
-        onKeep={() => {
-          onAnswer("keep");
-        }}
-        onQuit={() => {
-          onAnswer("quit");
-        }}
-      />
-    </Suspense>
+    <QuitConfirmDialog
+      subject={subject}
+      sessions={sessions}
+      onShown={sayAsking}
+      onKeep={() => {
+        onAnswer("keep");
+      }}
+      onQuit={() => {
+        onAnswer("quit");
+      }}
+    />
   );
 }

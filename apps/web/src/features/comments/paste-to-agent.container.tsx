@@ -1,7 +1,7 @@
 import type { Task } from "@repo/sdk";
 import { exceptionCodeOf } from "@repo/sdk/electron-client";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 
 import { usePasteToSession } from "~/api/session.mutations";
 import { useTaskList } from "~/api/task.queries";
@@ -14,13 +14,18 @@ import {
   usePasteRequest,
   usePasteRequestActions,
 } from "~/hooks/use-paste-request";
+import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 import { notify } from "~/lib/notify";
 
 const NO_TASKS: readonly Task[] = [];
 
-const PasteDialog = lazy(() =>
-  import("~/features/comments/components/paste/paste-dialog").then(
-    (module) => ({ default: module.PasteDialog }),
+const PasteDialog = loadedComponent(
+  loadedCode(
+    () =>
+      import("~/features/comments/components/paste/paste-dialog").then(
+        (module) => module.PasteDialog,
+      ),
+    "paste dialog",
   ),
 );
 
@@ -65,36 +70,34 @@ function PasteToAgent({ request }: { request: PasteRequest }) {
       : firstChoiceOf(choices, shownId);
 
   return (
-    <Suspense fallback={null}>
-      <PasteDialog
-        request={request}
-        choices={choices}
-        selectedId={selectedId}
-        pending={paste.isPending}
-        onSelect={(sessionId) => {
-          setChosen({ request, sessionId });
-        }}
-        onPaste={({ choice, text }) => {
-          const { session, taskId } = choice;
-          paste.mutate(
-            { sessionId: session.id, text },
-            {
-              onSuccess: () => {
-                void navigate({
-                  to: "/tasks/$taskId/sessions/$sessionId",
-                  params: { taskId, sessionId: session.id },
-                });
-                close();
-                notify("SESSION.PASTED", { name: session.title });
-              },
-              onError: (error) => {
-                notify(exceptionCodeOf(error) ?? "SESSION.NOT_PASTED");
-              },
+    <PasteDialog
+      request={request}
+      choices={choices}
+      selectedId={selectedId}
+      pending={paste.isPending}
+      onSelect={(sessionId) => {
+        setChosen({ request, sessionId });
+      }}
+      onPaste={({ choice, text }) => {
+        const { session, taskId } = choice;
+        paste.mutate(
+          { sessionId: session.id, text },
+          {
+            onSuccess: () => {
+              void navigate({
+                to: "/tasks/$taskId/sessions/$sessionId",
+                params: { taskId, sessionId: session.id },
+              });
+              close();
+              notify("SESSION.PASTED", { name: session.title });
             },
-          );
-        }}
-        onClose={close}
-      />
-    </Suspense>
+            onError: (error) => {
+              notify(exceptionCodeOf(error) ?? "SESSION.NOT_PASTED");
+            },
+          },
+        );
+      }}
+      onClose={close}
+    />
   );
 }

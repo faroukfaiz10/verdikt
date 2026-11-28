@@ -31,7 +31,7 @@ const TAB_READER = loadedCode(
 );
 
 export function warmTabReader(): void {
-  TAB_READER.load();
+  void TAB_READER.load();
   warmReaderEngine();
 }
 

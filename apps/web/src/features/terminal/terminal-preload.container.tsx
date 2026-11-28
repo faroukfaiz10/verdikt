@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 
+import { TERMINAL_VIEW } from "~/features/terminal/components/loaded-terminal-view";
 import { whenIdle } from "~/lib/when-idle";
 
 async function loadTerminal(): Promise<void> {
+  void TERMINAL_VIEW.load();
   const view = await import("~/features/terminal/components/terminal-view");
   await view.terminalFontLoaded;
 }

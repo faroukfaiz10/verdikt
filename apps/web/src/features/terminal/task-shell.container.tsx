@@ -1,9 +1,10 @@
 import type { TerminalSize } from "@repo/sdk";
 import type { TerminalHandle } from "@repo/sdk/terminal-channel";
 import { useParams } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect } from "react";
+import { useEffect } from "react";
 
 import { LoadingIndicator } from "~/components/loading-indicator";
+import { LoadedTerminalView } from "~/features/terminal/components/loaded-terminal-view";
 import { ShellEnded } from "~/features/terminal/components/shell-ended";
 import {
   useShownTerminalId,
@@ -19,14 +20,6 @@ import { attachHostTerminal, openHostTerminal } from "~/lib/host";
 const FIRST_GRID: TerminalSize = { cols: 80, rows: 24 };
 
 const LABEL = "Task shell";
-
-async function loadTerminalView() {
-  const { TerminalView: View } =
-    await import("~/features/terminal/components/terminal-view");
-  return { default: View };
-}
-
-const TerminalView = lazy(loadTerminalView);
 
 function shellOf(taskId: string): () => Promise<TerminalHandle> {
   return () =>
@@ -58,9 +51,7 @@ export function TaskShellContainer() {
 
   if (shownId !== undefined) {
     return (
-      <Suspense fallback={<LoadingIndicator />}>
-        <TerminalView terminalId={shownId} label={LABEL} paths={paths} />
-      </Suspense>
+      <LoadedTerminalView terminalId={shownId} label={LABEL} paths={paths} />
     );
   }
   if (hostStatus === "lost" || hostStatus === "restarting") {

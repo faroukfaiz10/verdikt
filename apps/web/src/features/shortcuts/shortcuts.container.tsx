@@ -1,23 +1,23 @@
 import type { ShortcutFired } from "@repo/sdk/electron-bridge";
-import { lazy, Suspense } from "react";
 
 import { onShortcut } from "~/lib/host";
+import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 
 const early: ShortcutFired[] = [];
 const stopKeeping = onShortcut((fired) => early.push(fired));
 
-const LazyPageShortcuts = lazy(() =>
-  import("~/features/shortcuts/components/page-shortcuts").then((module) => ({
-    default: module.PageShortcuts,
-  })),
+const PageShortcuts = loadedComponent(
+  loadedCode(
+    () =>
+      import("~/features/shortcuts/components/page-shortcuts").then(
+        (module) => module.PageShortcuts,
+      ),
+    "shortcuts",
+  ),
 );
 
 export function ShortcutsContainer() {
-  return (
-    <Suspense fallback={null}>
-      <LazyPageShortcuts takeEarly={takeEarlyShortcuts} />
-    </Suspense>
-  );
+  return <PageShortcuts takeEarly={takeEarlyShortcuts} />;
 }
 
 function takeEarlyShortcuts(): ShortcutFired[] {

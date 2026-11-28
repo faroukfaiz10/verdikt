@@ -1,8 +1,9 @@
 import { render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 
 import { settleWithoutAct } from "~/__tests__/settle-without-act";
-import { loadedCode, useLoadedCode } from "~/lib/loaded-code";
+import { loadedCode, loadedComponent, useLoadedCode } from "~/lib/loaded-code";
 
 function Shown({ code }: { code: ReturnType<typeof loadedCode<string>> }) {
   return <p>{useLoadedCode(code) ?? "nothing yet"}</p>;
@@ -46,4 +47,20 @@ it("says a load that failed and tries again the next time it is shown", async ()
 
   expect(screen.getByText("the reader")).toBeVisible();
   expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("shows what it is given until the component is in, then the component with its props", async () => {
+  const greeting =
+    Promise.withResolvers<(props: { name: string }) => ReactNode>();
+  const Greeting = loadedComponent(
+    loadedCode(() => greeting.promise, "greeting"),
+    <p>Loading</p>,
+  );
+
+  render(<Greeting name="Léa" />);
+  expect(screen.getByText("Loading")).toBeVisible();
+  greeting.resolve(({ name }) => <p>Hello {name}</p>);
+  await settleWithoutAct();
+
+  expect(screen.getByText("Hello Léa")).toBeVisible();
 });

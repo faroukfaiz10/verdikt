@@ -1,7 +1,7 @@
 import type { SessionState, TerminalSize } from "@repo/sdk";
 import type { TerminalHandle } from "@repo/sdk/terminal-channel";
 import { useParams } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { useAgentLaunchBlock } from "~/api/claude-code.queries";
 import { useLastSessionScreen } from "~/api/session-screen.queries";
@@ -11,6 +11,7 @@ import { LoadingIndicator } from "~/components/loading-indicator";
 import { SessionFailedBar } from "~/components/session-failed-bar";
 import { WakingBar } from "~/components/waking-bar";
 import { KeptScreen } from "~/features/terminal/components/kept-screen";
+import { LoadedTerminalView } from "~/features/terminal/components/loaded-terminal-view";
 import { endingText } from "~/features/terminal/components/shell-ended";
 import { hasKeptXterm, keptGrid } from "~/features/terminal/lib/xterm-keep";
 import {
@@ -31,14 +32,6 @@ import { attachHostTerminal, openHostTerminal } from "~/lib/host";
 const FIRST_GRID: TerminalSize = { cols: 80, rows: 24 };
 
 const LABEL = "Session";
-
-async function loadTerminalView() {
-  const { TerminalView: View } =
-    await import("~/features/terminal/components/terminal-view");
-  return { default: View };
-}
-
-const TerminalView = lazy(loadTerminalView);
 
 function claudeOf(sessionId: string): () => Promise<TerminalHandle> {
   return async () => {
@@ -123,15 +116,13 @@ export function SessionTerminalContainer() {
 
   if (shownId !== undefined) {
     return (
-      <Suspense fallback={<LoadingIndicator />}>
-        <TerminalView
-          terminalId={shownId}
-          label={LABEL}
-          keep={sessionId}
-          surface="page"
-          paths={paths}
-        />
-      </Suspense>
+      <LoadedTerminalView
+        terminalId={shownId}
+        label={LABEL}
+        keep={sessionId}
+        surface="page"
+        paths={paths}
+      />
     );
   }
   if (state === "off") {

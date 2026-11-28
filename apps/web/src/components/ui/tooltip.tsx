@@ -110,7 +110,7 @@ class TooltipEntry {
 
   private readonly beforeLoad: TriggerHandlers = {
     onPointerMove: (event) => {
-      TOOLTIP_HOST.load();
+      void TOOLTIP_HOST.load();
       if (!isTouch(event)) {
         this.hovered = event;
       }
@@ -130,7 +130,7 @@ class TooltipEntry {
       );
     },
     onFocus: (event) => {
-      TOOLTIP_HOST.load();
+      void TOOLTIP_HOST.load();
       this.focused = this.pressed ? null : event;
     },
     onBlur: () => {
@@ -313,7 +313,9 @@ function TooltipProvider({
     if (loaded !== null) {
       return undefined;
     }
-    return whenIdle(TOOLTIP_HOST.load);
+    return whenIdle(() => {
+      void TOOLTIP_HOST.load();
+    });
   }, [loaded]);
 
   return (

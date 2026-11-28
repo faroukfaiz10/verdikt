@@ -12,12 +12,7 @@ import {
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { preloadLazy } from "~/__tests__/preloaded-lazy";
 import { taskListQuery } from "~/lib/host-queries";
-
-vi.mock("react", async () =>
-  (await import("~/__tests__/preloaded-lazy")).preloadedReact(),
-);
 
 const host = vi.hoisted(() => ({
   open: vi.fn<(options: unknown) => Promise<unknown>>(),
@@ -200,7 +195,9 @@ async function openSessionRoute(
   const { SessionTerminalContainer } =
     await import("~/features/terminal/session-terminal.container");
   const { TooltipProvider } = await import("~/components/ui/tooltip");
-  await preloadLazy();
+  await (
+    await import("~/features/terminal/components/loaded-terminal-view")
+  ).TERMINAL_VIEW.load();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });

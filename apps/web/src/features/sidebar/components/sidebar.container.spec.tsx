@@ -18,6 +18,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { NoResizeObserver } from "~/__tests__/jsdom-stubs";
+import { settleWithoutAct } from "~/__tests__/settle-without-act";
 import type { SessionRename } from "~/api/session-title.mutations";
 import { useSyncMode } from "~/api/sync.queries";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
@@ -790,6 +791,19 @@ async function openTheMenu() {
   );
   return screen.findByRole("menu");
 }
+
+it("shows the menu of the first right-click as soon as its code is in, without the wait React puts on revealing suspended content", async () => {
+  host.list.mockResolvedValue({ tasks: [task(FIRST, "First")] });
+  renderSidebar();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Right-click the first task" }),
+  );
+  await import("~/features/sidebar/components/row-menu");
+
+  await settleWithoutAct();
+
+  expect(screen.getByRole("menu")).toBeVisible();
+});
 
 it("opens the menu of the row the tree aims at, without selecting it", async () => {
   host.list.mockResolvedValue({

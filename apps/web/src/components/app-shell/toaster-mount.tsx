@@ -1,9 +1,10 @@
-import { lazy, Suspense } from "react";
-
 import { useToasterRequested } from "~/hooks/use-toaster-requested";
+import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 import { loadSonner } from "~/lib/notify";
 
-const LazyToaster = lazy(loadToaster);
+const Toaster = loadedComponent(
+  loadedCode(async () => (await loadSonner())?.Toaster ?? NoToaster, "notices"),
+);
 
 export function ToasterMount() {
   const requested = useToasterRequested();
@@ -11,16 +12,7 @@ export function ToasterMount() {
   if (!requested) {
     return null;
   }
-  return (
-    <Suspense fallback={null}>
-      <LazyToaster />
-    </Suspense>
-  );
-}
-
-async function loadToaster() {
-  const loaded = await loadSonner();
-  return { default: loaded?.Toaster ?? NoToaster };
+  return <Toaster />;
 }
 
 function NoToaster() {

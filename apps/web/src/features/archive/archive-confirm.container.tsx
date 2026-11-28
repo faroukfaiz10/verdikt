@@ -1,5 +1,4 @@
 import type { Task } from "@repo/sdk";
-import { lazy, Suspense } from "react";
 
 import { useDocumentList } from "~/api/document.queries";
 import { useUncommitted } from "~/api/task.queries";
@@ -8,10 +7,15 @@ import {
   useArchiveRequest,
   useArchiveRequestActions,
 } from "~/hooks/use-archive-request";
+import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 
-const ArchiveConfirmDialog = lazy(() =>
-  import("~/features/archive/components/archive-confirm-dialog").then(
-    (module) => ({ default: module.ArchiveConfirmDialog }),
+const ArchiveConfirmDialog = loadedComponent(
+  loadedCode(
+    () =>
+      import("~/features/archive/components/archive-confirm-dialog").then(
+        (module) => module.ArchiveConfirmDialog,
+      ),
+    "archive question",
   ),
 );
 
@@ -30,17 +34,15 @@ function ArchiveQuestion({ task }: { task: Task }) {
   const documents = useDocumentList(task.id, ready).data;
   const uncommitted = useUncommitted(task.id, ready);
   return (
-    <Suspense fallback={null}>
-      <ArchiveConfirmDialog
-        task={task}
-        documents={documents?.length ?? null}
-        uncommitted={uncommitted}
-        onClose={close}
-        onConfirm={() => {
-          close();
-          archive({ kind: "task", task });
-        }}
-      />
-    </Suspense>
+    <ArchiveConfirmDialog
+      task={task}
+      documents={documents?.length ?? null}
+      uncommitted={uncommitted}
+      onClose={close}
+      onConfirm={() => {
+        close();
+        archive({ kind: "task", task });
+      }}
+    />
   );
 }

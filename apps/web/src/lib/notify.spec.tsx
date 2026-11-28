@@ -131,8 +131,10 @@ it("says a refusal that comes while the toast of the last one closes by itself i
     notifySaveRefused();
     await vi.advanceTimersByTimeAsync(1000);
 
+    await vi.waitFor(() => {
+      expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1);
+    });
     expect(toastSaying(NOT_SAVED)).toHaveAttribute("data-removed", "false");
-    expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1);
   } finally {
     vi.useRealTimers();
   }

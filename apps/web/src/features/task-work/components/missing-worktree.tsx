@@ -19,14 +19,12 @@ import {
 
 type MissingWorktreeProps = {
   presence: MissingPresence;
-  repoName: string | null;
+  repoName: string;
   blockReason: string | null;
   onRestore: (branch: RestoreChoice["branch"]) => void;
 };
 
 type Branch = NonNullable<MissingPresence["branch"]>;
-
-const NO_REPO = "its repository";
 
 const PLACEHOLDER = /\{(\w+)\}/u;
 
@@ -107,9 +105,7 @@ export function MissingWorktree({
         <p className="mt-1.5 text-body-muted">
           {filled(message.detail, {
             launch: <code className="font-mono">launch</code>,
-            repo: (
-              <span className="text-foreground">{repoName ?? NO_REPO}</span>
-            ),
+            repo: <span className="text-foreground">{repoName}</span>,
             base: (
               <code className="font-mono text-foreground">
                 {baseName(branch?.base ?? null)}

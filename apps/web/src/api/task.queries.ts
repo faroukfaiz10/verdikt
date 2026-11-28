@@ -11,7 +11,7 @@ const NOT_LISTED: Uncommitted = { kind: "unknown" };
 
 function hasCreatingWorktree(list: TaskList | undefined): boolean {
   return (
-    list?.tasks.some((task) => task.worktree?.status === "creating") ?? false
+    list?.tasks.some((task) => task.worktree.status === "creating") ?? false
   );
 }
 

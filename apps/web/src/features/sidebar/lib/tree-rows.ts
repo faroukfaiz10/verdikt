@@ -118,7 +118,7 @@ export function isArrowKey(key: string): key is ArrowKey {
 }
 
 function worktreeFailed(task: Task): boolean {
-  return task.worktree?.status === "failed";
+  return task.worktree.status === "failed";
 }
 
 export function toTreeRows(

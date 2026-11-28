@@ -80,7 +80,7 @@ const TASK: Task = {
   sessions: [],
   repoName: "platform",
   branch: null,
-  worktree: null,
+  worktree: { status: "ready", path: "/repos/platform", failure: null },
   state: "on",
 };
 

@@ -56,7 +56,7 @@ export function useOpenInEditor(taskId: string): OpenInEditor {
 
 export function useOpenPath(taskId: string): OpenPath {
   const root =
-    useTaskList().data?.tasks.find(({ id }) => id === taskId)?.worktree?.path ??
+    useTaskList().data?.tasks.find(({ id }) => id === taskId)?.worktree.path ??
     null;
   const editor = useOpenInEditor(taskId);
   return {

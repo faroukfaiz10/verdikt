@@ -440,8 +440,8 @@ it("says why the worktree failed", async () => {
   );
 });
 
-it("shows the page is not found for a task it does not know, or one with no worktree", async () => {
-  await openWork({ tasks: [task(null)] });
+it("shows the page is not found for a task it does not know", async () => {
+  await openWork({ tasks: [] });
 
   expect(await screen.findByText("Page not found")).toBeInTheDocument();
 });

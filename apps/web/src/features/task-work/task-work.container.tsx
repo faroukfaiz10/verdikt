@@ -6,7 +6,6 @@ import { NotFound } from "~/components/app-shell/not-found";
 import { LoadingIndicator } from "~/components/loading-indicator";
 import { WorkTitle } from "~/components/work-title";
 import {
-  hasWorktree,
   OffWork,
   WorkLine,
   WorkSwitch,
@@ -27,7 +26,7 @@ export function TaskWorkContainer({ shell }: { shell: React.ReactNode }) {
     );
   }
   const task = taskList.data.tasks.find((candidate) => candidate.id === taskId);
-  if (task === undefined || !hasWorktree(task)) {
+  if (task === undefined) {
     return <NotFound />;
   }
   return (

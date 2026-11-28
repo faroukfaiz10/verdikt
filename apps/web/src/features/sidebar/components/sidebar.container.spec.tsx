@@ -247,7 +247,16 @@ function session(
 }
 
 function task(id: string, title: string) {
-  return { id, title, pinned: false, sessions: [], state: "on" };
+  return {
+    id,
+    title,
+    pinned: false,
+    sessions: [],
+    repoName: "platform",
+    branch: null,
+    worktree: { status: "ready", path: `/w/${id}`, failure: null },
+    state: "on",
+  };
 }
 
 function firstTaskWith(...sessions: ReturnType<typeof session>[]) {

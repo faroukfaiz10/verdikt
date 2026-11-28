@@ -16,7 +16,7 @@ export function useCachedWorktreePath(taskId: string | null): string | null {
     ...taskListQuery(),
     enabled: false,
     select: ({ tasks }) => {
-      const worktree = tasks.find(({ id }) => id === taskId)?.worktree ?? null;
+      const worktree = tasks.find(({ id }) => id === taskId)?.worktree;
       return worktree?.status === "ready" ? worktree.path : null;
     },
   });

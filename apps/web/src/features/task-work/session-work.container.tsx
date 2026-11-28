@@ -1,4 +1,4 @@
-import type { Session } from "@repo/sdk";
+import type { Session, Task } from "@repo/sdk";
 import { exceptionCodeOf } from "@repo/sdk/electron-client";
 import { useParams } from "@tanstack/react-router";
 
@@ -19,8 +19,6 @@ import { ConversationNotFound } from "~/features/task-work/components/conversati
 import { SessionOffBar } from "~/features/task-work/components/session-off-bar";
 import { SessionTitle } from "~/features/task-work/components/session-title";
 import {
-  hasWorktree,
-  type TaskWithWorktree,
   WorkLine,
   WorkSwitch,
 } from "~/features/task-work/components/work-switch";
@@ -80,7 +78,7 @@ export function SessionWorkContainer(slots: SessionSlots) {
   const session = task?.sessions.find(
     (candidate) => candidate.id === sessionId,
   );
-  if (task === undefined || session === undefined || !hasWorktree(task)) {
+  if (task === undefined || session === undefined) {
     return <NotFound />;
   }
   return <SessionWork task={task} session={session} {...slots} />;
@@ -91,7 +89,7 @@ function SessionWork({
   session,
   terminal,
   kept,
-}: SessionSlots & { task: TaskWithWorktree; session: Session }) {
+}: SessionSlots & { task: Task; session: Session }) {
   const taskId = task.id;
   const sessionId = session.id;
   const turnSession = useTurnSession();

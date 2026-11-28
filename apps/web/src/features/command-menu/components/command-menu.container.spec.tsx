@@ -55,9 +55,9 @@ const TASK: Task = {
     lastActiveAt: "2026-11-01T09:00:00.000Z",
     conversationMissing: false,
   })),
-  repoName: null,
+  repoName: "platform",
   branch: null,
-  worktree: null,
+  worktree: { status: "ready", path: "/repos/platform", failure: null },
   state: "on",
 };
 

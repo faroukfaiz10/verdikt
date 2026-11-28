@@ -52,12 +52,16 @@ export class StoredTaskListService implements TaskListPort {
       this.worktrees.forTasks(taskIds),
       this.sessions.forTasks(taskIds),
     ]);
-    return tasks.map((task) =>
-      this.#mapper.toResponse(task, {
-        worktree: worktrees.get(task.id) ?? null,
+    return tasks.map((task) => {
+      const worktree = worktrees.get(task.id);
+      if (worktree === undefined) {
+        throw new Error(`no worktree view was given for task ${task.id}`);
+      }
+      return this.#mapper.toResponse(task, {
+        worktree,
         sessions: sessions.get(task.id) ?? [],
-      }),
-    );
+      });
+    });
   }
 
   public async archived(): Promise<ListArchivedResponseDto> {

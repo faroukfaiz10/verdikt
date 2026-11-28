@@ -118,9 +118,9 @@ function task(state: Task["state"], sessionState: Session["state"]): Task {
     title: "Fix the login",
     pinned: false,
     sessions: [session(sessionState)],
-    repoName: null,
+    repoName: "platform",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state,
   };
 }

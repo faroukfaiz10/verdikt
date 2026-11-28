@@ -214,7 +214,7 @@ function presentTask({ row, nameMarks }: Hit<TaskRow>): MenuItem {
     icon: Folder,
     name: { text: task.title, marks: nameMarks },
     context: null,
-    end: task.repoName === null ? null : { kind: "note", text: task.repoName },
+    end: { kind: "note", text: task.repoName },
     disabled: false,
     faded: false,
     run: ({ go }) => go({ to: "/tasks/$taskId", params: { taskId: task.id } }),

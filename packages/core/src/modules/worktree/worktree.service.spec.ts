@@ -109,6 +109,7 @@ describe("WorktreeService", () => {
 
     const states = await service.forTasks(ids);
 
+    expect([...states.keys()]).toEqual(ids);
     expect([...states.values()]).toEqual([
       {
         status: "ready",

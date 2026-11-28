@@ -32,7 +32,7 @@ export interface RemoteTaskRow {
 }
 
 export interface TaskSurroundings {
-  worktree: WorktreeView | null;
+  worktree: WorktreeView;
   sessions: readonly SessionView[];
 }
 
@@ -91,16 +91,13 @@ export class TaskMapper implements PersistenceMapper<TaskAggregate, TaskTable> {
         conversationMissing: session.conversationMissing,
       })),
       repoName: task.repoName,
-      branch: task.branch ?? worktree?.branch ?? null,
+      branch: task.branch ?? worktree.branch,
       state: task.state,
-      worktree:
-        worktree === null
-          ? null
-          : {
-              status: worktree.status,
-              path: worktree.path,
-              failure: worktree.failure,
-            },
+      worktree: {
+        status: worktree.status,
+        path: worktree.path,
+        failure: worktree.failure,
+      },
     };
   }
 

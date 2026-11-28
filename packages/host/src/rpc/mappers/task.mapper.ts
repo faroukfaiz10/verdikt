@@ -61,7 +61,7 @@ import type {
   WorktreePresence,
 } from "@repo/sdk";
 
-type CoreWorktree = NonNullable<CreateTaskResponseDto["worktree"]>;
+type CoreWorktree = CreateTaskResponseDto["worktree"];
 
 type CoreSession = CreateTaskResponseDto["sessions"][number];
 
@@ -97,7 +97,7 @@ export function toTask(task: CreateTaskResponseDto): Task {
     sessions: task.sessions.map((session) => toTaskSession(session)),
     repoName: task.repoName,
     branch: task.branch,
-    worktree: task.worktree === null ? null : toWorktree(task.worktree),
+    worktree: toWorktree(task.worktree),
     state: task.state,
   };
 }

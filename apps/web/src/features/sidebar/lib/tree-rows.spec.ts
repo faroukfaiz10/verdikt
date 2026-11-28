@@ -36,9 +36,9 @@ function task(id: string, options: Partial<Task> = {}): Task {
     title: `Task ${id}`,
     pinned: false,
     sessions: [session(`${id}1`)],
-    repoName: null,
+    repoName: "platform",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state: "on",
     ...options,
   };

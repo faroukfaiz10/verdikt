@@ -90,7 +90,9 @@ const CREATING = {
 const READY_WORKTREE = { ...CREATING, status: "ready" } as const;
 
 it("reads a task off when it is off, or on with its launch stopped", () => {
-  expect(readsOff({ state: "off", worktree: null }, undefined)).toBe(true);
+  expect(readsOff({ state: "off", worktree: READY_WORKTREE }, undefined)).toBe(
+    true,
+  );
   expect(readsOff({ state: "on", worktree: READY_WORKTREE }, "stopped")).toBe(
     true,
   );

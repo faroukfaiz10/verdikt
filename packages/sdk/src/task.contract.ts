@@ -42,9 +42,9 @@ export const taskSchema = z.strictObject({
   title: z.string(),
   pinned: z.boolean(),
   sessions: z.array(sessionSchema),
-  repoName: z.string().nullable(),
+  repoName: z.string(),
   branch: z.string().nullable(),
-  worktree: worktreeSchema.nullable(),
+  worktree: worktreeSchema,
   state: taskStateSchema,
 });
 

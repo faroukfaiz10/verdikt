@@ -92,8 +92,8 @@ function useTaskFiles(state: PanelState) {
   return {
     task,
     worktreePath,
-    documents: worktree === null ? [] : listed,
-    failed: worktree !== null && documentList.isError,
+    documents: task === null ? [] : listed,
+    failed: task !== null && documentList.isError,
     readAt,
   };
 }

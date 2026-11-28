@@ -17,7 +17,7 @@ export function TeardownQuestionContainer() {
   const task = taskList.data?.tasks.find(
     (candidate) => candidate.id === taskId,
   );
-  if (task?.state !== "off" || task.worktree?.status !== "ready") {
+  if (task?.state !== "off" || task.worktree.status !== "ready") {
     return null;
   }
   return <TeardownQuestion taskId={task.id} />;

@@ -67,9 +67,9 @@ function task(index: number, sessions: Session[]): Task {
     title: `Task ${String(index)}`,
     pinned: false,
     sessions,
-    repoName: null,
+    repoName: "platform",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state: "on",
   };
 }

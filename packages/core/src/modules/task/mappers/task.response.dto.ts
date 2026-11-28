@@ -29,8 +29,8 @@ export interface TaskResponseDto {
   title: string;
   pinned: boolean;
   sessions: TaskSessionResponseDto[];
-  repoName: string | null;
+  repoName: string;
   branch: string | null;
-  worktree: TaskWorktreeResponseDto | null;
+  worktree: TaskWorktreeResponseDto;
   state: TaskState;
 }

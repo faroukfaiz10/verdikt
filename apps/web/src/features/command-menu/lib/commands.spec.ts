@@ -34,7 +34,7 @@ const ARCHIVED: ArchivedList = {
   tasks: Array.from({ length: 5 }, (_unused, index) => ({
     id: `a${index}`,
     title: `Rate card export ${index}`,
-    repoName: null,
+    repoName: "platform",
     sessionCount: 0,
     documentCount: null,
     archivedAt: `2026-11-0${index + 1}T12:00:00.000Z`,
@@ -72,9 +72,9 @@ function task([id, title]: [string, string], sessions: Session[] = []): Task {
     title,
     pinned: false,
     sessions,
-    repoName: id === "t1" ? "platform" : null,
+    repoName: id === "t1" ? "platform" : "billing",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state: "on",
   };
 }
@@ -313,7 +313,7 @@ it("ends a row with its shortcut, its repository, its status or Off", () => {
       session: { id: "s3", status: "unread", markedUnread: false },
     },
   ]);
-  expect(ends("double")).toEqual([null]);
+  expect(ends("double")).toEqual([{ kind: "note", text: "billing" }]);
 });
 
 it("indexes a task list ahead when the page is idle, so the first keystroke only compares", () => {

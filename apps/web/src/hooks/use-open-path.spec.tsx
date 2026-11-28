@@ -85,7 +85,7 @@ beforeEach(() => {
   });
 });
 
-it("gives the root of the task's worktree, and none before the task list is read or while the task has no worktree", async () => {
+it("gives the root of the task's worktree, and none before the task list is read or while the worktree is being made", async () => {
   const result = openPathOfTask();
   expect(result.current.root).toBeNull();
 
@@ -100,7 +100,10 @@ it("gives the root of the task's worktree, and none before the task list is read
   });
 
   act(() => {
-    queryClient.setQueryData(taskListQuery().queryKey, listWith(null));
+    queryClient.setQueryData(
+      taskListQuery().queryKey,
+      listWith({ status: "creating", path: null, failure: null }),
+    );
   });
   await waitFor(() => {
     expect(result.current.root).toBeNull();

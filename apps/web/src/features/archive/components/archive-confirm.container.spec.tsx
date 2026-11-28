@@ -224,7 +224,7 @@ it("asks the host nothing and counts no files when the task has no ready worktre
   ask({
     ...TASK,
     id: "0190a4c0-0000-7000-8000-000000000002",
-    worktree: null,
+    worktree: { status: "failed", path: null, failure: "unknown" },
   });
 
   const dialog = await screen.findByRole("dialog");

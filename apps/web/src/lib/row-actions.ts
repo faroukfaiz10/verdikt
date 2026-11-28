@@ -191,7 +191,7 @@ function markUnreadAction(target: RowTarget, context: RowContext): RowAction {
 }
 
 export function canArchive(task: Task): boolean {
-  return task.worktree?.status !== "creating";
+  return task.worktree.status !== "creating";
 }
 
 function archiveLabel(target: RowTarget, context: RowContext): string | null {

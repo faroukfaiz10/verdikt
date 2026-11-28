@@ -24,12 +24,8 @@ const LAUNCH: ScriptName = "launch";
 
 const TEARDOWN: ScriptName = "teardown";
 
-export type TaskWithWorktree = Task & {
-  worktree: NonNullable<Task["worktree"]>;
-};
-
 type WorkSwitchProps = {
-  task: TaskWithWorktree;
+  task: Task;
   off: React.ReactNode;
   ready: React.ReactNode;
   session?: SessionWork | undefined;
@@ -39,10 +35,6 @@ type SessionWork = {
   waking: React.ReactNode;
   newConversation: React.ReactNode;
 };
-
-export function hasWorktree(task: Task): task is TaskWithWorktree {
-  return task.worktree !== null;
-}
 
 export function WorkSwitch({ task, off, ready, session }: WorkSwitchProps) {
   const restoreRun = useRestoreRun(task.id);

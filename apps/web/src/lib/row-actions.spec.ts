@@ -75,9 +75,9 @@ function task(change: Partial<Task> = {}): Task {
     title: "Fix the login",
     pinned: false,
     sessions: [session()],
-    repoName: null,
+    repoName: "platform",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state: "on",
     ...change,
   };
@@ -502,9 +502,8 @@ describe("in the command menu", () => {
 });
 
 describe("Archive", () => {
-  it("is offered last on a task whose worktree is ready, failed or missing", () => {
+  it("is offered last on a task whose worktree is ready or failed", () => {
     for (const worktree of [
-      null,
       { status: "ready" as const, path: "/w", failure: null },
       { status: "failed" as const, path: null, failure: "unknown" as const },
     ]) {
@@ -531,7 +530,7 @@ describe("Archive", () => {
 
   it("is offered last on a session row as Archive session, even while the task's worktree is being created", () => {
     for (const worktree of [
-      null,
+      { status: "ready" as const, path: "/w", failure: null },
       { status: "creating" as const, path: null, failure: null },
     ]) {
       expect(

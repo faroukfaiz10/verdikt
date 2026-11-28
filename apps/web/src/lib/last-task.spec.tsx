@@ -36,9 +36,9 @@ function task(id: string, pinned = false) {
     title: id,
     pinned,
     sessions: [] as { id: string }[],
-    repoName: null,
+    repoName: "platform",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state: "on",
   };
 }

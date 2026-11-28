@@ -61,7 +61,7 @@ export function readsOff(
   if (task.state === "off") {
     return true;
   }
-  return task.worktree?.status !== "creating" && running === "stopped";
+  return task.worktree.status !== "creating" && running === "stopped";
 }
 
 export function readsPaused(

@@ -26,7 +26,7 @@ export function ArchiveConfirmContainer() {
 function ArchiveQuestion({ task }: { task: Task }) {
   const { close } = useArchiveRequestActions();
   const archive = useArchive();
-  const ready = task.worktree?.status === "ready";
+  const ready = task.worktree.status === "ready";
   const documents = useDocumentList(task.id, ready).data;
   const uncommitted = useUncommitted(task.id, ready);
   return (

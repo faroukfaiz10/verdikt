@@ -65,11 +65,11 @@ export function TaskViewContainer({ question }: { question: React.ReactNode }) {
     taskList.data?.tasks.find((candidate) => candidate.id === taskId) ?? null;
   const documentList = useDocumentList(
     taskId,
-    task?.worktree?.status === "ready",
+    task?.worktree.status === "ready",
   );
   const presence = useWorktreePresence(
     taskId,
-    task?.worktree?.status === "ready",
+    task?.worktree.status === "ready",
   ).data;
   const openComments = useOpenCommentCounts(taskId);
   const renameTask = useRenameTask();
@@ -153,7 +153,7 @@ export function TaskViewContainer({ question }: { question: React.ReactNode }) {
             }}
           />
           <TaskMeta repoName={task.repoName} branch={task.branch}>
-            {task.worktree?.status === "ready" && (
+            {task.worktree.status === "ready" && (
               <WorktreeState
                 task={task}
                 presence={presence}
@@ -178,15 +178,13 @@ export function TaskViewContainer({ question }: { question: React.ReactNode }) {
               />
             )}
           </TaskMeta>
-          {task.worktree === null || task.worktree.status === "ready" ? (
+          {task.worktree.status === "ready" ? (
             <TaskViewColumns
               main={
                 <DocumentList
                   layoutFrom="/tasks/$taskId/"
-                  documents={
-                    task.worktree === null ? [] : (documentList.data ?? null)
-                  }
-                  failed={task.worktree !== null && documentList.isError}
+                  documents={documentList.data ?? null}
+                  failed={documentList.isError}
                   view={view}
                   scrollParent={scroll}
                   taskTitle={task.title}

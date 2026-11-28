@@ -29,6 +29,7 @@ vi.mock("~/lib/host", async () => {
 
 const CREATING = { status: "creating", path: null, failure: null } as const;
 const READY = { status: "ready", path: "/w", failure: null } as const;
+const FAILED = { status: "failed", path: null, failure: "unknown" } as const;
 
 function task(id: string, worktree: Task["worktree"]): Task {
   return {
@@ -63,7 +64,7 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 it("reads the tasks once, and sets no timer while no worktree is being made", async () => {
-  host.list.mockResolvedValue({ tasks: [task("a", READY), task("b", null)] });
+  host.list.mockResolvedValue({ tasks: [task("a", READY), task("b", FAILED)] });
   const { result } = renderHook(() => useTaskList(), { wrapper });
 
   await vi.waitFor(() => {

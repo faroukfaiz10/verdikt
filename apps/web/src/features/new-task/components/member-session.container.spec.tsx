@@ -147,7 +147,7 @@ const MINE: Task = {
   sessions: [],
   repoName: "widget",
   branch: null,
-  worktree: null,
+  worktree: { status: "ready", path: "/repos/platform", failure: null },
   state: "on",
 };
 const UUID_V7 =

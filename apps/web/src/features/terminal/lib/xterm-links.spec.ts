@@ -313,7 +313,7 @@ it("links a path of the worktree, shows it as written, and opens it on a click w
   ]);
 });
 
-it("links no path while the task has no worktree", async () => {
+it("links no path while the worktree has no path yet", async () => {
   const { term, paths } = linked("darwin", { root: null });
   await written(term, "src/a.ts\r\n");
 

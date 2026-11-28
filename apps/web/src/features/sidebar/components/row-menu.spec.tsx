@@ -41,9 +41,9 @@ const TASK: Task = {
   title: "Fix the login",
   pinned: false,
   sessions: [SESSION],
-  repoName: null,
+  repoName: "platform",
   branch: null,
-  worktree: null,
+  worktree: { status: "ready", path: "/repos/platform", failure: null },
   state: "on",
 };
 

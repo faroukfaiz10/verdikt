@@ -324,7 +324,10 @@ function renameSpies(): Renaming & {
 }
 
 it("opens a focused title field in place of its link while it is renamed, and does not drag", async () => {
-  renderRow(null, { renaming: renameSpies() });
+  renderRow(
+    { status: "ready", path: "/w", failure: null },
+    { renaming: renameSpies() },
+  );
 
   const field = await screen.findByRole("textbox", { name: "Task title" });
   expect(field).toHaveValue("Fix the login");
@@ -335,7 +338,7 @@ it("opens a focused title field in place of its link while it is renamed, and do
 
 it("renames the task on Enter", async () => {
   const renaming = renameSpies();
-  renderRow(null, { renaming });
+  renderRow({ status: "ready", path: "/w", failure: null }, { renaming });
   const field = await screen.findByRole("textbox", { name: "Task title" });
 
   fireEvent.change(field, { target: { value: "Fix the signup" } });
@@ -347,7 +350,7 @@ it("renames the task on Enter", async () => {
 
 it("keeps the old title on Escape", async () => {
   const renaming = renameSpies();
-  renderRow(null, { renaming });
+  renderRow({ status: "ready", path: "/w", failure: null }, { renaming });
   const field = await screen.findByRole("textbox", { name: "Task title" });
 
   fireEvent.change(field, { target: { value: "Fix the signup" } });

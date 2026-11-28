@@ -75,9 +75,9 @@ function task(id: string, pinned: boolean): Task {
     title: `Task ${id.slice(-1)}`,
     pinned,
     sessions: [],
-    repoName: null,
+    repoName: "platform",
     branch: null,
-    worktree: null,
+    worktree: { status: "ready", path: "/repos/platform", failure: null },
     state: "on",
   };
 }

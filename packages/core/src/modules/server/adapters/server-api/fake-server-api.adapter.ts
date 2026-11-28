@@ -101,7 +101,7 @@ export class FakeServerApiAdapter implements ServerApiPort {
   ): Promise<ServerAnswer<{ token: string }, SignInRefusal>> {
     const script = await this.script();
     if ("failure" in script) {
-      return script;
+      return script === BUSY ? { ...BUSY, retryAfterMs: null } : script;
     }
     const account =
       this.accountsOf(script).find(

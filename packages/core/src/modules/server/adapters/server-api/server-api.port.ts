@@ -11,7 +11,13 @@ export type CommonRefusal = "busy";
 export type ServerAnswer<Value, Refusal extends string = never> =
   | { ok: true; value: Value }
   | { ok: false; failure: "unreachable" | "unauthorized" }
-  | { ok: false; failure: "refused"; reason: Refusal | CommonRefusal };
+  | { ok: false; failure: "refused"; reason: Refusal }
+  | {
+      ok: false;
+      failure: "refused";
+      reason: CommonRefusal;
+      retryAfterMs: number | null;
+    };
 
 export type SignInRefusal = "credentials";
 

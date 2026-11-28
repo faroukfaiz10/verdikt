@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { EventsHandler, type IEventHandler } from "@nestjs/cqrs";
 import { CoalescedRun } from "@repo/core/libs/async/coalesced-run";
+import { RetryOnce } from "@repo/core/libs/async/retry-once";
 import { uuidV7 } from "@repo/core/libs/ids/uuid-v7";
 import type { SyncOutbox, SyncRow } from "@repo/core/libs/sync/sync-outbox";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
@@ -44,6 +45,8 @@ import type {
   Carried,
   PushInput,
   Pushed,
+  UploadedPage,
+  UploadPageInput,
 } from "@repo/core/modules/sync/services/sync-engine/sync-engine.types";
 import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outboxes/sync-outboxes.service";
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
@@ -60,16 +63,6 @@ type SyncTrigger =
   | CommentThreadSavedEvent
   | DocumentSavedEvent;
 
-interface UploadPageInput {
-  outbox: SyncOutbox;
-  rows: readonly SyncRow[];
-}
-
-interface UploadedPage {
-  passed: readonly SyncRow[];
-  counted: number;
-}
-
 function refusedIds(rows: readonly SyncRow[], pushed: Pushed | null): string[] {
   return rows
     .filter((_row, index) => pushed?.outcomes[index] === "refused")
@@ -82,6 +75,8 @@ function sentIn(phase: SyncUploadPhase, counted: number): SyncUploadTotals {
     documents: phase === "markdown" || phase === "html" ? counted : 0,
   };
 }
+
+const BUSY_RETRY = { unsaidMs: 5_000, ceilingMs: 120_000 };
 
 function nextPhase(phase: SyncUploadPhase): SyncUploadPhase | null {
   return SYNC_UPLOAD_PHASES[SYNC_UPLOAD_PHASES.indexOf(phase) + 1] ?? null;
@@ -109,6 +104,9 @@ export class SyncEngineService
   private readonly runs = new CoalescedRun(() => this.runAndShow());
   private latest: Promise<void> = Promise.resolve();
   private closed = false;
+  private readonly busy = new RetryOnce(() => {
+    void this.wake();
+  }, BUSY_RETRY);
 
   public constructor(
     private readonly sync: SyncSessionService,
@@ -132,6 +130,7 @@ export class SyncEngineService
 
   public async beforeApplicationShutdown(): Promise<void> {
     this.closed = true;
+    this.busy.stop();
     this.pokes.close();
     await this.latest;
   }
@@ -141,6 +140,7 @@ export class SyncEngineService
   }
 
   public wake(): Promise<void> {
+    this.busy.triggered();
     if (this.closed) {
       return Promise.resolve();
     }
@@ -209,6 +209,7 @@ export class SyncEngineService
       announced: (reached) => {
         this.pokes.announced(reached);
       },
+      busy: this.busy.refused.bind(this.busy),
     });
     if (pulled) {
       this.pokes.pulled();
@@ -399,6 +400,9 @@ export class SyncEngineService
       organisation.realign(answer.lastMutationId);
       await this.organisations.save(organisation);
       return this.push(organisation, { name, rows, realign: false });
+    }
+    if (answer.failure === "busy") {
+      this.busy.refused(answer.retryAfterMs);
     }
     this.logger.info("the sync engine waits for the next trigger", {
       failure: answer.failure,

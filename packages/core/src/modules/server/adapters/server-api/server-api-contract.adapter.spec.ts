@@ -612,10 +612,20 @@ describe.each(SERVER_API_IMPLEMENTATIONS)(
       const api = (await at(file))();
       const session = { origin: ORIGIN, token: await signedIn(api) };
       await script({ answers: "busy" });
-      const busy = { ok: false, failure: "refused", reason: "busy" };
+      const busy = {
+        ok: false,
+        failure: "refused",
+        reason: "busy",
+        retryAfterMs: 2_000,
+      };
 
       await expect(api.compatibility(ORIGIN)).resolves.toEqual(busy);
-      await expect(api.signIn(ORIGIN, SIGN_IN)).resolves.toEqual(busy);
+      await expect(api.signIn(ORIGIN, SIGN_IN)).resolves.toEqual({
+        ok: false,
+        failure: "refused",
+        reason: "busy",
+        retryAfterMs: null,
+      });
       await expect(api.me(session)).resolves.toEqual(busy);
       await expect(api.listDevices(session)).resolves.toEqual(busy);
       await expect(api.signOutDevice(session, "mac-mini")).resolves.toEqual(
@@ -859,7 +869,15 @@ describe.each(SERVER_API_IMPLEMENTATIONS)(
       });
 
       it.each([
-        ["busy", { ok: false, failure: "refused", reason: "busy" }],
+        [
+          "busy",
+          {
+            ok: false,
+            failure: "refused",
+            reason: "busy",
+            retryAfterMs: 2_000,
+          },
+        ],
         ["unreachable", { ok: false, failure: "unreachable" }],
       ] as const)("says %s while the server is", async (answers, failure) => {
         await script();

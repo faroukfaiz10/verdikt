@@ -45,6 +45,9 @@ export class ServerAnswerDomainService {
     if (answer.ok) {
       return answer.value;
     }
+    if (answer.failure === "refused" && "retryAfterMs" in answer) {
+      throw this.tooManyAttempts(answer.retryAfterMs);
+    }
     if (answer.failure === "refused") {
       return this.refused(answer.reason, refusals);
     }
@@ -74,9 +77,12 @@ export class ServerAnswerDomainService {
       : new ServerSignInRefusedException("The server refused the sign-in");
   }
 
-  public tooManyAttempts(): ServerTooManyAttemptsException {
+  public tooManyAttempts(
+    retryAfterMs: number | null = null,
+  ): ServerTooManyAttemptsException {
     return new ServerTooManyAttemptsException(
       "The server refused too many attempts",
+      retryAfterMs,
     );
   }
 

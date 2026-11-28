@@ -257,10 +257,10 @@ describe("HttpServerApiAdapter on the wire", () => {
         deviceName: "Mac",
         appVersion: "0.1.0",
       }),
-    ).resolves.toEqual({ ok: false, failure: "refused", reason });
+    ).resolves.toMatchObject({ ok: false, failure: "refused", reason });
   });
 
-  it("refuses any call as busy when the server limits its rate", async () => {
+  it("refuses any call as busy when the server limits its rate, and says how long it asked to wait", async () => {
     answer = json(429, {
       defined: true,
       code: "SERVER.RATE_LIMITED",
@@ -273,11 +273,13 @@ describe("HttpServerApiAdapter on the wire", () => {
       ok: false,
       failure: "refused",
       reason: "busy",
+      retryAfterMs: 2_000,
     });
     await expect(api.compatibility(origin)).resolves.toEqual({
       ok: false,
       failure: "refused",
       reason: "busy",
+      retryAfterMs: 2_000,
     });
     expect(warnings.lines).toEqual([]);
   });
@@ -328,7 +330,12 @@ describe("HttpServerApiAdapter on the wire", () => {
       when: "the server is busy",
       status: 429,
       code: "SERVER.RATE_LIMITED",
-      expected: { ok: false, failure: "refused", reason: "busy" },
+      expected: {
+        ok: false,
+        failure: "refused",
+        reason: "busy",
+        retryAfterMs: null,
+      },
     },
   ])(
     "signs its own device out only as far as the server says when $when",

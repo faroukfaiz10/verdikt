@@ -68,6 +68,12 @@ const OUT_OF_ORDER = "SYNC.MUTATION_OUT_OF_ORDER";
 
 const outOfOrderSchema = z.object({ lastMutationId: z.number().int() });
 
+const retryLaterSchema = z.object({
+  retryAfterSeconds: z.number().int().min(0),
+});
+
+const MS_PER_SECOND = 1_000;
+
 const UNAUTHORIZED_STATUS = 401;
 
 const SERVER_ERROR_STATUS = 500;
@@ -208,9 +214,7 @@ export class HttpServerApiAdapter implements ServerApiPort {
     if (signedOut.ok || signedOut.failure !== "refused") {
       return signedOut;
     }
-    return signedOut.reason === "device-gone"
-      ? { ok: true, value: null }
-      : { ok: false, failure: "refused", reason: signedOut.reason };
+    return "retryAfterMs" in signedOut ? signedOut : { ok: true, value: null };
   }
 
   public async inspectAccessLink(
@@ -455,13 +459,22 @@ export class HttpServerApiAdapter implements ServerApiPort {
       }
       return UNREACHABLE;
     }
-    const { status, code } = outcome;
+    const { status, code, data } = outcome;
     const refusal =
-      [...refusals, BUSY].find(
-        ({ when }) => when === code || when === status,
-      ) ?? null;
+      refusals.find(({ when }) => when === code || when === status) ?? null;
     if (refusal !== null) {
       return { ok: false, failure: "refused", reason: refusal.reason };
+    }
+    if (status === BUSY.when) {
+      const retryLater = retryLaterSchema.safeParse(data);
+      return {
+        ok: false,
+        failure: "refused",
+        reason: BUSY.reason,
+        retryAfterMs: retryLater.success
+          ? retryLater.data.retryAfterSeconds * MS_PER_SECOND
+          : null,
+      };
     }
     if (status === UNAUTHORIZED_STATUS) {
       return UNAUTHORIZED;

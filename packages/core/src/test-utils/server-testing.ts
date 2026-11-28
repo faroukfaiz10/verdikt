@@ -76,7 +76,12 @@ export type HeldAnswer = ServerAnswer<HeldAnswers[HeldMethod]>;
 
 export type BusyMethod = HeldMethod | "signIn";
 
-const BUSY = { ok: false, failure: "refused", reason: "busy" } as const;
+const BUSY = {
+  ok: false,
+  failure: "refused",
+  reason: "busy",
+  retryAfterMs: null,
+} as const;
 
 export class RecordingServer extends FakeServerApiAdapter {
   public readonly calls: string[] = [];

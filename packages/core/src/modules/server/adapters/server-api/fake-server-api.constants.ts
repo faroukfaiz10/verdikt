@@ -12,7 +12,7 @@ export function refused<const Reason extends string>(
   return { ok: false, failure: "refused", reason } as const;
 }
 
-export const BUSY = refused("busy");
+export const BUSY = { ...refused("busy"), retryAfterMs: 2_000 } as const;
 
 export type Unanswered = typeof UNREACHABLE | typeof BUSY;
 

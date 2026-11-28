@@ -327,7 +327,7 @@ export class ServerService {
     const answer = await send(keyOf(turn.session));
     if (!answer.ok && answer.failure === "refused") {
       this.setLink(turn, "reachable");
-      return this.answers.refused(answer.reason, refusals);
+      return this.answers.answered(answer, refusals);
     }
     const answered = await this.settle(turn, answer);
     if (answered === null) {

@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { RetryOnce } from "@repo/core/libs/async/retry-once";
 import {
   PreferenceService,
   type WriteIdentity,
@@ -553,6 +554,23 @@ describe("SyncEngineService", () => {
         );
       },
     );
+
+    it("asks for one retry after the wait a busy server gave, and none for another failure", async () => {
+      const refused = vi.spyOn(RetryOnce.prototype, "refused");
+      await bed.createTask({ index: 1, title: "Fix the login" });
+      await connect();
+
+      pusher = () => Promise.reject(new ServerUnreachableException("down"));
+      await bed.turnTask({ index: 1, state: "off" });
+      await engine.wake();
+      expect(refused).not.toHaveBeenCalled();
+
+      pusher = () =>
+        Promise.reject(new ServerTooManyAttemptsException("slow", 3_000));
+      await engine.wake();
+      expect(refused).toHaveBeenCalledWith(3_000);
+      refused.mockRestore();
+    });
 
     it("drops a write the server refuses, says why in the log, and goes on", async () => {
       await bed.createTask({ index: 1, title: "Fix the login" });

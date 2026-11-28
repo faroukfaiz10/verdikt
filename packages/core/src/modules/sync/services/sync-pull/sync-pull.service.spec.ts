@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CommandBus } from "@nestjs/cqrs";
+import { RetryOnce } from "@repo/core/libs/async/retry-once";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import { CommentService } from "@repo/core/modules/comment/comment.service";
 import { CoreSecretStoreModule } from "@repo/core/modules/secret-store/secret-store.module";
@@ -14,6 +15,7 @@ import type {
   PushBatch,
   SyncChange,
 } from "@repo/core/modules/server/adapters/server-api/server-api.port";
+import { ServerTooManyAttemptsException } from "@repo/core/modules/server/domain/server/server.exceptions";
 import { CoreServerModule } from "@repo/core/modules/server/server.module";
 import { ServerService } from "@repo/core/modules/server/server.service";
 import { WakeSyncCommand } from "@repo/core/modules/sync/commands/wake-sync/wake-sync.command";
@@ -674,6 +676,21 @@ describe("SyncPullService, run by the sync engine", () => {
     expect([check.mock.calls.length, before, sockets.length]).toEqual([
       1, 2, 3,
     ]);
+  });
+
+  it("asks for one retry after the wait a busy server gave to its pull", async () => {
+    await connectWithTask();
+    await engine.wake();
+    const refused = vi.spyOn(RetryOnce.prototype, "refused");
+    vi.mocked(server.pullChanges).mockRejectedValueOnce(
+      new ServerTooManyAttemptsException("slow", 2_000),
+    );
+
+    sockets.at(-1)?.poke((await cursor()) + 1);
+    await vi.waitFor(() => {
+      expect(refused).toHaveBeenCalledWith(2_000);
+    });
+    refused.mockRestore();
   });
 
   it("closes its poke socket once the app is solo again", async () => {

@@ -31,6 +31,13 @@ export class ServerKeychainUnavailableException extends ExceptionBase {
 
 export class ServerTooManyAttemptsException extends ExceptionBase {
   public readonly code = EXCEPTION_CODES.SERVER_TOO_MANY_ATTEMPTS;
+
+  public readonly retryAfterMs: number | null;
+
+  public constructor(message: string, retryAfterMs: number | null = null) {
+    super(message);
+    this.retryAfterMs = retryAfterMs;
+  }
 }
 
 export class ServerAccessLinkSpentException extends ExceptionBase {

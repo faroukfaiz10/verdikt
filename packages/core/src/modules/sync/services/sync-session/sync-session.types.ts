@@ -49,7 +49,8 @@ export type SyncPushed = {
 
 export type SyncAnswer<Value> =
   | { ok: true; value: Value }
-  | { ok: false; failure: "unreachable" | "busy" | "unauthorized" | "detached" }
+  | { ok: false; failure: "unreachable" | "unauthorized" | "detached" }
+  | { ok: false; failure: "busy"; retryAfterMs: number | null }
   | { ok: false; failure: "out-of-order"; lastMutationId: number };
 
 export type SyncFailure = Exclude<SyncAnswer<never>, { ok: true }>;

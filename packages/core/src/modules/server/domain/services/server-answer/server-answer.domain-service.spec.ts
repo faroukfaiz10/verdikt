@@ -39,6 +39,15 @@ describe("ServerAnswerDomainService", () => {
     ).toThrow(ServerTooManyAttemptsException);
   });
 
+  it("keeps how long a busy server asked to wait", () => {
+    expect(() =>
+      answers.answered<null, never>(
+        { ok: false, failure: "refused", reason: "busy", retryAfterMs: 2_000 },
+        {},
+      ),
+    ).toThrow(expect.objectContaining({ retryAfterMs: 2_000 }));
+  });
+
   it("says a silent server is unreachable", () => {
     expect(() =>
       answers.answered({ ok: false, failure: "unreachable" }, {}),
@@ -50,7 +59,12 @@ describe("ServerAnswerDomainService", () => {
       answers.signInFailure({ ok: false, failure: "unreachable" }),
     ).toBeInstanceOf(ServerUnreachableException);
     expect(
-      answers.signInFailure({ ok: false, failure: "refused", reason: "busy" }),
+      answers.signInFailure({
+        ok: false,
+        failure: "refused",
+        reason: "busy",
+        retryAfterMs: null,
+      }),
     ).toBeInstanceOf(ServerTooManyAttemptsException);
     expect(
       answers.signInFailure({

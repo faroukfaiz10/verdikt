@@ -1,4 +1,4 @@
-import type { SyncRow } from "@repo/core/libs/sync/sync-outbox";
+import type { SyncOutbox, SyncRow } from "@repo/core/libs/sync/sync-outbox";
 import type {
   PushedMutation,
   SyncMutationName,
@@ -20,4 +20,14 @@ export interface Pushed {
   outcomes: readonly PushedMutation["outcome"][];
   applied: boolean;
   reached: number;
+}
+
+export interface UploadPageInput {
+  outbox: SyncOutbox;
+  rows: readonly SyncRow[];
+}
+
+export interface UploadedPage {
+  passed: readonly SyncRow[];
+  counted: number;
 }

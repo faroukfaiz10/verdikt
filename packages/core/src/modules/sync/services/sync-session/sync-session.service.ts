@@ -61,7 +61,7 @@ export interface SyncLogging {
 
 function failureOf(error: unknown): SyncFailure {
   if (error instanceof ServerTooManyAttemptsException) {
-    return { ok: false, failure: "busy" };
+    return { ok: false, failure: "busy", retryAfterMs: error.retryAfterMs };
   }
   if (error instanceof ServerSessionEndedException) {
     return { ok: false, failure: "unauthorized" };

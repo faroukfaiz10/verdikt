@@ -312,7 +312,6 @@ describe.each([
 
   it.each([
     ["unreachable", new ServerUnreachableException("down")],
-    ["busy", new ServerTooManyAttemptsException("slow down")],
     ["unauthorized", new ServerSessionEndedException("ended")],
     ["unreachable", new ServerAppTooOldException("too old")],
   ])("says %s when the server call fails so", async (failure, error) => {
@@ -320,6 +319,20 @@ describe.each([
       create({ ...CONNECTED, push: () => Promise.reject(error) }).push(PUSH),
     ).resolves.toEqual({ ok: false, failure });
   });
+
+  it.each([
+    { said: 3_000, retryAfterMs: 3_000 },
+    { said: null, retryAfterMs: null },
+  ])(
+    "says busy, with the wait the server asked for ($said), when it refuses too many attempts",
+    async ({ said, retryAfterMs }) => {
+      const error = new ServerTooManyAttemptsException("slow down", said);
+
+      await expect(
+        create({ ...CONNECTED, push: () => Promise.reject(error) }).push(PUSH),
+      ).resolves.toEqual({ ok: false, failure: "busy", retryAfterMs });
+    },
+  );
 
   it.each([
     {
@@ -452,7 +465,7 @@ describe.each([
 
     await expect(
       sync.putDocument({ identity: MEMBER, upload: UPLOADED }),
-    ).resolves.toEqual({ ok: false, failure: "busy" });
+    ).resolves.toEqual({ ok: false, failure: "busy", retryAfterMs: null });
     await expect(
       sync.readDocument({ identity: MEMBER, id: SERVER_DOCUMENT.id }),
     ).resolves.toEqual({ ok: false, failure: "unreachable" });

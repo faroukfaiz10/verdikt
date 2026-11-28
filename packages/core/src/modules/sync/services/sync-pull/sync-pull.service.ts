@@ -32,6 +32,7 @@ export interface SyncPullRun {
   organisation: SyncOrganisationAggregate;
   open: () => boolean;
   announced: (reached: number) => void;
+  busy: (retryAfterMs: number | null) => void;
 }
 
 @Injectable()
@@ -57,6 +58,7 @@ export class SyncPullService {
     organisation,
     open,
     announced,
+    busy,
   }: SyncPullRun): Promise<boolean> {
     const identity = { orgId: organisation.orgId, owner: organisation.owner };
     let replay = false;
@@ -70,6 +72,9 @@ export class SyncPullService {
         this.logger.info("the sync engine waits for the next trigger", {
           failure: answer.failure,
         });
+        if (answer.failure === "busy") {
+          busy(answer.retryAfterMs);
+        }
         return false;
       }
       announced(answer.value.reached);

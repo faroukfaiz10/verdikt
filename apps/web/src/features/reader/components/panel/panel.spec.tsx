@@ -525,15 +525,19 @@ describe("the tabs", () => {
     expect(parses.texts.filter((text) => text === notes)).toHaveLength(1);
   });
 
-  it("shows a tab whose hidden reader was drawn before its parse came back with its document in the very frame it is selected", async () => {
+  it("shows a tab whose reader was hidden before its parse came back with its document in the very frame it is selected", async () => {
     const notes = notesOnlyThisTest("# Notes\n\nRead before it was parsed.\n");
     const parses = watchParses(notes);
-    openPanel(search({ tabs: [PLAN_PATH, NOTES_PATH], doc: PLAN_PATH }));
-    await screen.findByRole("heading", { level: 1, name: "The plan" });
-    await screen.findByRole("heading", { name: "notes.md", hidden: true });
+    openPanel(search({ tabs: [PLAN_PATH, NOTES_PATH], doc: NOTES_PATH }));
+    await screen.findByRole("heading", { name: "notes.md" });
     await vi.waitFor(() => {
       expect(parses.texts).toContain(notes);
     });
+    fireEvent.click(screen.getByRole("tab", { name: "plan.md" }));
+    await screen.findByRole("heading", { level: 1, name: "The plan" });
+    expect(
+      screen.getByRole("heading", { name: "notes.md", hidden: true }),
+    ).not.toBeVisible();
     parses.release();
     await vi.waitFor(() => {
       expect(parses.answered).toContain(notes);

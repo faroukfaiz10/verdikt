@@ -527,6 +527,7 @@
     "verdikt-data/no-direct-query-hooks": "error",
     "verdikt-terminal/xterm-escape-hatches-stay-in-the-factory": "error",
     "verdikt-react/no-manual-memoization": "error",
+    "verdikt-react/no-react-lazy": "error",
     "verdikt-react/no-leaked-conditional-rendering": "error",
     "verdikt-react/no-form-watch": "error",
     "verdikt-zustand/no-zustand-whole-store-select": "error",

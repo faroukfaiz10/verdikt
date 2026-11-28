@@ -257,6 +257,13 @@ function reactHabits(slice: string): Sample[] {
       silent: [],
     },
     {
+      guards: "a part of the page loads through React.lazy",
+      path: `${slice}/components/lint-fixture-lazy.tsx`,
+      source: `import { lazy } from "react";\n\nexport const LintFixtureRowMenu = lazy(() => import("~/components/loading-indicator").then((module) => ({ default: module.LoadingIndicator })));\n`,
+      fires: ["verdikt-react/no-react-lazy"],
+      silent: [],
+    },
+    {
       guards: "a component renders a form value read through watch",
       path: `${slice}/components/lint-fixture-form-watch.tsx`,
       source: `export function LintFixtureTaskTitlePreview({ form }: { form: { watch: (field: string) => string } }) {\n  return <span>{form.watch("title")}</span>;\n}\n`,

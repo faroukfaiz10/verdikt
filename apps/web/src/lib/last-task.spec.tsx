@@ -202,7 +202,7 @@ it("lands from the task list already read, without waiting for the host to answe
   rememberLastPlace({ taskId: SECOND, sessionId: null });
 
   await expect(openApp(queryClient)).resolves.toBe(`/tasks/${SECOND}`);
-  expect(host.list).toHaveBeenCalledTimes(2);
+  expect(host.list).toHaveBeenCalledTimes(1);
 });
 
 it("waits for the host when the task list already read is out of date, so it never lands on a task archived since", async () => {

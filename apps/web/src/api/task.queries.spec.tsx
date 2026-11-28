@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useCreateTask } from "~/api/task.mutations";
 import { useTaskList, useTaskListRereadWhile } from "~/api/task.queries";
 import { taskListQuery } from "~/lib/host-queries";
+import { Route as AppRoute } from "~/routes/_app";
 
 const host = vi.hoisted(() => ({
   list: vi.fn<() => Promise<unknown>>(),
@@ -16,6 +17,9 @@ const host = vi.hoisted(() => ({
 vi.mock("~/lib/host", async () => {
   const { createTanstackQueryUtils } = await import("@orpc/tanstack-query");
   const client = {
+    claudeCode: { models: () => new Promise(() => undefined) },
+    preference: { get: () => new Promise(() => undefined) },
+    repo: { list: () => new Promise(() => undefined) },
     task: {
       list: () => host.list(),
       create: (input: unknown) => host.create(input),
@@ -53,6 +57,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+type Loader = (args: { context: { queryClient: QueryClient } }) => unknown;
+
+const loadApp = AppRoute.options.loader as unknown as Loader;
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({
@@ -204,5 +212,30 @@ it("still reads the tasks again when they are marked out of date", async () => {
     queryClient.invalidateQueries({ queryKey: taskListQuery().queryKey }),
   );
 
+  expect(host.list).toHaveBeenCalledTimes(2);
+});
+
+it("reads the tasks on the way into the app only while they are not read yet or marked out of date", async () => {
+  host.list.mockResolvedValue({ tasks: [task("a", READY)] });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  loadApp({ context: { queryClient } });
+  await vi.waitFor(() => {
+    expect(queryClient.getQueryData(taskListQuery().queryKey)).toBeDefined();
+  });
+  loadApp({ context: { queryClient } });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  loadApp({ context: { queryClient } });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(host.list).toHaveBeenCalledOnce();
+
+  await queryClient.invalidateQueries({
+    queryKey: taskListQuery().queryKey,
+    refetchType: "none",
+  });
+  loadApp({ context: { queryClient } });
+  await act(() => vi.advanceTimersByTimeAsync(100));
   expect(host.list).toHaveBeenCalledTimes(2);
 });

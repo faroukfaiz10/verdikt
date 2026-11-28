@@ -45,14 +45,13 @@ function landingTaskOf(
 async function tasksToLandOn(
   queryClient: QueryClient,
 ): Promise<readonly Task[] | null> {
-  const listed = loadQuery(queryClient, taskListQuery()).then(
+  return loadQuery(queryClient, {
+    ...taskListQuery(),
+    staleTime: Infinity,
+  }).then(
     (list) => list.tasks,
     () => null,
   );
-  const { queryKey } = taskListQuery();
-  const cached = queryClient.getQueryData(queryKey);
-  const outOfDate = queryClient.getQueryState(queryKey)?.isInvalidated ?? true;
-  return cached === undefined || outOfDate ? listed : cached.tasks;
 }
 
 export async function landOnLastTask({

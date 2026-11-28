@@ -5,8 +5,11 @@ import {
   test,
 } from "@playwright/test";
 
+import { answeredAtLoad, hostCalls, watchHostCalls } from "./host-calls.js";
 import { withApp } from "./launch-app.js";
 import { mockupTasks } from "./mockup-tasks.js";
+import { openOrganization } from "./server-screen.js";
+import { sidebarTaskRow } from "./sidebar-screen.js";
 
 const MOCKUP_TASKS = mockupTasks(60);
 const FIRST = "Rate limiting on the public API";
@@ -15,6 +18,8 @@ const SWITCHES = 20;
 const SWITCH_P99_MS = 100;
 const SHOWN_TIMEOUT_MS = 5000;
 const TASK_VIEW = /\/tasks\/[0-9a-f-]{36}$/u;
+const CALLS_SETTLE_MS = 1000;
+const HOVER_MS = 800;
 
 function percentile(values: number[], share: number): number {
   const sorted = values.toSorted((a, b) => a - b);
@@ -106,5 +111,43 @@ test("switching from one task to another shows the other one's task view within 
       expect(percentile(latencies, 0.99)).toBeLessThan(SWITCH_P99_MS);
     },
     { seed: MOCKUP_TASKS },
+  );
+});
+
+async function taskListReads(page: Page): Promise<number> {
+  return (await hostCalls(page)).filter(
+    ({ procedure }) => procedure === "task.list",
+  ).length;
+}
+
+async function showTask(page: Page, title: string): Promise<void> {
+  await sidebarTaskRow(page, title).getByRole("link").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+}
+
+test("the task list is read once at start, and not again over three task switches and a visit to Settings left by a hovered Back to app", async () => {
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await watchHostCalls(app);
+      await expect(page).toHaveURL(TASK_VIEW);
+      await expect.poll(() => answeredAtLoad(page, ["task.list"])).toBe(true);
+      await page.waitForTimeout(CALLS_SETTLE_MS);
+      expect(await taskListReads(page)).toBe(1);
+
+      for (const title of [SECOND, FIRST, SECOND]) {
+        await showTask(page, title);
+      }
+      await openOrganization(app, page);
+      const back = page.getByRole("link", { name: "Back to app" });
+      await back.hover();
+      await page.waitForTimeout(HOVER_MS);
+      await back.click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(SECOND);
+      await page.waitForTimeout(CALLS_SETTLE_MS);
+
+      expect(await taskListReads(page)).toBe(1);
+    },
+    { seed: mockupTasks(10) },
   );
 });

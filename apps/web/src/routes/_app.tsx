@@ -77,7 +77,9 @@ export const Route = createFileRoute("/_app")({
     }
   },
   loader: ({ context }) => {
-    void context.queryClient.query(taskListQuery()).catch(() => null);
+    void context.queryClient
+      .query({ ...taskListQuery(), staleTime: Infinity })
+      .catch(() => null);
     void context.queryClient.query(claudeModelsQuery()).catch(() => null);
     void Promise.all([
       context.queryClient.query(repoListQuery()),

@@ -8,12 +8,14 @@ type Sent = { sent: number; total: number };
 export type TestSyncScript = {
   upload: { tasks: Sent; documents: Sent } | null;
   waiting: number;
+  behind: boolean;
   lastSyncedAt: string | null;
 };
 
 export const NOTHING_TO_SEND: TestSyncScript = {
   upload: null,
   waiting: 0,
+  behind: false,
   lastSyncedAt: null,
 };
 

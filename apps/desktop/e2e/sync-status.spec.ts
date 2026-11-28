@@ -117,6 +117,34 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+test("the sidebar's foot says Syncing while a change waits or the pull catches up, in the same place as Synced", async () => {
+  const { server, sync } = scripted();
+  sync.write({ ...NOTHING_TO_SEND, behind: true });
+  await withApp(
+    test.info().outputPath("user-data"),
+    async (app) => {
+      const page = await connectedApp(app, "light");
+      await leaveSettings(page);
+      await expect(footerStatus(page)).toHaveText("Syncing");
+      const syncing = await footerStatus(page).boundingBox();
+
+      sync.write(NOTHING_TO_SEND);
+      await comeToTheFront(page);
+      await expect(footerStatus(page)).toHaveText("Synced");
+      expect(await footerStatus(page).boundingBox()).toEqual(syncing);
+
+      sync.write({ ...NOTHING_TO_SEND, waiting: 2 });
+      await comeToTheFront(page);
+      await expect(footerStatus(page)).toHaveText("Syncing");
+
+      sync.write(NOTHING_TO_SEND);
+      await comeToTheFront(page);
+      await expect(footerStatus(page)).toHaveText("Synced");
+    },
+    { env: { ...server.env, ...sync.env } },
+  );
+});
+
 test("the sidebar's foot says Offline once the server stops answering, then Sync paused when the versions differ, and the Server row says what waits", async () => {
   const { server, sync } = scripted();
   sync.write(NOTHING_TO_SEND);

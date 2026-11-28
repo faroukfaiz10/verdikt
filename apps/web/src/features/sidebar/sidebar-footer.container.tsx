@@ -8,7 +8,10 @@ import {
   type SidebarFooterStatus,
 } from "~/features/sidebar/components/sidebar-footer";
 import { useExport } from "~/hooks/use-export";
+import { useShownSyncing } from "~/hooks/use-shown-syncing";
 import { useShownUnreachable } from "~/hooks/use-shown-unreachable";
+
+const SYNCING: SidebarFooterStatus = { state: "syncing" };
 
 function footerStatus(status: SyncStatus): SidebarFooterStatus | null {
   if (status.state === "uploading") {
@@ -27,6 +30,9 @@ export function SidebarFooterContainer() {
   const offline = useShownUnreachable(
     status?.state === "offline" ? "unreachable" : "reachable",
   );
+  const graced = status?.state === "offline" && !offline ? SYNCING : status;
+  const syncing = useShownSyncing(graced?.state === "syncing");
+  const shown = graced?.state === "synced" && syncing ? SYNCING : graced;
   if (server.data === undefined) {
     return null;
   }
@@ -50,9 +56,7 @@ export function SidebarFooterContainer() {
       mode="connected"
       organisation={connection.organisation.name}
       server={connection.server.host}
-      status={
-        status?.state === "offline" && !offline ? { state: "synced" } : status
-      }
+      status={shown}
     />
   );
 }

@@ -150,7 +150,7 @@ it.each([
   expect(shownStatus()).toBe(label);
 });
 
-it("says Offline only once the server stayed unreachable past the grace", async () => {
+it("says Syncing, never Synced, while the server is unreachable within the grace, then Offline", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { queryClient } = await mount({
     connection: CONNECTION,
@@ -167,12 +167,44 @@ it("says Offline only once the server stayed unreachable past the grace", async 
   act(() => {
     vi.advanceTimersByTime(1000);
   });
-  expect(shownStatus()).toBe("Synced");
+  expect(shownStatus()).toBe("Syncing");
 
   act(() => {
     vi.advanceTimersByTime(2000);
   });
   expect(shownStatus()).toBe("Offline");
+});
+
+it("keeps Syncing shown for 400 ms before Synced", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { queryClient } = await mount({
+    connection: CONNECTION,
+    status: { state: "synced" },
+  });
+
+  const seen = (state: SyncStatus, next: number) => {
+    act(() => {
+      queryClient.setQueryData(syncStatusQuery().queryKey, {
+        status: state,
+        pulled: 0,
+        next,
+      });
+    });
+  };
+  seen({ state: "syncing" }, 2);
+  await waitFor(() => {
+    expect(shownStatus()).toBe("Syncing");
+  });
+  seen({ state: "synced" }, 3);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(shownStatus()).toBe("Syncing");
+
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+  expect(shownStatus()).toBe("Synced");
 });
 
 it("exports a copy from the footer without a server, then shows it in Finder from the toast", async () => {

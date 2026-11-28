@@ -48,15 +48,15 @@ function watchUploads(onUploaded: (uploaded: SyncUploaded) => void): SeeStatus {
   };
 }
 
-function readPulledAgain(queryClient: QueryClient): void {
-  for (const queryKey of [
-    taskListQuery().queryKey,
-    archivedQuery().queryKey,
-    orpc.comment.listThreads.key(),
-    orpc.comment.countOpen.key(),
-  ]) {
-    void queryClient.invalidateQueries({ queryKey });
-  }
+async function readPulledAgain(queryClient: QueryClient): Promise<void> {
+  await Promise.all(
+    [
+      taskListQuery().queryKey,
+      archivedQuery().queryKey,
+      orpc.comment.listThreads.key(),
+      orpc.comment.countOpen.key(),
+    ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  );
 }
 
 async function follow({ queryClient, see, signal }: Follow): Promise<void> {
@@ -71,10 +71,10 @@ async function follow({ queryClient, see, signal }: Follow): Promise<void> {
     { signal },
   );
   for await (const change of changes) {
-    queryClient.setQueryData(queryKey, change);
     if (pulled !== null && change.pulled !== pulled) {
-      readPulledAgain(queryClient);
+      await readPulledAgain(queryClient);
     }
+    queryClient.setQueryData(queryKey, change);
     pulled = change.pulled;
     see(change.status);
   }

@@ -1,5 +1,9 @@
 import type { SyncStatus, SyncStatusSnapshot } from "@repo/sdk";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -338,6 +342,38 @@ it("reads the tasks and comments again each time the host pulled rows", async ()
   await vi.waitFor(() => {
     expect(invalidated(keys)).toEqual([true, true, true]);
   });
+});
+
+it("writes the status of a pull only once the task list shown was read again", async () => {
+  const read = Promise.withResolvers<never[]>();
+  let reads = 0;
+  const shown = new QueryObserver(queryClient, {
+    queryKey: taskListQuery().queryKey,
+    queryFn: () => {
+      reads += 1;
+      return reads === 1 ? [] : read.promise;
+    },
+  }).subscribe(() => undefined);
+  await vi.waitFor(() => {
+    expect(reads).toBe(1);
+  });
+  streams(snapshot({ state: "syncing" }, 4), {
+    ...snapshot({ state: "synced" }, 5),
+    pulled: 1,
+  });
+
+  const { result } = follow();
+  await vi.waitFor(() => {
+    expect(reads).toBe(2);
+  });
+  const before = result.current;
+  read.resolve([]);
+
+  await vi.waitFor(() => {
+    expect(result.current).toBe("synced");
+  });
+  expect(before).toBe("syncing");
+  shown();
 });
 
 it("leaves the tasks and comments alone while the host pulled nothing new", async () => {

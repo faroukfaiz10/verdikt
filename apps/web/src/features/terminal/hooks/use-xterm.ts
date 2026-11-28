@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePageVisibility } from "~/features/terminal/hooks/use-page-visibility";
 import { Acknowledger } from "~/features/terminal/lib/acknowledger";
 import {
-  isTypingOutside,
+  keepsFocusOutside,
   reportFocusWithin,
 } from "~/features/terminal/lib/focus-within";
 import type { PastePart } from "~/features/terminal/lib/paste-safety";
@@ -112,7 +112,7 @@ export function useXterm(
       acknowledger.write(xterm, text);
     });
     terminal.current = xterm;
-    if (!isTypingOutside(container)) {
+    if (!keepsFocusOutside(container)) {
       xterm.focus();
     }
     const stopFocusRequests =

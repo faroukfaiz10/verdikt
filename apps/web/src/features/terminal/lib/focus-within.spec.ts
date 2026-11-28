@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  isTypingOutside,
+  keepsFocusOutside,
   reportFocusWithin,
 } from "~/features/terminal/lib/focus-within";
 
@@ -76,7 +76,7 @@ function placeOutside(field: HTMLElement, into?: HTMLElement): HTMLElement {
   return container;
 }
 
-describe("isTypingOutside", () => {
+describe("keepsFocusOutside", () => {
   it.each([
     ["an input", () => document.createElement("input")],
     ["a textarea", () => document.createElement("textarea")],
@@ -86,7 +86,7 @@ describe("isTypingOutside", () => {
 
     field.focus();
 
-    expect(isTypingOutside(container)).toBe(true);
+    expect(keepsFocusOutside(container)).toBe(true);
   });
 
   it("tells nothing is typed outside when the focus is inside the container, on a button or nowhere", () => {
@@ -96,11 +96,26 @@ describe("isTypingOutside", () => {
     container.append(inside);
     document.body.append(container, button);
 
-    expect(isTypingOutside(container)).toBe(false);
+    expect(keepsFocusOutside(container)).toBe(false);
     inside.focus();
-    expect(isTypingOutside(container)).toBe(false);
+    expect(keepsFocusOutside(container)).toBe(false);
     button.focus();
-    expect(isTypingOutside(container)).toBe(false);
+    expect(keepsFocusOutside(container)).toBe(false);
+  });
+
+  it("tells the user is in a menu opened outside the container", () => {
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    const entry = document.createElement("div");
+    entry.setAttribute("role", "menuitem");
+    entry.tabIndex = -1;
+    menu.append(entry);
+    const container = document.createElement("div");
+    document.body.append(container, menu);
+
+    entry.focus();
+
+    expect(keepsFocusOutside(container)).toBe(true);
   });
 
   it("does not count the field of another terminal", () => {
@@ -111,6 +126,6 @@ describe("isTypingOutside", () => {
 
     field.focus();
 
-    expect(isTypingOutside(container)).toBe(false);
+    expect(keepsFocusOutside(container)).toBe(false);
   });
 });

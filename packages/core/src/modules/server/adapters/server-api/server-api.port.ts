@@ -111,6 +111,7 @@ export type PushAnswer =
       kind: "pushed";
       lastMutationId: number;
       results: readonly PushedMutation[];
+      reached: number;
     }
   | { kind: "out-of-order"; lastMutationId: number };
 

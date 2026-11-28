@@ -44,6 +44,7 @@ export interface SyncDocumentReadInput {
 export type SyncPushed = {
   lastMutationId: number;
   results: readonly PushedMutation[];
+  reached: number;
 };
 
 export type SyncAnswer<Value> =

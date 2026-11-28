@@ -105,6 +105,7 @@ function answeredEach(
     Promise.resolve({
       kind: "pushed",
       lastMutationId: mutations.at(-1)?.id ?? 0,
+      reached: 0,
       results: mutations.map(({ id }, index) => ({
         id,
         outcome: outcomeOf(index),
@@ -561,6 +562,7 @@ describe("SyncEngineService", () => {
         Promise.resolve({
           kind: "pushed",
           lastMutationId: mutations.at(-1)?.id ?? 0,
+          reached: 0,
           results: mutations.map(({ id }, index) => ({
             id,
             outcome: index === 0 ? "refused" : "applied",
@@ -728,6 +730,7 @@ describe("SyncEngineService", () => {
         Promise.resolve({
           kind: "pushed",
           lastMutationId: mutations.at(-1)?.id ?? 0,
+          reached: 0,
           results: [],
         });
       attempts = [];

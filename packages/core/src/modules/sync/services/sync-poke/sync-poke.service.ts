@@ -55,6 +55,10 @@ export class SyncPokeService {
     this.unpulled = false;
   }
 
+  public announced(seq: number): void {
+    this.highest = Math.max(this.highest, seq);
+  }
+
   public open(wake: () => void): void {
     if (this.current !== null) {
       return;

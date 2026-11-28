@@ -252,7 +252,7 @@ function routerOf(api: ServerApiPort) {
             code,
           })),
           lastMutationId: pushed.lastMutationId,
-          reached: 0,
+          reached: pushed.reached,
         };
       }),
       pull: os.sync.pull.handler(async ({ context, input }) => {

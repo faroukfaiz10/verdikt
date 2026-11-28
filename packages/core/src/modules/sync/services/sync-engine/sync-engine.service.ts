@@ -49,6 +49,7 @@ import { SyncOutboxesService } from "@repo/core/modules/sync/services/sync-outbo
 import { SyncPokeService } from "@repo/core/modules/sync/services/sync-poke/sync-poke.service";
 import { SyncPullService } from "@repo/core/modules/sync/services/sync-pull/sync-pull.service";
 import { SyncSessionService } from "@repo/core/modules/sync/services/sync-session/sync-session.service";
+import type { SyncPushed } from "@repo/core/modules/sync/services/sync-session/sync-session.types";
 import { SyncStatusService } from "@repo/core/modules/sync/services/sync-status/sync-status.service";
 import { TaskSavedEvent } from "@repo/core/modules/task/domain/task/task-saved.event";
 
@@ -198,7 +199,14 @@ export class SyncEngineService
     if (!this.pokes.pullDue(organisation.cursor)) {
       return;
     }
-    if (await this.pulls.pull({ organisation, open: () => !this.closed })) {
+    const pulled = await this.pulls.pull({
+      organisation,
+      open: () => !this.closed,
+      announced: (reached) => {
+        this.pokes.announced(reached);
+      },
+    });
+    if (pulled) {
       this.pokes.pulled();
     }
   }
@@ -361,6 +369,7 @@ export class SyncEngineService
   ): void {
     const at = this.clock.now();
     organisation.pushed(pushed.lastMutationId, at);
+    this.pokes.announced(pushed.reached);
     if (pushed.applied) {
       organisation.synced(at);
     }
@@ -395,7 +404,7 @@ export class SyncEngineService
 
   private answered(
     mutations: readonly SyncMutation[],
-    value: { lastMutationId: number; results: readonly PushedMutation[] },
+    value: SyncPushed,
   ): Pushed | null {
     const byId = new Map(value.results.map((result) => [result.id, result]));
     const outcomes: PushedMutation["outcome"][] = [];
@@ -420,6 +429,7 @@ export class SyncEngineService
       lastMutationId: value.lastMutationId,
       outcomes,
       applied: value.results.some(({ outcome }) => outcome === "applied"),
+      reached: value.reached,
     };
   }
 

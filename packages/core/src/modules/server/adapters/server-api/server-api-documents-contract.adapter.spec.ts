@@ -169,6 +169,7 @@ describe.each(SERVER_API_IMPLEMENTATIONS)(
         value: {
           kind: "pushed",
           lastMutationId: 2,
+          reached: expect.any(Number),
           results: [
             { id: 1, outcome: "applied", code: null },
             { id: 2, outcome: "refused", code: "SYNC.BLOB_NOT_FOUND" },

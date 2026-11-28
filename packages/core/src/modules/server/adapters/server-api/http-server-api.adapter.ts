@@ -360,9 +360,10 @@ export class HttpServerApiAdapter implements ServerApiPort {
       procedure: "sync.push",
       outcome,
       refusals: [],
-      toValue: ({ lastMutationId, results }) => ({
+      toValue: ({ lastMutationId, results, reached }) => ({
         kind: "pushed",
         lastMutationId,
+        reached,
         results: results.map(({ id, status, code }) => ({
           id,
           outcome: status,

@@ -19,4 +19,5 @@ export interface Pushed {
   lastMutationId: number;
   outcomes: readonly PushedMutation["outcome"][];
   applied: boolean;
+  reached: number;
 }

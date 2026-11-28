@@ -31,6 +31,7 @@ function rowsOf(
 export interface SyncPullRun {
   organisation: SyncOrganisationAggregate;
   open: () => boolean;
+  announced: (reached: number) => void;
 }
 
 @Injectable()
@@ -52,7 +53,11 @@ export class SyncPullService {
     this.logger = logging.child({ context: "sync" });
   }
 
-  public async pull({ organisation, open }: SyncPullRun): Promise<boolean> {
+  public async pull({
+    organisation,
+    open,
+    announced,
+  }: SyncPullRun): Promise<boolean> {
     const identity = { orgId: organisation.orgId, owner: organisation.owner };
     let replay = false;
     let replayed = false;
@@ -67,6 +72,7 @@ export class SyncPullService {
         });
         return false;
       }
+      announced(answer.value.reached);
       replay = (await this.apply(identity, answer.value.changes)) || replay;
       organisation.pulled(answer.value.cursor, this.clock.now());
       await this.organisations.save(organisation);

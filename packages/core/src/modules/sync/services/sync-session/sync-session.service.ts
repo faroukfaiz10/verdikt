@@ -147,6 +147,7 @@ export class SyncSessionService {
             value: {
               lastMutationId: answer.lastMutationId,
               results: answer.results,
+              reached: answer.reached,
             },
           };
     } catch (error) {

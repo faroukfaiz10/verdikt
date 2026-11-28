@@ -93,7 +93,12 @@ export class FakeMutationLedger {
         code,
       });
     }
-    return { kind: "pushed", lastMutationId: client.lastMutationId, results };
+    return {
+      kind: "pushed",
+      lastMutationId: client.lastMutationId,
+      results,
+      reached: organisation.reached,
+    };
   }
 
   public pull(orgId: string | null, window: PullWindow): PullResult {

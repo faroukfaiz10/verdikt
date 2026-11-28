@@ -505,6 +505,27 @@ describe("SyncPullService, run by the sync engine", () => {
     expect(await cursor()).toBeGreaterThan(before);
   });
 
+  it("pulls the echo of a write in the run that pushed it, with no poke from the server", async () => {
+    await connectWithTask();
+    bed.module.get(SyncPokeService).close();
+    vi.mocked(server.watchPokes).mockImplementation((listener) => {
+      sockets.push(listener);
+      return Promise.resolve({ close: () => undefined });
+    });
+    await bed.module.get(CommandBus).execute(new WakeSyncCommand());
+    await until(() => Promise.resolve(sockets.length === 2));
+    const pushes = pushed.length;
+
+    await bed.createTask({ index: 2, title: "Ship the export" });
+
+    await until(() => Promise.resolve(pushed.length > pushes));
+    await until(
+      async () =>
+        (await cursor()) >= (await pullAll({ after: 0, limit: 500 })).reached,
+    );
+    expect(sockets).toHaveLength(2);
+  });
+
   it("pulls once after it opens its socket again on a wake, with no poke past its cursor", async () => {
     await connectWithTask();
     bed.module.get(SyncPokeService).close();

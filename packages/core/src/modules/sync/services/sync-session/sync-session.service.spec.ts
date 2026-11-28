@@ -172,6 +172,7 @@ function appliedByServer(batch: PushBatch): Promise<PushAnswer> {
   return Promise.resolve({
     kind: "pushed",
     lastMutationId: batch.mutations.at(-1)?.id ?? 0,
+    reached: 0,
     results: batch.mutations.map(({ id }) => ({
       id,
       outcome: "applied",
@@ -280,6 +281,7 @@ describe.each([
     const refused: PushAnswer = {
       kind: "pushed",
       lastMutationId: 8,
+      reached: 12,
       results: [
         { id: 7, outcome: "already-applied", code: null },
         { id: 8, outcome: "refused", code: "SYNC.PARENT_NOT_FOUND" },
@@ -290,7 +292,7 @@ describe.each([
       create({ ...CONNECTED, push: () => Promise.resolve(refused) }).push(PUSH),
     ).resolves.toEqual({
       ok: true,
-      value: { lastMutationId: 8, results: refused.results },
+      value: { lastMutationId: 8, reached: 12, results: refused.results },
     });
   });
 

@@ -420,6 +420,28 @@ it("asks the host for the files again when the search gets the focus", async () 
   });
 });
 
+it("shows the files the host lists when the search gets the focus", async () => {
+  show();
+  await screen.findByText(/Type to search the 7 files/);
+  host.listFiles.mockResolvedValue({
+    files: [...FILES, "src/big.ts"],
+    truncated: false,
+    next: 2,
+  });
+
+  fireEvent.focus(field());
+
+  expect(
+    await screen.findByText(/Type to search the 8 files/),
+  ).toBeInTheDocument();
+  const results = await type("big.ts");
+  expect(
+    within(results)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual([expect.stringContaining("big.ts")]);
+});
+
 function dragged(types: string[], files: File[] = []) {
   return { dataTransfer: { types, files, dropEffect: "none" } };
 }

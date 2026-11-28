@@ -190,7 +190,7 @@ export function useWorktreeSize(taskId: string, ready: boolean) {
       ...worktreeFilesQuery(taskId),
       enabled: ready,
       select: sizeOf,
-      notifyOnChangeProps: ["status"],
+      notifyOnChangeProps: ["data"],
     }).data ?? null
   );
 }

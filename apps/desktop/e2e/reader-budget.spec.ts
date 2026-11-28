@@ -418,10 +418,10 @@ test("searching the worktree's files asks the host nothing per keystroke", async
         writeWorktreeFile(worktree, `src/part-${index}/router-${index}.ts`, "");
       }
       await expect(taskPanel(page).getByText(/No documents yet/)).toBeVisible();
-      await expect(
-        taskPanel(page).getByText(/Type to search the \d+ files/),
-      ).toBeVisible();
       await searchFiles(taskPanel(page)).click();
+      await expect(
+        taskPanel(page).getByText(/Type to search the 201 files/),
+      ).toBeVisible();
       await sleep(500);
       const before = (await hostCalls(page)).length;
 

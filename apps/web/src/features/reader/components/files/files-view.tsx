@@ -171,7 +171,6 @@ export function FilesView({
   const listId = useId();
   useFollowWorktreeFiles(taskId, worktreePath !== null);
   const listAgain = useListWorktreeFilesAgain(taskId);
-  const [focuses, setFocuses] = useState(0);
   const editorName = editorLabel(useOpenInEditor(taskId).name);
   const openFile = useOpenFile(taskId);
   const drop = useFileDrop(onDropFiles);
@@ -221,10 +220,7 @@ export function FilesView({
         found={search.searching ? search.artifacts.length + search.total : null}
         onChange={search.change}
         onKeyDown={search.onKeyDown}
-        onFocus={() => {
-          listAgain();
-          setFocuses((count) => count + 1);
-        }}
+        onFocus={listAgain}
       />
       <div
         id={listId}
@@ -263,11 +259,7 @@ export function FilesView({
               />
             )}
             {below}
-            <Footer
-              key={focuses}
-              taskId={taskId}
-              ready={worktreePath !== null}
-            />
+            <Footer taskId={taskId} ready={worktreePath !== null} />
           </>
         )}
       </div>

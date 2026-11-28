@@ -21,6 +21,7 @@ import {
   writeWorktreeFile,
 } from "./reader-screen.js";
 import { countCallbacks, rest } from "./rest-budget.js";
+import { terminalScreen } from "./terminal-screen.js";
 import { watchWorkerMessages, workerMessages } from "./worker-messages.js";
 
 const WINDOW = { width: 1440, height: 900 };
@@ -47,6 +48,10 @@ function research(lines: number): string {
     );
   }
   return text.join("\n");
+}
+
+async function settled(page: Page): Promise<void> {
+  await expect(terminalScreen(page)).toBeVisible();
 }
 
 function openedIn(page: Page, name: string): Promise<number> {
@@ -122,6 +127,7 @@ test(
         const { taskFolder } = await createTask(app, page, "Read it fast");
         writeTaskDocument(taskFolder, "research.md", research(3000));
         await expect(taskDocumentRow(page, "research.md")).toBeVisible();
+        await settled(page);
 
         expect(await openedIn(page, "research.md")).toBeLessThan(OPEN_MS);
       },
@@ -138,6 +144,7 @@ test("a fast scroll through 3,000 lines has no long task and mounts only the blo
       await page.setViewportSize(WINDOW);
       const { taskFolder } = await createTask(app, page, "Scroll it fast");
       writeTaskDocument(taskFolder, "research.md", research(3000));
+      await settled(page);
       await taskDocumentRow(page, "research.md").getByRole("link").click();
       const document = reader(page, "research.md");
       await expect(document.locator("[data-index]").first()).toBeVisible();
@@ -196,6 +203,7 @@ test(
         await page.setViewportSize(WINDOW);
         const { worktree } = await createTask(app, page, "Read code fast");
         writeWorktreeFile(worktree, "src/big.ts", program(20_000));
+        await settled(page);
         await findBigFile(page);
         const opened = codeOpenedIn(page, "big.ts");
         await page.keyboard.press("Enter");
@@ -216,6 +224,7 @@ test("a fast scroll through 20,000 lines has no long task and mounts only the li
       await page.setViewportSize(WINDOW);
       const { worktree } = await createTask(app, page, "Scroll code fast");
       writeWorktreeFile(worktree, "src/big.ts", program(20_000));
+      await settled(page);
       await findBigFile(page);
       await page.keyboard.press("Enter");
       const document = reader(page, "big.ts, source");

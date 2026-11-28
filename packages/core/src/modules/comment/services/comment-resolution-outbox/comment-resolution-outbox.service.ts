@@ -10,7 +10,7 @@ import {
   COMMENT_DB,
   type CommentDb,
 } from "@repo/core/modules/comment/database/comment.tables";
-import { CommentOutboxTargetService } from "@repo/core/modules/comment/services/comment-outbox-target/comment-outbox-target.service";
+import { CommentOutboxQueueService } from "@repo/core/modules/comment/services/comment-outbox-queue/comment-outbox-queue.service";
 import type {
   CommentResolutionEntry,
   CommentResolveArgs,
@@ -22,15 +22,15 @@ export class CommentResolutionOutboxService implements SyncOutbox<CommentResolve
 
   public constructor(
     @Inject(COMMENT_DB) private readonly db: CommentDb,
-    private readonly target: CommentOutboxTargetService,
+    private readonly queue: CommentOutboxQueueService,
   ) {}
 
   public open(orgId: string): Promise<void> {
-    return this.target.open(orgId);
+    return this.queue.open(orgId);
   }
 
   public close(): Promise<void> {
-    return this.target.close();
+    return this.queue.close();
   }
 
   public async waiting(orgId: string): Promise<number> {

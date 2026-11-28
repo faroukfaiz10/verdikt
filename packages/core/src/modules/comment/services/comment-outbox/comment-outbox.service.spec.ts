@@ -11,7 +11,7 @@ import {
   type CommentDb,
 } from "@repo/core/modules/comment/database/comment.tables";
 import { CommentThreadAggregate } from "@repo/core/modules/comment/domain/comment-thread/comment-thread.aggregate";
-import { CommentOutboxTargetService } from "@repo/core/modules/comment/services/comment-outbox-target/comment-outbox-target.service";
+import { CommentOutboxQueueService } from "@repo/core/modules/comment/services/comment-outbox-queue/comment-outbox-queue.service";
 import { CommentOutboxService } from "@repo/core/modules/comment/services/comment-outbox/comment-outbox.service";
 import { CommentThreadOutboxService } from "@repo/core/modules/comment/services/comment-thread-outbox/comment-thread-outbox.service";
 import { CoreDatabaseModule } from "@repo/core/modules/database/database.module";
@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
   providers: [
     CoreDatabaseModule.provideTables(COMMENT_DB),
     { provide: COMMENT_THREAD_REPOSITORY, useClass: CommentThreadRepository },
-    CommentOutboxTargetService,
+    CommentOutboxQueueService,
     CommentThreadOutboxService,
     CommentOutboxService,
   ],

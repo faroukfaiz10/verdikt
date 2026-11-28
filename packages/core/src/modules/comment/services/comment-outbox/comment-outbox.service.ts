@@ -10,7 +10,7 @@ import {
   COMMENT_DB,
   type CommentDb,
 } from "@repo/core/modules/comment/database/comment.tables";
-import { CommentOutboxTargetService } from "@repo/core/modules/comment/services/comment-outbox-target/comment-outbox-target.service";
+import { CommentOutboxQueueService } from "@repo/core/modules/comment/services/comment-outbox-queue/comment-outbox-queue.service";
 import type {
   CommentOutboxEntry,
   CommentSaveArgs,
@@ -50,25 +50,19 @@ export class CommentOutboxService implements SyncOutbox<CommentSaveArgs> {
 
   public constructor(
     @Inject(COMMENT_DB) private readonly db: CommentDb,
-    private readonly target: CommentOutboxTargetService,
+    private readonly queue: CommentOutboxQueueService,
   ) {}
 
   public open(orgId: string): Promise<void> {
-    return this.target.open(orgId);
+    return this.queue.open(orgId);
   }
 
   public close(): Promise<void> {
-    return this.target.close();
+    return this.queue.close();
   }
 
-  public async waiting(orgId: string): Promise<number> {
-    const row = await this.db
-      .selectFrom("comment_outbox")
-      .select((eb) => eb.fn.countAll<number | string>().as("waiting"))
-      .where("org_id", "=", orgId)
-      .where("kind", "=", "comment")
-      .executeTakeFirstOrThrow();
-    return Number(row.waiting);
+  public waiting(orgId: string): Promise<number> {
+    return this.queue.waiting({ orgId, kind: "comment" });
   }
 
   public async restamp(
@@ -156,40 +150,12 @@ export class CommentOutboxService implements SyncOutbox<CommentSaveArgs> {
     }));
   }
 
-  public async acknowledge(
-    orgId: string,
-    sent: readonly SyncSent[],
-  ): Promise<void> {
-    if (sent.length === 0) {
-      return;
-    }
-    await this.db
-      .deleteFrom("comment_outbox")
-      .where("org_id", "=", orgId)
-      .where("kind", "=", "comment")
-      .where((where) =>
-        where.or(
-          sent.map(({ id, revision }) =>
-            where.and([
-              where("row_id", "=", id),
-              where("revision", "=", revision),
-            ]),
-          ),
-        ),
-      )
-      .execute();
+  public acknowledge(orgId: string, sent: readonly SyncSent[]): Promise<void> {
+    return this.queue.acknowledge({ orgId, kind: "comment" }, sent);
   }
 
-  public async drop(orgId: string, ids: readonly string[]): Promise<void> {
-    if (ids.length === 0) {
-      return;
-    }
-    await this.db
-      .deleteFrom("comment_outbox")
-      .where("org_id", "=", orgId)
-      .where("kind", "=", "comment")
-      .where("row_id", "in", ids)
-      .execute();
+  public drop(orgId: string, ids: readonly string[]): Promise<void> {
+    return this.queue.drop({ orgId, kind: "comment" }, ids);
   }
 
   private inScope({ orgId, since }: SyncUploadScope) {

@@ -14,7 +14,7 @@ export function OutdatedSection({ threads, children }: OutdatedSectionProps) {
         <span className="font-medium">Outdated</span>
         <span className="tabular-nums">{threads.length}</span>
       </div>
-      <div className="mt-2.5 flex max-w-md flex-col gap-2">
+      <div className="mt-2.5 flex max-w-md flex-col gap-2 *:[contain-intrinsic-size:auto_8rem] *:[content-visibility:auto]">
         {threads.map(children)}
       </div>
     </section>

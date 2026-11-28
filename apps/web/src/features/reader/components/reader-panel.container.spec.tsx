@@ -1,9 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+import { settleWithoutAct } from "~/__tests__/settle-without-act";
 import { ReaderPanelContainer } from "~/features/reader/reader-panel.container";
-
-const REVEAL_SOONER_THAN_SUSPENSE_MS = 150;
 
 vi.mock("~/hooks/use-on-member-task", () => ({
   useOnMemberTask: () => true,
@@ -19,12 +18,9 @@ vi.mock("~/features/reader/components/panel/panel", () => ({
 
 it("shows the panel as soon as its code is in, without the wait React puts on revealing suspended content", async () => {
   render(<ReaderPanelContainer />);
+  await import("~/features/reader/components/panel/member-panel");
 
-  expect(
-    await screen.findByText(
-      "Léa's documents",
-      {},
-      { timeout: REVEAL_SOONER_THAN_SUSPENSE_MS },
-    ),
-  ).toBeVisible();
+  await settleWithoutAct();
+
+  expect(screen.getByText("Léa's documents")).toBeVisible();
 });

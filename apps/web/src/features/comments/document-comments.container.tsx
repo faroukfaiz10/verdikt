@@ -1,15 +1,11 @@
-import { lazy, Suspense } from "react";
+import { loadedCode, useLoadedCode } from "~/lib/loaded-code";
 
-const DocumentComments = lazy(() =>
-  import("~/features/comments/components/thread/document-comments").then(
-    (module) => ({ default: module.DocumentComments }),
-  ),
+const DOCUMENT_COMMENTS = loadedCode(
+  () => import("~/features/comments/components/thread/document-comments"),
+  "comments",
 );
 
 export function DocumentCommentsContainer() {
-  return (
-    <Suspense fallback={null}>
-      <DocumentComments />
-    </Suspense>
-  );
+  const loaded = useLoadedCode(DOCUMENT_COMMENTS);
+  return loaded === null ? null : <loaded.DocumentComments />;
 }

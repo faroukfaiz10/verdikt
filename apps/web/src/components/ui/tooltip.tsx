@@ -4,6 +4,7 @@ import { Slot } from "radix-ui";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
+import { loadedCode } from "~/lib/loaded-code";
 import { whenIdle } from "~/lib/when-idle";
 
 const tooltipSurfaceVariants = cva(
@@ -109,7 +110,7 @@ class TooltipEntry {
 
   private readonly beforeLoad: TriggerHandlers = {
     onPointerMove: (event) => {
-      loadTooltipHost();
+      TOOLTIP_HOST.load();
       if (!isTouch(event)) {
         this.hovered = event;
       }
@@ -129,7 +130,7 @@ class TooltipEntry {
       );
     },
     onFocus: (event) => {
-      loadTooltipHost();
+      TOOLTIP_HOST.load();
       this.focused = this.pressed ? null : event;
     },
     onBlur: () => {
@@ -280,33 +281,10 @@ function notifyAll(listeners: Set<() => void>): void {
   }
 }
 
-const hostListeners = new Set<() => void>();
-let host: TooltipHostModule | null = null;
-let hostLoading: Promise<void> | undefined;
-
-function loadTooltipHost(): void {
-  hostLoading ??= import("~/components/ui/tooltip-host").then(
-    showLoadedHost,
-    reportHostFailure,
-  );
-}
-
-function showLoadedHost(loaded: TooltipHostModule): void {
-  host = loaded;
-  notifyAll(hostListeners);
-}
-
-function reportHostFailure(error: unknown): void {
-  console.error("Verdikt could not load its tooltips.", error);
-}
-
-function subscribeToHost(listener: () => void): () => void {
-  return subscribe(hostListeners, listener);
-}
-
-function loadedHost(): TooltipHostModule | null {
-  return host;
-}
+const TOOLTIP_HOST = loadedCode<TooltipHostModule>(
+  () => import("~/components/ui/tooltip-host"),
+  "tooltips",
+);
 
 const RegistryContext = React.createContext<TooltipRegistry | null>(null);
 
@@ -326,13 +304,16 @@ function TooltipProvider({
   ...props
 }: TooltipProviderProps) {
   const [registry] = React.useState(() => new TooltipRegistry());
-  const loaded = React.useSyncExternalStore(subscribeToHost, loadedHost);
+  const loaded = React.useSyncExternalStore(
+    TOOLTIP_HOST.subscribe,
+    TOOLTIP_HOST.loaded,
+  );
 
   React.useEffect(() => {
     if (loaded !== null) {
       return undefined;
     }
-    return whenIdle(loadTooltipHost);
+    return whenIdle(TOOLTIP_HOST.load);
   }, [loaded]);
 
   return (

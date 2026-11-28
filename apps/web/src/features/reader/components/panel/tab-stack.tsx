@@ -12,6 +12,7 @@ import type {
   ReaderLinks,
   ReaderSource,
 } from "~/features/reader/lib/reader-document";
+import { loadedCode } from "~/lib/loaded-code";
 import { recalledTab } from "~/lib/panel-search";
 
 type TabStackProps = {
@@ -24,47 +25,18 @@ type TabStackProps = {
   actions: PanelActions;
 };
 
-type TabReaderModule = { TabReader: typeof TabReader };
-
-const loadedListeners = new Set<() => void>();
-let loaded: TabReaderModule | null = null;
-let loading: Promise<void> | null = null;
-
-function showLoaded(module: TabReaderModule): void {
-  loaded = module;
-  for (const listener of loadedListeners) listener();
-}
-
-function reportLoadFailure(error: unknown): void {
-  loading = null;
-  console.error("Verdikt could not load its reader.", error);
-}
-
-function loadTabReader(): void {
-  loading ??= import("~/features/reader/components/panel/tab-reader").then(
-    showLoaded,
-    reportLoadFailure,
-  );
-}
-
-function subscribeToLoaded(listener: () => void): () => void {
-  loadedListeners.add(listener);
-  return () => {
-    loadedListeners.delete(listener);
-  };
-}
-
-function loadedTabReader(): TabReaderModule | null {
-  return loaded;
-}
+const TAB_READER = loadedCode(
+  () => import("~/features/reader/components/panel/tab-reader"),
+  "reader",
+);
 
 export function warmTabReader(): void {
-  loadTabReader();
+  TAB_READER.load();
   warmReaderEngine();
 }
 
 function useTabReader(): typeof TabReader | null {
-  const module = useSyncExternalStore(subscribeToLoaded, loadedTabReader);
+  const module = useSyncExternalStore(TAB_READER.subscribe, TAB_READER.loaded);
   useEffect(() => {
     if (module === null) warmTabReader();
   }, [module]);

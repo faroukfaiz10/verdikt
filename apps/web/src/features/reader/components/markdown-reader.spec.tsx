@@ -555,16 +555,18 @@ describe("MarkdownReader comments in the source", () => {
       await screen.findByRole("button", { name: "1 comment on line 14" }),
     ).toBeInTheDocument();
     expect(parses()).toBe(1);
-    expect(onAnchored).toHaveBeenLastCalledWith(
-      new Map([
-        [
-          "t1",
-          expect.objectContaining({
-            source: { line: 14, columns: [30, 53] },
-          }),
-        ],
-      ]),
-    );
+    await waitFor(() => {
+      expect(onAnchored).toHaveBeenLastCalledWith(
+        new Map([
+          [
+            "t1",
+            expect.objectContaining({
+              source: { line: 14, columns: [30, 53] },
+            }),
+          ],
+        ]),
+      );
+    });
   });
 
   it("parses nothing in the source of a document with no thread", async () => {

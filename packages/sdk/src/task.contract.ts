@@ -55,7 +55,7 @@ export const taskListSchema = z.strictObject({
 export const archivedTaskSchema = z.strictObject({
   id: z.uuid(),
   title: z.string(),
-  repoName: z.string().nullable(),
+  repoName: z.string(),
   sessionCount: z.number().int().nonnegative(),
   documentCount: z.number().int().nonnegative().nullable(),
   archivedAt: z.iso.datetime(),
@@ -66,7 +66,7 @@ export const archivedSessionSchema = z.strictObject({
   title: z.string(),
   taskId: z.uuid(),
   taskTitle: z.string(),
-  repoName: z.string().nullable(),
+  repoName: z.string(),
   archivedAt: z.iso.datetime(),
 });
 

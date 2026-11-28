@@ -79,13 +79,13 @@ describe("ArchivedRow", () => {
     );
   });
 
-  it("leaves the documents out while their count is unknown, and the repo cell empty without a repo", () => {
+  it("leaves the documents out while their count is unknown", () => {
     show(
       <ArchivedRow
         restore={RESTORE}
         row={{
           kind: "task",
-          task: { ...TASK, documentCount: null, repoName: null },
+          task: { ...TASK, documentCount: null },
           nameMarks: [],
         }}
       />,
@@ -94,7 +94,6 @@ describe("ArchivedRow", () => {
     const row = screen.getByRole("listitem");
     expect(row).toHaveTextContent("2 sessions");
     expect(row).not.toHaveTextContent("documents");
-    expect(row).not.toHaveTextContent("platform");
   });
 
   it("highlights the matched part of a task's name", () => {

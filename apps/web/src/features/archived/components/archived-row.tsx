@@ -128,12 +128,8 @@ export function ArchivedRow({
     <div role="listitem" className={cn(GRID, MARKS, "text-item")}>
       <NameCell row={row} />
       <span className="flex min-w-0 items-center gap-1.5 text-note-muted">
-        {item.repoName !== null && (
-          <>
-            <FolderGit2 aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="truncate">{item.repoName}</span>
-          </>
-        )}
+        <FolderGit2 aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="truncate">{item.repoName}</span>
       </span>
       <span className="truncate text-note-muted">{contentsOf(row)}</span>
       <span

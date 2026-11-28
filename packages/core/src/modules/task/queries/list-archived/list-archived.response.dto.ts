@@ -1,7 +1,7 @@
 export interface ArchivedTask {
   id: string;
   title: string;
-  repoName: string | null;
+  repoName: string;
   sessionCount: number;
   documentCount: number | null;
   archivedAt: Date;
@@ -12,7 +12,7 @@ export interface ArchivedSession {
   title: string;
   taskId: string;
   taskTitle: string;
-  repoName: string | null;
+  repoName: string;
   archivedAt: Date;
 }
 

@@ -153,7 +153,7 @@ it("gives the archives back as the contract names them, with their dates in ISO"
       {
         id: "0190a3c2-7b1e-7c00-8000-000000000001",
         title: "Rate card export",
-        repoName: null,
+        repoName: "billing",
         sessionCount: 2,
         documentCount: null,
         archivedAt: at,
@@ -176,7 +176,7 @@ it("gives the archives back as the contract names them, with their dates in ISO"
       {
         id: "0190a3c2-7b1e-7c00-8000-000000000001",
         title: "Rate card export",
-        repoName: null,
+        repoName: "billing",
         sessionCount: 2,
         documentCount: null,
         archivedAt: "2026-11-14T10:00:00.000Z",

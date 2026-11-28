@@ -13,6 +13,7 @@ import { QUIT_REQUEST_MESSAGE } from "@repo/sdk/electron-bridge";
 import { fakeClaudeState } from "./fake-claude.js";
 import { withApp } from "./launch-app.js";
 import type { ScriptRepo } from "./script-tasks.js";
+import { openOrganization } from "./server-screen.js";
 import { sessionRow, sessionTerminal } from "./session-screen.js";
 import {
   askToCloseTheWindow,
@@ -127,6 +128,33 @@ test("quitting while a session works asks first: Keep working keeps the app and 
     await exited;
     await expect.poll(() => alive(claude)).toEqual([]);
     expect(asked).toEqual(["app", "app"]);
+  });
+});
+
+test("quitting from Settings while a session works asks first, and Keep working keeps the app and its agent", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    scratch.push(await startHookedSession(app, page, TITLE));
+    await typeHook(page, "UserPromptSubmit", { prompt: TITLE });
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Working",
+    );
+    const claude = claudePids();
+    await openOrganization(app, page);
+
+    await askToQuit(app);
+
+    const dialog = quitDialog(page);
+    await expect(
+      dialog.getByRole("heading", { name: "Quit while 1 agent is working?" }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Keep working" }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Organization",
+    );
+    expect(alive(claude)).toEqual(claude);
   });
 });
 

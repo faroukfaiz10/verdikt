@@ -8,8 +8,10 @@ import {
 } from "@playwright/test";
 
 import { prepareTestHome } from "../../../scripts/test-env/isolated-env.mts";
+import { fakeClaudeState, hookedLater } from "./fake-claude.js";
 import { withApp } from "./launch-app.js";
 import type { ScriptRepo } from "./script-tasks.js";
+import { openOrganization } from "./server-screen.js";
 import { sessionRow, sessionTerminal } from "./session-screen.js";
 import {
   comeBackToTheApp,
@@ -30,6 +32,7 @@ import { expectTerminalText } from "./terminal-screen.js";
 const TITLE = "Fix the login";
 const BASH = { tool_name: "Bash", tool_input: { command: "rm -rf build" } };
 const EIGHT_MIB = 8 * 1024 * 1024;
+const REPLY_ENDS_IN_SETTINGS_MS = 3000;
 
 const scratch: ScriptRepo[] = [];
 
@@ -165,6 +168,29 @@ test("a reply that ends while the session is not shown is Unread and makes the t
 
     await expect(glyphOf(sessionRow(page, TITLE))).toHaveCount(0);
     await expect(taskNeedsYou(page, TITLE)).toHaveCount(0);
+  });
+});
+
+test("a reply that ends while Settings is open is Unread back in the app, since Settings shows no session", async () => {
+  await withApp(test.info().outputPath("user-data"), async (app) => {
+    const page = await app.firstWindow();
+    await startSession(app, page);
+    await startWorking(page);
+    await page.keyboard.type(
+      `hook-later ${String(REPLY_ENDS_IN_SETTINGS_MS)} Stop`,
+    );
+    await page.keyboard.press("Enter");
+
+    await openOrganization(app, page);
+    expect(hookedLater(fakeClaudeState(), "Stop")).toBe(false);
+    await expect.poll(() => hookedLater(fakeClaudeState(), "Stop")).toBe(true);
+    await leaveTheApp(page);
+    await page.getByRole("link", { name: "Back to app" }).click();
+
+    await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
+      "Unread",
+    );
+    await expect(taskNeedsYou(page, TITLE)).toBeVisible();
   });
 });
 

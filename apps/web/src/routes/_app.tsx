@@ -5,14 +5,11 @@ import {
   useMatches,
 } from "@tanstack/react-router";
 
-import { useTaskRunningFeed } from "~/api/task-running.queries";
 import { ArchiveConfirmContainer } from "~/features/archive/archive-confirm.container";
 import { DocumentCommentsContainer } from "~/features/comments/document-comments.container";
 import { PasteToAgentContainer } from "~/features/comments/paste-to-agent.container";
 import { ReaderPanelContainer } from "~/features/reader/reader-panel.container";
 import { ServerBannerContainer } from "~/features/server/server-banner.container";
-import { QuitConfirmContainer } from "~/features/session-status/quit-confirm.container";
-import { SessionStatusContainer } from "~/features/session-status/session-status.container";
 import { ShellContainer } from "~/features/shell/shell.container";
 import { SidebarFooterContainer } from "~/features/sidebar/sidebar-footer.container";
 import { SidebarContainer } from "~/features/sidebar/sidebar.container";
@@ -43,13 +40,10 @@ function AppLayout() {
     select: (matches) => matches.at(-1)?.staticData,
   });
   useRememberLastPlace();
-  useTaskRunningFeed();
 
   return (
     <>
       <ServerBannerContainer />
-      <SessionStatusContainer />
-      <QuitConfirmContainer />
       <PasteToAgentContainer />
       <ArchiveConfirmContainer />
       <TerminalPreloadContainer />

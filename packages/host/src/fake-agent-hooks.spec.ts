@@ -302,6 +302,25 @@ describe("the fake claude's hooks", () => {
   );
 
   it(
+    "posts a hook after the delay asked, once the line typed is long gone",
+    async () => {
+      const agent = signedAgent();
+
+      type(agent, "hook-later 300 Stop");
+      expect(received).toEqual([]);
+      await vi.waitFor(
+        () => {
+          expect(agent.output()).toContain("hooked:Stop:200");
+        },
+        { timeout: TEST_TIMEOUT_MS },
+      );
+
+      expect(received.map(({ url }) => url)).toEqual(["/hook/Stop"]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
     "writes a file as the Write tool would, then posts its PostToolUse with the absolute path",
     async () => {
       const agent = signedAgent();

@@ -1,12 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, Outlet } from "@tanstack/react-router";
+import {
+  createRootRouteWithContext,
+  Outlet,
+  useMatches,
+} from "@tanstack/react-router";
 
+import { useTaskRunningFeed } from "~/api/task-running.queries";
 import { BannerSlotProvider } from "~/components/app-shell/banner-slot";
 import { ToasterMount } from "~/components/app-shell/toaster-mount";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { CommandMenuContainer } from "~/features/command-menu/command-menu.container";
 import { HostConnectionContainer } from "~/features/host/host-connection.container";
 import { ServerCompatibilityContainer } from "~/features/server/server-compatibility.container";
+import { QuitConfirmContainer } from "~/features/session-status/quit-confirm.container";
+import { SessionStatusContainer } from "~/features/session-status/session-status.container";
 import { ShortcutsContainer } from "~/features/shortcuts/shortcuts.container";
 import { SyncStatusContainer } from "~/features/sync/sync-status.container";
 import { useAppLink } from "~/hooks/use-app-link";
@@ -19,8 +26,25 @@ import {
 
 export type RouterContext = { queryClient: QueryClient };
 
+const OPEN_APP_ROUTES: ReadonlySet<string> = new Set(["/_app", "/settings"]);
+
+function OpenAppFeeds() {
+  useTaskRunningFeed();
+
+  return (
+    <>
+      <SessionStatusContainer />
+      <QuitConfirmContainer />
+    </>
+  );
+}
+
 function RootLayout() {
   useAppLink();
+  const open = useMatches({
+    select: (matches) =>
+      matches.some((match) => OPEN_APP_ROUTES.has(match.routeId)),
+  });
 
   return (
     <TooltipProvider>
@@ -31,6 +55,7 @@ function RootLayout() {
         <CommandMenuContainer />
         <ServerCompatibilityContainer />
         <SyncStatusContainer />
+        {open && <OpenAppFeeds />}
         <Outlet />
       </BannerSlotProvider>
     </TooltipProvider>

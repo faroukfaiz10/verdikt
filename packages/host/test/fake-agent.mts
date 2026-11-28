@@ -42,6 +42,7 @@ const LINK_COMMAND = /^link (\S+)$/;
 const HOOK_COMMAND = /^hook ([A-Za-z]+)(?: (.+))?$/;
 const HOOK_BIG_COMMAND = /^hook-big ([A-Za-z]+) (\d+)$/;
 const HOOK_FLOOD_COMMAND = /^hook-flood (\d+) (\d+)$/;
+const HOOK_LATER_COMMAND = /^hook-later (\d+) ([A-Za-z]+)$/;
 const HEADER_VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g;
 const CRASH_EXIT_CODE = 1;
 const PLAIN_COMMAND = /^plain (\S+)$/;
@@ -336,6 +337,18 @@ function hook(event: string, fields: Record<string, unknown>): void {
   });
 }
 
+function hookLater(delayMs: number, event: string): void {
+  setTimeout(() => {
+    void postHook(event, {}).then((outcome) => {
+      appendFileSync(
+        stateFile,
+        `${JSON.stringify({ name: "hook-later", pid: process.pid, event, outcome })}\n`,
+      );
+      process.stdout.write(`hooked:${event}:${outcome}\r\n`);
+    });
+  }, delayMs);
+}
+
 function padding(bytes: number): Record<string, unknown> {
   return { padding: "x".repeat(bytes) };
 }
@@ -357,6 +370,7 @@ function typedHook(typed: string): boolean {
   const posted = HOOK_COMMAND.exec(typed);
   const big = HOOK_BIG_COMMAND.exec(typed);
   const flooding = HOOK_FLOOD_COMMAND.exec(typed);
+  const later = HOOK_LATER_COMMAND.exec(typed);
   if (posted !== null) {
     const fields: unknown =
       posted[2] === undefined ? {} : JSON.parse(posted[2]);
@@ -365,6 +379,8 @@ function typedHook(typed: string): boolean {
     hook(big[1] ?? "", padding(Number(big[2])));
   } else if (flooding !== null) {
     void floodHooks(Number(flooding[1]), Number(flooding[2]));
+  } else if (later !== null) {
+    hookLater(Number(later[1]), later[2] ?? "");
   } else if (typed === "crash") {
     exitWith(CRASH_EXIT_CODE);
   } else {

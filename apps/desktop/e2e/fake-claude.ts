@@ -209,6 +209,14 @@ export function laterWritten(stateFile: string): boolean {
   return written(stateFile, "later") > 0;
 }
 
+export function hookedLater(stateFile: string, event: string): boolean {
+  return writtenEntries(stateFile).some(
+    (entry) =>
+      named(entry, "hook-later") &&
+      Reflect.get(Object(entry), "event") === event,
+  );
+}
+
 export function failedLater(stateFile: string): boolean {
   return written(stateFile, "fail-later") > 0;
 }

@@ -6,6 +6,7 @@ import {
   test,
 } from "@playwright/test";
 
+import { withCoresAwake } from "./awake-cores.js";
 import { answeredAtLoad, hostCalls, watchHostCalls } from "./host-calls.js";
 import { TIMING_TAG, withApp } from "./launch-app.js";
 import { mockupTasks } from "./mockup-tasks.js";
@@ -282,10 +283,13 @@ test(
         await page.waitForTimeout(WARM_UP_MS);
         await watchKeystrokes(page);
 
-        let perRound = 0;
-        for (let round = 0; round < ROUNDS; round += 1) {
-          perRound = await typeAndDelete(app, page);
-        }
+        const perRound = await withCoresAwake(async () => {
+          let typed = 0;
+          for (let round = 0; round < ROUNDS; round += 1) {
+            typed = await typeAndDelete(app, page);
+          }
+          return typed;
+        });
 
         const keystrokes = await keystrokesSeen(page);
         expect(keystrokes).toHaveLength(ROUNDS * perRound);

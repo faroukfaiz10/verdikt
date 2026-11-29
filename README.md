@@ -1,6 +1,9 @@
-<!-- TODO(maintainer): add the logo, light and dark, with a <picture> element. -->
-
-# Verdikt
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+    <img src="docs/assets/logo-light.svg" alt="Verdikt" height="56" />
+  </picture>
+</h1>
 
 **Prompt coding agents, review what they write, then ship.**
 

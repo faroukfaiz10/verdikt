@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795951905844,
+  "lastUpdate": 1795952817921,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -57,6 +57,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/cff46d29492b9e942adf1cbe92f956872a9b30c5"
         },
         "date": 1795951904948,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225560,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19906,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "f06ee1a3419ea553bd0ce2a12b3f55f942d65952",
+          "message": "build(deps): update dependencies with Renovate instead of Dependabot\n\nRenovate reads pnpm's catalogs and devEngines and keeps a dependency\ndashboard. Same policy as before: weekly, one grouped pull request per\necosystem with majors apart, merged by hand. Its minimum release age\nmatches the one pnpm enforces at install.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:28:58+01:00",
+          "tree_id": "4da41502c56cb094df6d41c771d71bdce920e5ee",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/f06ee1a3419ea553bd0ce2a12b3f55f942d65952"
+        },
+        "date": 1795952817122,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

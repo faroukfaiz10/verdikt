@@ -241,6 +241,9 @@ test("⌘K goes to the Archived page, and finds an archived session, greyed out,
     async (app) => {
       const page = await app.firstWindow();
       await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/u);
+      await expect(
+        page.getByRole("heading", { level: 1, name: RATE_LIMITING }),
+      ).toBeVisible();
 
       await sendKeys(app, COMMAND_K);
       const goTo = commandMenu(page).getByRole("group", { name: "Go to" });

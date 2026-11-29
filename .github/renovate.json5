@@ -1,0 +1,16 @@
+// Weekly dependency updates, one grouped pull request per ecosystem, majors
+// apart. They are reviewed and merged by hand, never automatically.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  schedule: ["before 6am on monday"],
+  // Matches `minimumReleaseAge` in pnpm-workspace.yaml (5760 minutes), which
+  // refuses younger releases at install.
+  minimumReleaseAge: "4 days",
+  internalChecksFilter: "strict",
+  automerge: false,
+  packageRules: [
+    { matchManagers: ["npm"], groupName: "npm" },
+    { matchManagers: ["github-actions"], groupName: "github-actions" },
+  ],
+}

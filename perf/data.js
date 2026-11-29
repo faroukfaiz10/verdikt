@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795985726480,
+  "lastUpdate": 1795985989655,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -499,6 +499,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/0238f76926f89908d3937f8a30083cb046e1b54d"
         },
         "date": 1795985726005,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225572,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "20ac1da1bbcf1025b7d0d014727bb8da7f8f61bf",
+          "message": "docs(readme): show comment threads in the task screenshot\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T21:43:40+01:00",
+          "tree_id": "780465dbea65113ea7e057f7119df39132e24687",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/20ac1da1bbcf1025b7d0d014727bb8da7f8f61bf"
+        },
+        "date": 1795985988786,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

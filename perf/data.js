@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795950689924,
+  "lastUpdate": 1795951905844,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -23,6 +23,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/addf3470c55ec85bb980a25ce4fff3d4685f88b0"
         },
         "date": 1795950689506,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225560,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19906,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "cff46d29492b9e942adf1cbe92f956872a9b30c5",
+          "message": "fix(lint): waive the Node.js runtime pnpm installs, whose license reads as Unknown on the CI\n\nSince `devEngines.runtime` downloads Node.js, `pnpm licenses list` reports it as\nthe package `node`. On the macOS runners pnpm cannot read its license and calls\nit Unknown, which failed `lint:licenses`. Node.js is MIT, and the app ships\nElectron's Node, not this one.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:13:12+01:00",
+          "tree_id": "250b1ac4fe77386decf8049700743feb0e9d26ae",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/cff46d29492b9e942adf1cbe92f956872a9b30c5"
+        },
+        "date": 1795951904948,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

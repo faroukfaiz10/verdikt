@@ -5,6 +5,7 @@
   "include-v-in-tag": true,
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": false,
+  "initial-version": "0.1.0",
   "bootstrap-sha": "63f175a5f80d79809058f8d40a423547b7f20179",
   "pull-request-title-pattern": "chore: release ${version}",
   "packages": {

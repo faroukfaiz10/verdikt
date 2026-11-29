@@ -2,9 +2,8 @@
 # accepted (`Closes #123`), or it is closed with a note saying why. Members,
 # collaborators, anyone who can write to the repository (a member whose
 # membership is private shows as a contributor) and bots are exempt. It runs on
-# pull_request_target, with a
-# token that may close the pull request, so it checks nothing out and runs none
-# of the pull request's code.
+# pull_request_target, with a token that may close the pull request, so it
+# checks nothing out and runs none of the pull request's code.
 name: Pull request policy
 
 on:

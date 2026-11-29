@@ -29,6 +29,11 @@ describe("the license list", () => {
     ["a font under its waiver", "OFL-1.1", "@fontsource-variable/inter"],
     ["caniuse-lite under its waiver", "CC-BY-4.0", "caniuse-lite"],
     ["truncate-utf8-bytes under its waiver", "WTFPL", "truncate-utf8-bytes"],
+    [
+      "the Node.js runtime of devEngines, whose license pnpm reads as Unknown on the CI",
+      "Unknown",
+      "node",
+    ],
     ["a forbidden license", "GPL-3.0-only", undefined, true],
     ["an unknown license", "Unknown", undefined, true],
     [

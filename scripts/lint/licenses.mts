@@ -39,6 +39,7 @@ const WAIVERS = [
   { name: /^truncate-utf8-bytes$/, license: "WTFPL" },
   { name: /^argparse$/, license: "PSF-2.0" },
   { name: /^@pierre\/highlights$/, license: "apache-2.0" },
+  { name: /^node$/, license: "Unknown" },
 ];
 const FLAT_PARENTHESES = /^\(([^()]*)\)$/;
 const OR = /\s+OR\s+/;

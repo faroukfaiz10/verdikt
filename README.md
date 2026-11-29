@@ -1,15 +1,16 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
-    <img src="docs/assets/logo-light.svg" alt="Verdikt" height="56" />
-  </picture>
-</h1>
+<p align="center">
+  <img src="apps/desktop/build/icon.svg" alt="" width="128" height="128" />
+</p>
 
-**Agents write. You decide.**
+<h1 align="center">Verdikt</h1>
 
-[![CI](https://github.com/verdikt-sh/verdikt/actions/workflows/ci.yml/badge.svg)](https://github.com/verdikt-sh/verdikt/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/verdikt-sh/verdikt?include_prereleases&sort=semver)](https://github.com/verdikt-sh/verdikt/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p align="center"><strong>Agents write. You decide.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/verdikt-sh/verdikt/actions/workflows/ci.yml"><img src="https://github.com/verdikt-sh/verdikt/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/verdikt-sh/verdikt/releases"><img src="https://img.shields.io/github/v/release/verdikt-sh/verdikt?include_prereleases&amp;sort=semver" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
+</p>
 
 <!-- TODO(maintainer): add a screenshot of the task view. -->
 

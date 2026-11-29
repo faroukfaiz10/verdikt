@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795984722114,
+  "lastUpdate": 1795985015736,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -431,6 +431,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/d6a89352627acf0810209e0e640641cebe50f9ac"
         },
         "date": 1795984721669,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225572,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "634d6d4e800a346c891ca513b751f75cd5db867c",
+          "message": "chore: release 0.1.1 (#5)",
+          "timestamp": "2026-11-29T21:27:22+01:00",
+          "tree_id": "06ac89a40bbcad934ec2850ab37509093a94a0cb",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/634d6d4e800a346c891ca513b751f75cd5db867c"
+        },
+        "date": 1795985015068,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

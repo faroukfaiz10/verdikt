@@ -6,7 +6,8 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "onFail": "error"
+      "version": "12.15.0",
+      "onFail": "download"
     },
     "runtime": {
       "name": "node",

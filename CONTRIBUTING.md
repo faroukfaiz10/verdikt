@@ -9,7 +9,7 @@ Every change starts as an issue, so that nobody spends time on a pull request th
 - **A bug**: open an issue with the Bug form. Give the steps to reproduce it, what you expected and what happened, and your Verdikt and macOS versions.
 - **A feature**: open an issue with the Feature form. Say what you are trying to do and why the app does not let you do it today, before how it should work.
 - **Anything else** that needs a change in the repository, such as docs or tooling: the Other form.
-- **A question or an idea still taking shape**: [GitHub Discussions](https://github.com/verdikt-sh/verdikt/discussions), not an issue.
+- **A question or an idea still taking shape**: the Other form too.
 - **A security issue**: never a public issue; see [`SECURITY.md`](SECURITY.md).
 
 Write the issue yourself, in your own words. An issue a person wrote, with what they saw and what they need, is worth more to us than a long generated one, and the forms ask you to confirm it.

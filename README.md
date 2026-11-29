@@ -86,8 +86,7 @@ pnpm check     # lint, typecheck and unit tests, as the push hook runs them
 
 ## Community
 
-- Questions and ideas: [GitHub Discussions](https://github.com/verdikt-sh/verdikt/discussions).
-- Bugs and feature requests: [GitHub Issues](https://github.com/verdikt-sh/verdikt/issues).
+- Bugs, feature requests, questions and ideas: [GitHub Issues](https://github.com/verdikt-sh/verdikt/issues).
 - Security issues: see [`SECURITY.md`](SECURITY.md), never a public issue.
 
 Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).

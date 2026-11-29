@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795965690660,
+  "lastUpdate": 1795966692510,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -261,6 +261,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/432c015c897a3f8f1734d240c2c38a6dd5cf3a5e"
         },
         "date": 1795965689650,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "1bc72e1ec033518a81c5b11ae860c836f1492ab7",
+          "message": "docs(readme): head the README with the app icon, centred\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T16:03:08+01:00",
+          "tree_id": "e9973cae83cabc8ed31080601c5873317ff90f5c",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/1bc72e1ec033518a81c5b11ae860c836f1492ab7"
+        },
+        "date": 1795966691530,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

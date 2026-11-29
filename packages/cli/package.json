@@ -7,7 +7,7 @@
       "onFail": "error"
     }
   },
-  "description": "Verdikt — prompt AI agents, review the spec, then ship. Work in progress.",
+  "description": "Verdikt — agents write, you decide. Work in progress.",
   "license": "MIT",
   "homepage": "https://github.com/verdikt-sh/verdikt#readme",
   "repository": {

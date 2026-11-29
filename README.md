@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-**Prompt coding agents, review what they write, then ship.**
+**Agents write. You decide.**
 
 [![CI](https://github.com/verdikt-sh/verdikt/actions/workflows/ci.yml/badge.svg)](https://github.com/verdikt-sh/verdikt/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/verdikt-sh/verdikt?include_prereleases&sort=semver)](https://github.com/verdikt-sh/verdikt/releases)

@@ -4,7 +4,7 @@ import { app, Menu, type MenuItemConstructorOptions, shell } from "electron";
 
 import { openExternally } from "./security.js";
 
-const HOMEPAGE = "https://verdikt.sh";
+const HOMEPAGE = "https://github.com/verdikt-sh/verdikt";
 
 const MOVED_CLOSE_WINDOW = "Shift+Command+W";
 
@@ -53,7 +53,7 @@ export function buildAppMenu(logger: Logger): Menu {
       role: "help",
       submenu: [
         {
-          label: "Verdikt Website",
+          label: "Verdikt on GitHub",
           click: () => {
             openExternally(HOMEPAGE, logger);
           },

@@ -9,7 +9,7 @@
   },
   "description": "Verdikt — prompt AI agents, review the spec, then ship. Work in progress.",
   "license": "MIT",
-  "homepage": "https://verdikt.sh",
+  "homepage": "https://github.com/verdikt-sh/verdikt#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/verdikt-sh/verdikt.git"

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795965390546,
+  "lastUpdate": 1795965690660,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -227,6 +227,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/2ce89184645f9898c27c026f03c316036315053a"
         },
         "date": 1795965389829,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "432c015c897a3f8f1734d240c2c38a6dd5cf3a5e",
+          "message": "build(release): start Verdikt at 0.1.0 instead of 1.0.0\n\nWith no release yet, release-please proposed 1.0.0 for the first one. Also\nrewraps the pull request policy's header comment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T15:57:15+01:00",
+          "tree_id": "efdd75b739ffa4db149145afe2283c5eefb99f03",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/432c015c897a3f8f1734d240c2c38a6dd5cf3a5e"
+        },
+        "date": 1795965689650,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

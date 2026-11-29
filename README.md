@@ -12,7 +12,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
 </p>
 
-<!-- TODO(maintainer): add a screenshot of the task view. -->
+<p align="center">
+  <img src="docs/assets/task-view.png" alt="A task in Verdikt: the agent's terminal beside the plan it wrote" width="100%" />
+</p>
 
 ## What is Verdikt
 

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795953845169,
+  "lastUpdate": 1795954657171,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -135,6 +135,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial CSS (gzip)",
             "value": 19906,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "711def741a0f16d540a0729395d52385cf120542",
+          "message": "feat(brand): give Verdikt its logo, the \"V.\" mark\n\nThe letter V in ink with a full stop in the brand colour: a verdict is\nfinal. It becomes the README's heading (light and dark), the macOS app\nicon electron-builder picks up from build/, the web favicon (following the\nsystem theme) and the mark the app shows on First launch, the server link\ntiles and About.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:59:07+01:00",
+          "tree_id": "4184be7ade0f3a78fdb719a52b720e6ae95e78e9",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/711def741a0f16d540a0729395d52385cf120542"
+        },
+        "date": 1795954656732,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
             "unit": "bytes"
           }
         ]

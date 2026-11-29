@@ -187,8 +187,10 @@ export function loadSettings(queryClient: QueryClient) {
 }
 
 export function scriptRunQuery(taskId: string, script: ScriptName) {
-  return orpc.script.get.queryOptions({
-    input: { taskId, script },
+  const input = { taskId, script };
+  return queryOptions({
+    queryKey: orpc.script.get.queryKey({ input }),
+    queryFn: () => orpc.script.get.call(input),
     refetchOnWindowFocus: false,
   });
 }

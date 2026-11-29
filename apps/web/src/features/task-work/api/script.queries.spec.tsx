@@ -197,3 +197,33 @@ it("follows nothing for a run that is not under way", async () => {
   });
   expect(host.watchRun).not.toHaveBeenCalled();
 });
+
+it("reads the run once when the screen showing it gives way to another while the read is under way", async () => {
+  const read = Promise.withResolvers<unknown>();
+  host.get.mockReturnValue(read.promise);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const shared = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+
+  const { unmount } = renderHook(() => useScriptRun(TASK_ID, "launch"), {
+    wrapper: shared,
+  });
+  await vi.waitFor(() => {
+    expect(host.get).toHaveBeenCalledTimes(1);
+  });
+  unmount();
+  const { result } = renderHook(() => useScriptRun(TASK_ID, "launch"), {
+    wrapper: shared,
+  });
+  read.resolve(
+    run({ state: { status: "waiting", question: null, end: null } }),
+  );
+
+  await vi.waitFor(() => {
+    expect(result.current.data?.state.status).toBe("waiting");
+  });
+  expect(host.get).toHaveBeenCalledTimes(1);
+});

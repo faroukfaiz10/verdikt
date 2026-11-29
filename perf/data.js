@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795954657171,
+  "lastUpdate": 1795955312034,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -159,6 +159,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/711def741a0f16d540a0729395d52385cf120542"
         },
         "date": 1795954656732,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "a82f9dfa30e42522975c90a15099b18229197c7b",
+          "message": "docs(conduct): drop the conduct address, which does not exist yet\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T13:09:14+01:00",
+          "tree_id": "e99592d06544001615fa61d1008219c77a145290",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/a82f9dfa30e42522975c90a15099b18229197c7b"
+        },
+        "date": 1795955311595,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

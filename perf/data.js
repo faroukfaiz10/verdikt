@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795972951060,
+  "lastUpdate": 1795984722114,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -397,6 +397,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/a744fa5e7aee83ebfad0ec80433a22e171786ffe"
         },
         "date": 1795972950621,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225572,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "d6a89352627acf0810209e0e640641cebe50f9ac",
+          "message": "docs(readme): show a task under the badges\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T21:19:17+01:00",
+          "tree_id": "e432267776b3177aa47d80993c4c55ba6866927f",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/d6a89352627acf0810209e0e640641cebe50f9ac"
+        },
+        "date": 1795984721669,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

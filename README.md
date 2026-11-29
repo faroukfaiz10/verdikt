@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/task-view.png" alt="A task in Verdikt: the agent's terminal beside the plan it wrote" width="100%" />
+  <img src="docs/assets/task-view.png" alt="A task in Verdikt: the agent's terminal beside the plan it wrote, with a teammate's comment thread" width="100%" />
 </p>
 
 ## What is Verdikt

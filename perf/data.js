@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795966692510,
+  "lastUpdate": 1795969241292,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -295,6 +295,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/1bc72e1ec033518a81c5b11ae860c836f1492ab7"
         },
         "date": 1795966691530,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "7c89c4353079b01ed24021e42ee7a6b06d5bcc2c",
+          "message": "test(reader): send ⌘F again until the find field has the focus\n\nThe page tells the main process that the focus left the terminal over\nan asynchronous message, and the spec sent ⌘F straight after the click\nthat moved it. When the key arrived first, the shortcut broker still\ncounted the terminal as focused and let ⌘F through to it, so the find\nbar never opened. The spec now sends ⌘F until the field has the focus,\nas file-search.spec.ts does for ⌘,.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T17:01:20+01:00",
+          "tree_id": "c47ad1dad6ade263cba5d825e789605232a8ace2",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/7c89c4353079b01ed24021e42ee7a6b06d5bcc2c"
+        },
+        "date": 1795969240819,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

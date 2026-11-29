@@ -89,7 +89,7 @@ export class WorktreeFileListService
     const listed = this.use(taskId);
     const known = listed.files.latest;
     if (known !== null) {
-      void this.scanWhenOn(listed);
+      this.signals.runBehind(() => this.scanWhenOn(listed));
       return responseOf(known);
     }
     await this.scanWhenOn(listed);
@@ -109,7 +109,7 @@ export class WorktreeFileListService
   ): AsyncGenerator<WorktreeFileListResponseDto> {
     const listed = this.use(taskId);
     listed.viewers += 1;
-    void this.scanWhenOn(listed);
+    this.signals.runBehind(() => this.scanWhenOn(listed));
     try {
       for await (const change of listed.files.changes({ after, signal })) {
         yield responseOf(change);

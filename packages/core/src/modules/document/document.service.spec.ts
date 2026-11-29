@@ -25,6 +25,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const TASK_ID = documentTaskId(1);
 const SLUG = "fix-the-login";
 const QUIET_MS = 30;
+const PLAN_AT = new Date("2026-11-01T08:00:00.000Z");
+const REVIEW_AT = new Date("2026-11-01T09:00:00.000Z");
 
 type Changes = AsyncIterator<DocumentListChangeResponseDto>;
 
@@ -348,13 +350,21 @@ describe("DocumentService", () => {
       expect(bed.watcher.watched).toEqual([]);
     });
 
-    bed.disk.writeFile({ path: `${folder}/plan.md`, content: "# Plan" });
+    bed.disk.writeFile({
+      path: `${folder}/plan.md`,
+      content: "# Plan",
+      at: PLAN_AT,
+    });
     await bed.documents.rescan(TASK_ID);
     bed.events.publish(
       new WorktreeReadyEvent(TASK_ID, "/code/platform", folder),
     );
-    await delay(QUIET_MS);
-    bed.disk.writeFile({ path: `${folder}/review.md`, content: "# Review" });
+    await bed.settled();
+    bed.disk.writeFile({
+      path: `${folder}/review.md`,
+      content: "# Review",
+      at: REVIEW_AT,
+    });
     await bed.turnTask({ index: 1, state: "on" });
 
     expect(namesOf(await take(changes))).toEqual([
@@ -437,11 +447,19 @@ describe("DocumentService", () => {
     });
     const [letGo] = bed.watcher.started;
 
-    bed.disk.writeFile({ path: `${folder}/plan.md`, content: "# Plan" });
+    bed.disk.writeFile({
+      path: `${folder}/plan.md`,
+      content: "# Plan",
+      at: PLAN_AT,
+    });
     letGo?.input.onSignal("changed");
     letGo?.input.onSignal("lost");
-    await delay(QUIET_MS);
-    bed.disk.writeFile({ path: `${folder}/review.md`, content: "# Review" });
+    await bed.settled();
+    bed.disk.writeFile({
+      path: `${folder}/review.md`,
+      content: "# Review",
+      at: REVIEW_AT,
+    });
     await bed.turnTask({ index: 1, state: "on" });
 
     expect(namesOf(await take(changes))).toEqual([
@@ -824,7 +842,7 @@ describe("DocumentService and what a session of the task writes", () => {
       expect(stateRead).toHaveBeenCalled();
     });
     await stateRead.mock.results.at(-1)?.value;
-    await delay(QUIET_MS);
+    await bed.settled();
     expect(reads).not.toHaveBeenCalled();
   });
 });
@@ -949,7 +967,7 @@ describe("DocumentService's worktree files", () => {
     bed.events.publish(
       new WorktreeReadyEvent(TASK_ID, "/code/platform", bed.worktreeOf(SLUG)),
     );
-    await delay(QUIET_MS);
+    await bed.settled();
     expect(bed.files.calls).toEqual([]);
     await bed.turnTask({ index: 1, state: "on" });
 

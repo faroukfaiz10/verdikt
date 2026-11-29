@@ -141,7 +141,9 @@ export class DocumentWatchService
     const watched = this.watched.get(taskId) ?? this.unwatched(taskId);
     this.watched.set(taskId, watched);
     watched.viewers += 1;
-    void this.signals.whenOn(taskId, () => this.armAndRead(watched));
+    this.signals.runBehind(() =>
+      this.signals.whenOn(taskId, () => this.armAndRead(watched)),
+    );
     return watched;
   }
 
@@ -242,7 +244,7 @@ export class DocumentWatchService
     }
     watched.watch = watch;
     if (subscription.lost) {
-      void this.lose(watched, watch);
+      this.signals.runBehind(() => this.lose(watched, watch));
     }
   }
 
@@ -268,10 +270,10 @@ export class DocumentWatchService
       return;
     }
     if (signal === "changed") {
-      void this.signals.rescan(watched.taskId);
+      this.signals.runBehind(() => this.signals.rescan(watched.taskId));
       return;
     }
-    void this.lose(watched, watch);
+    this.signals.runBehind(() => this.lose(watched, watch));
   }
 
   private async lose(watched: Watched, watch: FileWatch): Promise<void> {

@@ -13,9 +13,9 @@ export class DocumentTurnService implements IEventHandler<
 
   public handle(event: TaskStateChangedEvent | WorktreeReadyEvent): void {
     if (event instanceof TaskStateChangedEvent && event.state === "off") {
-      void this.signals.turnOff(event.taskId);
+      this.signals.runBehind(() => this.signals.turnOff(event.taskId));
       return;
     }
-    void this.signals.rescan(event.taskId);
+    this.signals.runBehind(() => this.signals.rescan(event.taskId));
   }
 }

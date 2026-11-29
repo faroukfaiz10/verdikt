@@ -33,6 +33,6 @@ export class DocumentSessionService implements IEventHandler<
       });
       return;
     }
-    void this.signals.rescan(event.taskId);
+    this.signals.runBehind(() => this.signals.rescan(event.taskId));
   }
 }

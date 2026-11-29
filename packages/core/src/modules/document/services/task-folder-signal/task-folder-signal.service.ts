@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { type BeforeApplicationShutdown, Injectable } from "@nestjs/common";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
 import {
@@ -16,9 +16,11 @@ interface StateCheck {
 }
 
 @Injectable()
-export class TaskFolderSignalService {
+export class TaskFolderSignalService implements BeforeApplicationShutdown {
   private readonly handlers: TaskFolderSignalHandler[] = [];
   private readonly checks = new Map<string, Set<StateCheck>>();
+  private readonly behind = new Set<Promise<void>>();
+  private closing = false;
   private readonly logger: LoggerPort;
 
   public constructor(
@@ -48,6 +50,28 @@ export class TaskFolderSignalService {
     return this.whenOn(taskId, async () => {
       await Promise.all(this.handlers.map((handler) => handler.rescan(taskId)));
     });
+  }
+
+  public runBehind(work: () => Promise<void>): void {
+    if (this.closing) {
+      return;
+    }
+    const running = work().catch((error: unknown) => {
+      this.logger.error("a signal of a task folder failed", { err: error });
+    });
+    this.behind.add(running);
+    void running.finally(() => this.behind.delete(running));
+  }
+
+  public async settled(): Promise<void> {
+    while (this.behind.size > 0) {
+      await Promise.all(this.behind);
+    }
+  }
+
+  public async beforeApplicationShutdown(): Promise<void> {
+    this.closing = true;
+    await this.settled();
   }
 
   public async turnOff(taskId: string): Promise<void> {

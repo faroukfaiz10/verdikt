@@ -6,6 +6,7 @@ import {
   DOCUMENT_REPOSITORY,
   type DocumentRepositoryPort,
 } from "@repo/core/modules/shareable-document/database/document/document.repository.port";
+import { DocumentScanService } from "@repo/core/modules/shareable-document/services/document-scan/document-scan.service";
 import type { DocumentSaveArgs } from "@repo/core/modules/shareable-document/shareable-document.service";
 import {
   bootDocuments,
@@ -141,6 +142,25 @@ describe("DocumentScanService", () => {
     expect((await rows()).map(({ path }) => path.split("/").at(-1))).toEqual([
       "task.md",
     ]);
+  });
+
+  it("finishes the scan a new task started before the app closes", async () => {
+    await connect();
+    const scans = bed.module.get(DocumentScanService);
+    const rescan = scans.rescan.bind(scans);
+    const started: Promise<void>[] = [];
+    vi.spyOn(scans, "rescan").mockImplementation((taskId) => {
+      const scanned = rescan(taskId);
+      started.push(scanned);
+      return scanned;
+    });
+    await bed.createTask({ index: 2, title: "Fix the logout" });
+
+    await bed.module.close();
+    await Promise.all(started);
+
+    expect(started).toHaveLength(1);
+    expect(bed.logger.messages("error")).toEqual([]);
   });
 
   it("does not read again a file whose stamp did not move", async () => {

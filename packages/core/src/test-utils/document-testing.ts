@@ -1,5 +1,6 @@
 import { CoreDocumentModule } from "@repo/core/modules/document/document.module";
 import { DocumentService } from "@repo/core/modules/document/document.service";
+import { TaskFolderSignalService } from "@repo/core/modules/document/services/task-folder-signal/task-folder-signal.service";
 import { CoreShareableDocumentModule } from "@repo/core/modules/shareable-document/shareable-document.module";
 import { ShareableDocumentService } from "@repo/core/modules/shareable-document/shareable-document.service";
 import { CreateTaskCommand } from "@repo/core/modules/task/commands/create-task/create-task.command";
@@ -21,6 +22,7 @@ export interface DocumentBed extends TaskCreationBed {
   shareable: ShareableDocumentService;
   createTask: (input: { index: number; title: string }) => Promise<void>;
   turnTask: (input: { index: number; state: TaskState }) => Promise<void>;
+  settled: () => Promise<void>;
   taskFolderOf: (slug: string) => string;
   worktreeOf: (slug: string) => string;
 }
@@ -73,6 +75,7 @@ export async function bootDocuments({
         new TurnTaskCommand({ taskId: documentTaskId(index), state }),
       ),
     worktreeOf: (slug) => `${DOCUMENT_TEST_WORKTREES}/${slug}`,
+    settled: () => bed.module.get(TaskFolderSignalService).settled(),
     taskFolderOf: (slug) =>
       `${DOCUMENT_TEST_WORKTREES}/${slug}/.verdikt/tasks/${slug}`,
   };

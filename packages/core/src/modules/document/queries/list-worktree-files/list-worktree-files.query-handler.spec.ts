@@ -1,5 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
-
 import { ListWorktreeFilesQuery } from "@repo/core/modules/document/queries/list-worktree-files/list-worktree-files.query";
 import { ListWorktreeFilesQueryHandler } from "@repo/core/modules/document/queries/list-worktree-files/list-worktree-files.query-handler";
 import { WorktreeFileListService } from "@repo/core/modules/document/services/worktree-file-list/worktree-file-list.service";
@@ -13,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TASK_ID = documentTaskId(1);
 const SLUG = "fix-the-login";
-const QUIET_MS = 30;
 
 describe("ListWorktreeFilesQueryHandler", () => {
   let bed: DocumentBed;
@@ -159,7 +156,7 @@ describe("ListWorktreeFilesQueryHandler", () => {
     bed.events.publish(
       new WorktreeReadyEvent(TASK_ID, "/code/platform", bed.worktreeOf(SLUG)),
     );
-    await delay(QUIET_MS);
+    await bed.settled();
 
     expect(callsOf(TASK_ID)).toBe(scans);
   });

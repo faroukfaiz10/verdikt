@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795952817921,
+  "lastUpdate": 1795953845169,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -91,6 +91,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/f06ee1a3419ea553bd0ce2a12b3f55f942d65952"
         },
         "date": 1795952817122,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225560,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19906,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "ebd13b1dbf0a7e43a0564ba469dfed3013202f4c",
+          "message": "fix(desktop): point the Help menu and the CLI's homepage to the GitHub repository\n\nverdikt.sh serves no site yet, so the Help menu's \"Verdikt Website\" opened\nnothing. It becomes \"Verdikt on GitHub\".\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T12:46:30+01:00",
+          "tree_id": "ab85e866acf39ee28f74420599dd411293ef23a1",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/ebd13b1dbf0a7e43a0564ba469dfed3013202f4c"
+        },
+        "date": 1795953844394,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

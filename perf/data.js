@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795985015736,
+  "lastUpdate": 1795985726480,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -465,6 +465,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/634d6d4e800a346c891ca513b751f75cd5db867c"
         },
         "date": 1795985015068,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225572,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "0238f76926f89908d3937f8a30083cb046e1b54d",
+          "message": "docs: send questions and ideas to issues, not Discussions\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T21:33:21+01:00",
+          "tree_id": "f7afda171fe4e9babd9e075d5aa9c8870455d784",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/0238f76926f89908d3937f8a30083cb046e1b54d"
+        },
+        "date": 1795985726005,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

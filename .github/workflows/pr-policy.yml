@@ -1,6 +1,8 @@
 # A pull request from outside the project closes an issue the maintainers
 # accepted (`Closes #123`), or it is closed with a note saying why. Members,
-# collaborators and bots are exempt. It runs on pull_request_target, with a
+# collaborators, anyone who can write to the repository (a member whose
+# membership is private shows as a contributor) and bots are exempt. It runs on
+# pull_request_target, with a
 # token that may close the pull request, so it checks nothing out and runs none
 # of the pull request's code.
 name: Pull request policy
@@ -28,6 +30,13 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const number = context.payload.pull_request.number;
+            const { data: access } =
+              await github.rest.repos.getCollaboratorPermissionLevel({
+                owner,
+                repo,
+                username: context.payload.pull_request.user.login,
+              });
+            if (["admin", "maintain", "write"].includes(access.permission)) return;
             const { repository } = await github.graphql(
               `query ($owner: String!, $repo: String!, $number: Int!) {
                 repository(owner: $owner, name: $repo) {

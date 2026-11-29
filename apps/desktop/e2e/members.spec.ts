@@ -192,7 +192,7 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
       });
       await expect(remove).toHaveCSS(
         "color",
-        await tokenColor(page, "var(--destructive)"),
+        await tokenColor(page, "var(--destructive-ink)"),
       );
       await expectNoAccessibilityViolations(page, { electron: true });
     });

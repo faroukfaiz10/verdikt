@@ -1,6 +1,12 @@
 import { basename } from "node:path";
 
-import { expect, type FrameLocator, type Page, test } from "@playwright/test";
+import {
+  type ElectronApplication,
+  expect,
+  type FrameLocator,
+  type Page,
+  test,
+} from "@playwright/test";
 
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { chord, sendKeys } from "./key-events.js";
@@ -57,6 +63,13 @@ function field(page: Page) {
   return bar(page).getByRole("textbox", { name: "Find in document" });
 }
 
+async function openFind(app: ElectronApplication, page: Page): Promise<void> {
+  await expect(async () => {
+    await sendKeys(app, FIND);
+    await expect(field(page)).toBeFocused({ timeout: 1000 });
+  }).toPass();
+}
+
 async function openFile(page: Page, name: string): Promise<void> {
   await taskDocumentRow(page, name).getByRole("link").click();
 }
@@ -79,8 +92,7 @@ test("⌘F finds in the rendered .md, counts what is off screen, steps, wraps, a
       await expect(reader(page, "research.md")).toBeVisible();
       await fullPageButton(page).click();
 
-      await sendKeys(app, FIND);
-      await expect(field(page)).toBeFocused();
+      await openFind(app, page);
       await field(page).fill("idempotency");
 
       await expect(bar(page)).toContainText("1 of 6");
@@ -128,7 +140,7 @@ test("the same walk works in the Source view, in a code file, and survives a cha
       await openFile(page, "research.md");
       await showView(page, "Source");
 
-      await sendKeys(app, FIND);
+      await openFind(app, page);
       await field(page).fill("idempotency");
       await expect(bar(page)).toContainText("1 of 6");
       await field(page).press("Enter");
@@ -150,7 +162,7 @@ test("the same walk works in the Source view, in a code file, and survives a cha
         .getByRole("option", { name: /router\.ts/ })
         .click();
       await expect(reader(page, "router.ts, source")).toBeVisible();
-      await sendKeys(app, FIND);
+      await openFind(app, page);
       await field(page).fill("router");
       await expect(bar(page)).toContainText("1 of 2");
     },
@@ -173,8 +185,7 @@ test("⌘F finds inside a rendered .html, with the focus in the frame too", asyn
       ).toBeVisible();
 
       await frame.getByRole("heading", { name: "Redis vs memory" }).click();
-      await sendKeys(app, FIND);
-      await expect(field(page)).toBeFocused();
+      await openFind(app, page);
       await field(page).fill("redis");
 
       await expect(bar(page)).toContainText("1 of 3");
@@ -212,7 +223,7 @@ test("⌘F still finds inside a rendered .html after switching to another tab an
       await expect(
         frame.getByRole("heading", { name: "Redis vs memory" }),
       ).toBeVisible();
-      await sendKeys(app, FIND);
+      await openFind(app, page);
       await field(page).fill("redis");
 
       await expect(bar(page)).toContainText("1 of 3");

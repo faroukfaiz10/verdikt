@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795955312034,
+  "lastUpdate": 1795965390546,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -193,6 +193,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/a82f9dfa30e42522975c90a15099b18229197c7b"
         },
         "date": 1795955311595,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "2ce89184645f9898c27c026f03c316036315053a",
+          "message": "fix(ci): let anyone who can write to the repository past the pull request policy\n\nA member whose organisation membership is private shows as a contributor in\nthe event's author_association, so the policy closed the release pull request\nrelease-please opened with the maintainer's token. It now asks for the\nauthor's permission on the repository.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T15:56:17+01:00",
+          "tree_id": "3e342b976c94d17aba0d378209c57805562f5481",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/2ce89184645f9898c27c026f03c316036315053a"
+        },
+        "date": 1795965389829,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795971012649,
+  "lastUpdate": 1795972951060,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -368,6 +368,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 225562,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "distinct": true,
+          "id": "a744fa5e7aee83ebfad0ec80433a22e171786ffe",
+          "message": "fix(task-work): read a launch run once when its screen gives way mid-read\n\nA new task lands on its session route, then on its Work route. Both\nscreens show the launch run under the same query key, but oRPC's query\nfunction reads the abort signal, so TanStack Query cancelled the first\nread when the session screen unmounted and the Work screen sent a\nsecond one. Reading a 20,000-line run twice is the waste\nscripts.spec.ts guards against, and it failed there on CI. The run's\nquery now calls the host without the signal, as openInQuery does, so\nthe next screen joins the read under way.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T18:01:59+01:00",
+          "tree_id": "883a9fc2f32164839e863a407520582aba3bcd7b",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/a744fa5e7aee83ebfad0ec80433a22e171786ffe"
+        },
+        "date": 1795972950621,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225572,
             "unit": "bytes"
           },
           {

@@ -5,10 +5,15 @@ import { join } from "node:path";
 import { withApp } from "./launch-app.js";
 import { startLaunchLog } from "./launched-processes.js";
 import { waitForLine } from "./log-files.js";
+import {
+  holdMachineClipboard,
+  releaseMachineClipboard,
+} from "./machine-clipboard.js";
 import { describeMachineLoad, isMachineBusy } from "./machine-load.js";
 
 export default async function warmUp(): Promise<void> {
   startLaunchLog();
+  holdMachineClipboard();
   if (isMachineBusy()) {
     console.warn(
       `the machine is busy (${describeMachineLoad()}): a failure tagged @timing may come from the machine, not the code`,
@@ -23,6 +28,9 @@ export default async function warmUp(): Promise<void> {
         match: (line) => line.msg === "host ready",
       });
     });
+  } catch (error) {
+    releaseMachineClipboard();
+    throw error;
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

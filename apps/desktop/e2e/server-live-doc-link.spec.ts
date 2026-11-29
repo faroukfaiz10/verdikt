@@ -14,7 +14,6 @@ import {
 } from "./board-screen.js";
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
-import { keepMachineClipboard } from "./machine-clipboard.js";
 import {
   reader,
   tab,
@@ -76,19 +75,14 @@ async function copiedLink(
   app: ElectronApplication,
   page: Page,
 ): Promise<string> {
-  const restore = await keepMachineClipboard(app);
-  try {
-    await taskPanel(page)
-      .getByRole("button", { name: "Copy link or path" })
-      .click();
-    await page.getByRole("menuitem", { name: "Copy link" }).click();
-    await expect(
-      page.locator("[data-sonner-toast]").filter({ hasText: "Link copied" }),
-    ).toBeVisible();
-    return await app.evaluate(({ clipboard }) => clipboard.readText());
-  } finally {
-    await restore();
-  }
+  await taskPanel(page)
+    .getByRole("button", { name: "Copy link or path" })
+    .click();
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "Link copied" }),
+  ).toBeVisible();
+  return await app.evaluate(({ clipboard }) => clipboard.readText());
 }
 
 test("on a real server, the link a member copies on their plan opens its server page, whose app link opens the plan for a colleague, and so does ⌘K", async () => {

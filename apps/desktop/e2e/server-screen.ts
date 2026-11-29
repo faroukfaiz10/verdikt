@@ -5,7 +5,6 @@ import {
   type Page,
 } from "@playwright/test";
 
-import { keepMachineClipboard } from "./machine-clipboard.js";
 import { heading } from "./new-task-screen.js";
 
 export const APP_URL = "verdikt-app://app/";
@@ -206,15 +205,10 @@ export async function pasteInCommandMenu(
   });
   await expect(commandMenu(page)).toBeVisible();
   await expect(page.getByRole("combobox")).toBeFocused();
-  const restore = await keepMachineClipboard(app);
-  try {
-    await app.evaluate(async ({ BrowserWindow, clipboard }, pasted) => {
-      await clipboard.writeText(pasted);
-      BrowserWindow.getAllWindows()[0]?.webContents.paste();
-    }, text);
-    await expect(page.getByRole("combobox")).toHaveValue(text);
-  } finally {
-    await restore();
-  }
+  await app.evaluate(async ({ BrowserWindow, clipboard }, pasted) => {
+    await clipboard.writeText(pasted);
+    BrowserWindow.getAllWindows()[0]?.webContents.paste();
+  }, text);
+  await expect(page.getByRole("combobox")).toHaveValue(text);
   return commandMenu(page).getByRole("group", { name: "Verdikt link" });
 }

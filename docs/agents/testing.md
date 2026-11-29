@@ -46,6 +46,8 @@ The end-to-end budgets follow the same rule: a desktop spec named `*-budget.spec
 
 A desktop spec that needs tasks, sessions or archives starts the app on them with the `seed` option of `withApp` (`apps/desktop/e2e/launch-app.ts`): before the launch it copies a database the real migrations made once per worker and writes the rows into it (`apps/desktop/e2e/seed-tasks.ts`), so the app reads them through its real services, and 5000 tasks cost a file copy and one transaction. `mockupTasks(count)` (`apps/desktop/e2e/mockup-tasks.ts`) gives the tasks of the mockup. A seeded task has a ready worktree on an empty folder and its sessions are off, as after a relaunch, so it reads paused; a session that works is a real one, played by the fake agent (`startHookedSession` in `apps/desktop/e2e/session-status-screen.ts`).
 
+A desktop spec copies to and pastes from the real clipboard of the Mac, which is the developer's. The run keeps it and puts it back, so a spec does nothing about it: the global setup (`apps/desktop/e2e/warm-up.ts`) keeps every item and type the clipboard held before the first test, and the global teardown (`no-leftovers.ts`) puts them back after the last, through `holdMachineClipboard` and `releaseMachineClipboard` of `apps/desktop/e2e/machine-clipboard.ts`. Runs of several worktrees share one claim in `/tmp`: the first to start keeps the clipboard and the last to end puts it back, and a run that died holds nothing. A spec reads the clipboard after its own copy, never what an earlier test left in it.
+
 A behaviour test that fails because the machine is loaded is repaired, by waiting on a state instead of a delay, or removed: it is never kept as it is (ADR-0115).
 
 ## The CI

@@ -18,7 +18,6 @@ import {
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
 import { readLog, waitForLine } from "./log-files.js";
-import { keepMachineClipboard } from "./machine-clipboard.js";
 import { fakeClaude, openNewTask } from "./new-task-screen.js";
 import { reader, tab, taskPanel, writeTaskDocument } from "./reader-screen.js";
 import {
@@ -93,22 +92,17 @@ async function copiesItsLink(
   link: string,
   { withPath = true }: { withPath?: boolean } = {},
 ): Promise<void> {
-  const restore = await keepMachineClipboard(app);
-  try {
-    if (withPath) {
-      await copyButton(page).click();
-      await linkEntry(page).click();
-    } else {
-      await taskPanel(page).getByRole("button", { name: "Copy link" }).click();
-    }
-
-    const copied = toast(page, "Link copied");
-    await expect(copied).toBeVisible();
-    await expect(copied).toContainText(link);
-    await expect.poll(() => clipboardText(app)).toBe(link);
-  } finally {
-    await restore();
+  if (withPath) {
+    await copyButton(page).click();
+    await linkEntry(page).click();
+  } else {
+    await taskPanel(page).getByRole("button", { name: "Copy link" }).click();
   }
+
+  const copied = toast(page, "Link copied");
+  await expect(copied).toBeVisible();
+  await expect(copied).toContainText(link);
+  await expect.poll(() => clipboardText(app)).toBe(link);
 }
 
 function taskIdIn(url: string): string {
@@ -415,15 +409,10 @@ test.describe("a document link", () => {
           await expect(
             page.getByRole("menuitem", { name: "Copy path" }),
           ).toBeEnabled();
-          const restore = await keepMachineClipboard(app);
-          try {
-            const before = await clipboardText(app);
-            await entry.click({ force: true });
-            await expect(toast(page, "Link copied")).toHaveCount(0);
-            expect(await clipboardText(app)).toBe(before);
-          } finally {
-            await restore();
-          }
+          const before = await clipboardText(app);
+          await entry.click({ force: true });
+          await expect(toast(page, "Link copied")).toHaveCount(0);
+          expect(await clipboardText(app)).toBe(before);
         },
         fakeClaude(),
       );

@@ -12,7 +12,6 @@ import {
 import { openDocument } from "./comments-screen.js";
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
-import { keepMachineClipboard } from "./machine-clipboard.js";
 import { fakeClaude } from "./new-task-screen.js";
 import { tab, taskPanel, writeTaskDocument } from "./reader-screen.js";
 import {
@@ -47,17 +46,12 @@ async function copied(
   copy: () => Promise<void>,
   said: string,
 ): Promise<string> {
-  const restore = await keepMachineClipboard(app);
-  try {
-    await copy();
-    const shown = toast(page, said);
-    await expect(shown).toBeVisible();
-    const text = await app.evaluate(({ clipboard }) => clipboard.readText());
-    await expect(shown).toContainText(text);
-    return text;
-  } finally {
-    await restore();
-  }
+  await copy();
+  const shown = toast(page, said);
+  await expect(shown).toBeVisible();
+  const text = await app.evaluate(({ clipboard }) => clipboard.readText());
+  await expect(shown).toContainText(text);
+  return text;
 }
 
 function fromMenu(page: Page, entry: "Copy link" | "Copy path") {

@@ -12,7 +12,6 @@ import {
 import { boardColumns, memberTask, openBoard } from "./board-screen.js";
 import { cleanCreatedTasks, createTask } from "./created-task.js";
 import { withApp } from "./launch-app.js";
-import { keepMachineClipboard } from "./machine-clipboard.js";
 import { reader, tab, taskPanel, writeTaskDocument } from "./reader-screen.js";
 import {
   connectTo,
@@ -118,19 +117,14 @@ async function copiedPath(
   app: ElectronApplication,
   page: Page,
 ): Promise<string> {
-  const restore = await keepMachineClipboard(app);
-  try {
-    await taskPanel(page)
-      .getByRole("button", { name: "Copy link or path" })
-      .click();
-    await page.getByRole("menuitem", { name: "Copy path" }).click();
-    await expect(
-      page.locator("[data-sonner-toast]").filter({ hasText: "Path copied" }),
-    ).toBeVisible();
-    return await app.evaluate(({ clipboard }) => clipboard.readText());
-  } finally {
-    await restore();
-  }
+  await taskPanel(page)
+    .getByRole("button", { name: "Copy link or path" })
+    .click();
+  await page.getByRole("menuitem", { name: "Copy path" }).click();
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "Path copied" }),
+  ).toBeVisible();
+  return await app.evaluate(({ clipboard }) => clipboard.readText());
 }
 
 async function archive(page: Page, title: string): Promise<void> {

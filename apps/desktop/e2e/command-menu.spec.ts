@@ -17,7 +17,6 @@ import {
 import { fakeShellEnv, installFakeClaude } from "./fake-claude.js";
 import { installFakeOpen, putFirst } from "./fake-open.js";
 import { withApp } from "./launch-app.js";
-import { keepMachineClipboard } from "./machine-clipboard.js";
 import { mockupTasks } from "./mockup-tasks.js";
 import { heading } from "./new-task-screen.js";
 import { writeTaskDocument } from "./reader-screen.js";
@@ -147,63 +146,58 @@ test("⌘K on a session runs the actions of its task: Open in, Copy branch name,
   await withApp(
     test.info().outputPath("user-data"),
     async (app) => {
-      const restore = await keepMachineClipboard(app);
-      try {
-        const page = await app.firstWindow();
-        await expect(heading(page)).toBeVisible();
-        const { taskId, sessionId } = await createTask(app, page, ACT_ON_ME);
-        await putFirst(page, "Terminal");
-        const sessionUrl = `${APP_URL}tasks/${taskId}/sessions/${sessionId}`;
-        await page.goto(sessionUrl);
-        await expect(terminalField(page)).toBeFocused();
+      const page = await app.firstWindow();
+      await expect(heading(page)).toBeVisible();
+      const { taskId, sessionId } = await createTask(app, page, ACT_ON_ME);
+      await putFirst(page, "Terminal");
+      const sessionUrl = `${APP_URL}tasks/${taskId}/sessions/${sessionId}`;
+      await page.goto(sessionUrl);
+      await expect(terminalField(page)).toBeFocused();
 
-        const openIn = await choose(app, page, "open in term");
-        await expect(openIn).toHaveText(/^Open in Terminal/u);
-        await sendKeys(app, ENTER);
-        await expect(commandMenu(page)).toBeHidden();
-        await expect(toast(page, "Opened in Terminal")).toBeVisible();
-        await expect.poll(() => fake.calls().length).toBe(1);
-        expect(fake.calls()[0]?.slice(0, 2)).toEqual([
-          "-b",
-          "com.apple.Terminal",
-        ]);
-        await expect(terminalField(page)).toBeFocused();
+      const openIn = await choose(app, page, "open in term");
+      await expect(openIn).toHaveText(/^Open in Terminal/u);
+      await sendKeys(app, ENTER);
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(toast(page, "Opened in Terminal")).toBeVisible();
+      await expect.poll(() => fake.calls().length).toBe(1);
+      expect(fake.calls()[0]?.slice(0, 2)).toEqual([
+        "-b",
+        "com.apple.Terminal",
+      ]);
+      await expect(terminalField(page)).toBeFocused();
 
-        const copy = await choose(app, page, "copy brnch");
-        const branch = (await copy.textContent())?.replace(COPY_BRANCH, "");
-        expect(branch).toBeTruthy();
-        await sendKeys(app, ENTER);
-        await expect(toast(page, "Branch name copied")).toBeVisible();
-        await expect
-          .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
-          .toBe(branch);
-        await expect(terminalField(page)).toBeFocused();
+      const copy = await choose(app, page, "copy brnch");
+      const branch = (await copy.textContent())?.replace(COPY_BRANCH, "");
+      expect(branch).toBeTruthy();
+      await sendKeys(app, ENTER);
+      await expect(toast(page, "Branch name copied")).toBeVisible();
+      await expect
+        .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+        .toBe(branch);
+      await expect(terminalField(page)).toBeFocused();
 
-        await choose(app, page, "rename");
-        await sendKeys(app, ENTER);
-        await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}`);
-        await expect(
-          page.getByRole("textbox", { name: "Task title" }),
-        ).toBeFocused();
-        await sendKeys(app, ESCAPE);
-        await expect(
-          page.getByRole("heading", { level: 1, name: ACT_ON_ME }),
-        ).toBeVisible();
+      await choose(app, page, "rename");
+      await sendKeys(app, ENTER);
+      await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}`);
+      await expect(
+        page.getByRole("textbox", { name: "Task title" }),
+      ).toBeFocused();
+      await sendKeys(app, ESCAPE);
+      await expect(
+        page.getByRole("heading", { level: 1, name: ACT_ON_ME }),
+      ).toBeVisible();
 
-        await choose(app, page, "new session");
-        await sendKeys(app, ENTER);
-        await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}/new-session`);
+      await choose(app, page, "new session");
+      await sendKeys(app, ENTER);
+      await expect(page).toHaveURL(`${APP_URL}tasks/${taskId}/new-session`);
 
-        await page.goto(sessionUrl);
-        await expect(terminalField(page)).toBeFocused();
-        await choose(app, page, "turn off");
-        await sendKeys(app, ENTER);
-        await expect(
-          toast(page, "Task turned off. Worktree and branch are kept."),
-        ).toBeVisible();
-      } finally {
-        await restore();
-      }
+      await page.goto(sessionUrl);
+      await expect(terminalField(page)).toBeFocused();
+      await choose(app, page, "turn off");
+      await sendKeys(app, ENTER);
+      await expect(
+        toast(page, "Task turned off. Worktree and branch are kept."),
+      ).toBeVisible();
     },
     { env: { ...fake.env, ...fakeShell() } },
   );
@@ -213,34 +207,29 @@ test("⌘K copies the path of the document on screen, and offers no link in solo
   await withApp(
     test.info().outputPath("user-data"),
     async (app) => {
-      const restore = await keepMachineClipboard(app);
-      try {
-        const page = await app.firstWindow();
-        await expect(heading(page)).toBeVisible();
-        const { taskFolder } = await createTask(app, page, ACT_ON_ME);
-        writeTaskDocument(taskFolder, "plan.md", "# Plan\n\nMine.\n");
-        await openDocument(page, "plan.md");
+      const page = await app.firstWindow();
+      await expect(heading(page)).toBeVisible();
+      const { taskFolder } = await createTask(app, page, ACT_ON_ME);
+      writeTaskDocument(taskFolder, "plan.md", "# Plan\n\nMine.\n");
+      await openDocument(page, "plan.md");
 
-        await choose(app, page, "copy");
-        const copies = commandMenu(page).getByRole("group", {
-          name: "plan.md",
-        });
-        await expect(copies.getByRole("option")).toHaveText(["Copy path"]);
-        await expect(
-          commandMenu(page).getByRole("option", { name: /Copy link/u }),
-        ).toHaveCount(0);
-        await copies.getByRole("option", { name: "Copy path" }).click();
-        await expect(commandMenu(page)).toBeHidden();
-        await expect(toast(page, "Path copied")).toBeVisible();
-        const copied = await app.evaluate(({ clipboard }) =>
-          clipboard.readText(),
-        );
-        expect(copied.endsWith("/plan.md")).toBe(true);
-        expect(existsSync(copied)).toBe(true);
-        expect(readFileSync(copied, "utf8")).toBe("# Plan\n\nMine.\n");
-      } finally {
-        await restore();
-      }
+      await choose(app, page, "copy");
+      const copies = commandMenu(page).getByRole("group", {
+        name: "plan.md",
+      });
+      await expect(copies.getByRole("option")).toHaveText(["Copy path"]);
+      await expect(
+        commandMenu(page).getByRole("option", { name: /Copy link/u }),
+      ).toHaveCount(0);
+      await copies.getByRole("option", { name: "Copy path" }).click();
+      await expect(commandMenu(page)).toBeHidden();
+      await expect(toast(page, "Path copied")).toBeVisible();
+      const copied = await app.evaluate(({ clipboard }) =>
+        clipboard.readText(),
+      );
+      expect(copied.endsWith("/plan.md")).toBe(true);
+      expect(existsSync(copied)).toBe(true);
+      expect(readFileSync(copied, "utf8")).toBe("# Plan\n\nMine.\n");
     },
     { env: fakeShell() },
   );

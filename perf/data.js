@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796003252502,
+  "lastUpdate": 1796003854623,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -606,6 +606,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 225596,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "739ced341e5cc44534c046773c743d2482904abe",
+          "message": "feat(sync): a task carries the remote of its repository (#8)\n\n## Why the change\n\nA member who picks up a colleague's task must find its repository on\ntheir own Mac, and a repository's folder name is a weak hint, so a task\nnow carries the normalised remote of its repository's `origin`.\n\n## Special things to note\n\n- `repoRemote` is optional and nullable on `task.save`: an older app\nkeeps pushing without it, and a task created before this change, or in a\nrepository with no `origin`, keeps `null`.\n- The remote is normalised as `host/owner/repo` (lowercase host, no\nscheme, no user, no `.git`), so `git@github.com:Acme/App.git` and\n`https://github.com/Acme/App` meet. A local path or a `file:` URL gives\n`null`.\n- Migrations: postgres `0016-add-task-repo-remote`, sqlite\n`0038-add-repo-remote` (on `task` and on the `member_task` mirror).\n- Domain docs: the repo glossary names **Repo remote**. Nothing reads\nthe field yet; the pick-up flow that uses it comes next.\n\n## Change outline\n\nThe contract and both tables gain one nullable column.\n\n```diff\n // packages/server-contract/src/sync.contract.ts, taskSaveArgsSchema\n   repoName: z.string().min(1).max(SYNC_NAME_MAX),\n+  repoRemote: z.string().min(1).max(SYNC_NAME_MAX).nullable().optional(),\n```\n\nThe desktop reads `origin` when it creates a task, in parallel with the\nidentity it writes under.\n\n```diff\n TaskCreationService.create\n-  ownership = await preferences.writeIdentity(at)\n+  [ownership, repoRemote] = await Promise.all([\n+    preferences.writeIdentity(at),\n+    repos.remoteOf(repo),          // GitService.originUrl -> RepoRemoteDomainService.of\n+  ])\n```\n\nThe value flows through the task outbox, the server's row mapper, the\npull, the `member_task` mirror and `team.task` in the SDK\n(`memberTaskSchema.repoRemote`).\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T02:30:21+01:00",
+          "tree_id": "f9f8674c1154794278e8a1154b75afd9eea4173c",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/739ced341e5cc44534c046773c743d2482904abe"
+        },
+        "date": 1796003853773,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225611,
             "unit": "bytes"
           },
           {

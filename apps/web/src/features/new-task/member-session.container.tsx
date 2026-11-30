@@ -9,6 +9,7 @@ import { NotFound } from "~/components/app-shell/not-found";
 import { HeaderTitle, PageHeader } from "~/components/app-shell/page";
 import { LoadingIndicator } from "~/components/loading-indicator";
 import { SharingPaused } from "~/components/sharing-paused";
+import { Stage } from "~/components/ui/stage";
 import { MemberSourceChips } from "~/features/new-task/components/member-source-chips";
 import { NewTaskUnavailable } from "~/features/new-task/components/new-task-unavailable";
 import { PromptBlock } from "~/features/new-task/components/prompt-block";
@@ -140,46 +141,48 @@ function MemberSessionForm({ view }: { view: MemberTask }) {
   });
 
   return (
-    <div className="flex flex-1 items-start justify-center overflow-y-auto px-8 pt-welcome">
-      <div className="w-full max-w-170 pb-16">
-        <div className="text-center">
-          <PageHeader
-            scale="prompt"
-            title="New session"
-            description={
-              <>
-                From {memberName}&apos;s{" "}
-                <span className="text-foreground">{view.task.title}</span>, as a
-                task of yours
-              </>
-            }
-          />
-        </div>
-        <PromptBlock
-          header={
-            <MemberSourceChips
-              memberName={memberName}
-              taskTitle={view.task.title}
-              documentCount={view.documents.length}
+    <Stage>
+      <div className="px-8">
+        <div className="mx-auto w-full max-w-170">
+          <div className="text-center">
+            <PageHeader
+              scale="prompt"
+              title="New session"
+              description={
+                <>
+                  From {memberName}&apos;s{" "}
+                  <span className="text-foreground">{view.task.title}</span>, as
+                  a task of yours
+                </>
+              }
             />
-          }
-          prompt={prompt}
-          onPromptChange={(text) => {
-            draft.change(memberTaskId, text);
-          }}
-          placeholder={`What should Claude do with ${firstNameOf(memberName)}'s documents?`}
-          skills={composer.skills.skills}
-          onSkillListOpen={composer.skills.reread}
-          pathOfFile={pathOfFile}
-          onNoPath={() => {
-            notify("DROP.NO_PATH");
-          }}
-          canLaunch={composer.canLaunch}
-          onLaunch={composer.launch}
-          menus={composer.menus}
-        />
-        {composer.note}
+          </div>
+          <PromptBlock
+            header={
+              <MemberSourceChips
+                memberName={memberName}
+                taskTitle={view.task.title}
+                documentCount={view.documents.length}
+              />
+            }
+            prompt={prompt}
+            onPromptChange={(text) => {
+              draft.change(memberTaskId, text);
+            }}
+            placeholder={`What should Claude do with ${firstNameOf(memberName)}'s documents?`}
+            skills={composer.skills.skills}
+            onSkillListOpen={composer.skills.reread}
+            pathOfFile={pathOfFile}
+            onNoPath={() => {
+              notify("DROP.NO_PATH");
+            }}
+            canLaunch={composer.canLaunch}
+            onLaunch={composer.launch}
+            menus={composer.menus}
+          />
+          {composer.note}
+        </div>
       </div>
-    </div>
+    </Stage>
   );
 }

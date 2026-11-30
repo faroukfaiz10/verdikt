@@ -28,6 +28,7 @@ type TreeProps = {
   onSessionFocus: (sessionId: string) => boolean;
   onSessionWake: (place: SessionPlace) => void;
   onSessionOpen: (place: SessionPlace) => void;
+  onSessionOpenAgain: (sessionId: string) => void;
   onTaskRename: (rename: RenameTaskInput) => void;
   onMenu: (point: RowMenuPoint) => void;
   onMarkUnread: (key: string) => void;
@@ -78,6 +79,7 @@ function Tree({
   onSessionFocus,
   onSessionWake,
   onSessionOpen,
+  onSessionOpenAgain,
   onTaskRename,
   onMenu,
   onMarkUnread,
@@ -108,6 +110,7 @@ function Tree({
       onSessionFocus={onSessionFocus}
       onSessionWake={onSessionWake}
       onSessionOpen={onSessionOpen}
+      onSessionOpenAgain={onSessionOpenAgain}
       onNavigate={(move) => {
         setSelected(move.selected);
         setExpanded((current) => {
@@ -129,6 +132,7 @@ async function renderTree(renamingAtStart: string | null = null) {
   const onSessionFocus = vi.fn<(sessionId: string) => boolean>(() => false);
   const onSessionWake = vi.fn<(place: SessionPlace) => void>();
   const onSessionOpen = vi.fn<(place: SessionPlace) => void>();
+  const onSessionOpenAgain = vi.fn<(sessionId: string) => void>();
   const onTaskRename = vi.fn<(rename: RenameTaskInput) => void>();
   const onMenu = vi.fn<(point: RowMenuPoint) => void>();
   const onMarkUnread = vi.fn<(key: string) => void>();
@@ -142,6 +146,7 @@ async function renderTree(renamingAtStart: string | null = null) {
           onSessionFocus={onSessionFocus}
           onSessionWake={onSessionWake}
           onSessionOpen={onSessionOpen}
+          onSessionOpenAgain={onSessionOpenAgain}
           onTaskRename={onTaskRename}
           onMenu={onMenu}
           onMarkUnread={onMarkUnread}
@@ -164,6 +169,7 @@ async function renderTree(renamingAtStart: string | null = null) {
     onSessionFocus,
     onSessionWake,
     onSessionOpen,
+    onSessionOpenAgain,
     onTaskRename,
     onMenu,
     onMarkUnread,
@@ -284,6 +290,16 @@ it("keeps the focus in the tree on a click on a session no terminal shows", asyn
 
   expect(tree).toHaveFocus();
   elsewhere.remove();
+});
+
+it("opens again the session whose row is clicked or Entered, and not a task", async () => {
+  const { onSessionOpenAgain, tree } = await onSession();
+
+  fireEvent.click(screen.getByRole("link", { name: "Plan" }));
+  fireEvent.keyDown(tree, { key: "Enter" });
+  fireEvent.click(screen.getByRole("link", { name: "Fix the login" }));
+
+  expect(onSessionOpenAgain.mock.calls).toEqual([[SESSION], [SESSION]]);
 });
 
 const PLACE = { taskId: FIRST, sessionId: SESSION };
@@ -612,13 +628,13 @@ it("marks the selected row unread on U", async () => {
   );
 });
 
-it("marks the selected task row unread on U", async () => {
+it("marks nothing on U on a task row, which has no Mark as unread", async () => {
   const { onMarkUnread, tree } = await renderTree();
   fireEvent.keyDown(tree, { key: "ArrowDown" });
 
   fireEvent.keyDown(tree, { key: "u", code: "KeyU" });
 
-  expect(onMarkUnread).toHaveBeenCalledExactlyOnceWith(taskRowKey(FIRST));
+  expect(onMarkUnread).not.toHaveBeenCalled();
 });
 
 it("marks nothing on U with no row selected", async () => {

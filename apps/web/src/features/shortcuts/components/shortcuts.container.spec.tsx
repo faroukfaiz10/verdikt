@@ -164,10 +164,7 @@ describe("ShortcutsContainer", () => {
 
       fire("open-in-editor");
       await waitFor(() => {
-        expect(host.notify).toHaveBeenCalledWith("OPEN_IN.OPENED", {
-          name: "Terminal",
-          target: "~/Verdikt/fix-login",
-        });
+        expect(host.openTask).toHaveBeenCalledOnce();
       });
       fire("open-in-finder");
 

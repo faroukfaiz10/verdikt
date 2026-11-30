@@ -35,6 +35,7 @@ type TaskTreeProps = {
   onSessionFocus: (sessionId: string) => boolean;
   onSessionWake: (place: SessionPlace) => void;
   onSessionOpen: (place: SessionPlace) => void;
+  onSessionOpenAgain: (sessionId: string) => void;
   onOpen: (taskId: string) => void;
   onMove: (move: MoveTaskInput) => void;
 };
@@ -89,6 +90,7 @@ export function TaskTree({
   onSessionFocus,
   onSessionWake,
   onSessionOpen,
+  onSessionOpenAgain,
   onOpen,
   onMove,
 }: TaskTreeProps) {
@@ -138,6 +140,7 @@ export function TaskTree({
       }, WAKE_DELAY_MS);
       waking.current = { key: row.key, timer };
     }
+    if (row.kind === "session") onSessionOpenAgain(row.session.id);
     if (row.kind === "session" || row.kind === "new-session") {
       onNavigate({ selected: row.key, expand: null, collapse: null });
     } else if (onChevron(event.target)) {
@@ -164,8 +167,10 @@ export function TaskTree({
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     const { key } = event;
     if (pressesRowShortcut(event, "mark-unread")) {
+      const row = rows.find((candidate) => candidate.key === active);
+      if (row?.kind !== "session") return;
       event.preventDefault();
-      if (active !== null) onMarkUnread(active);
+      onMarkUnread(row.key);
       return;
     }
     if (key === "Enter") {
@@ -177,6 +182,7 @@ export function TaskTree({
       if (row?.kind !== "session") return;
       cancelWake();
       onSessionOpen(placeOf(row));
+      onSessionOpenAgain(row.session.id);
       onSessionFocus(row.session.id);
       return;
     }

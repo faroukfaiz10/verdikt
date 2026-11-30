@@ -35,6 +35,7 @@ import {
 } from "~/features/sidebar/stores/sidebar";
 import { useOwnTaskId } from "~/hooks/use-own-task-id";
 import { useRunRowAction } from "~/hooks/use-row-actions";
+import { openSessionAgain } from "~/hooks/use-session-statuses";
 import { useTaskReadings } from "~/hooks/use-task-running";
 import { loadedCode, loadedComponent } from "~/lib/loaded-code";
 import { MESSAGES } from "~/lib/messages";
@@ -192,6 +193,7 @@ export function SidebarContainer({ footer }: SidebarContainerProps) {
           onRenameStart={actions.startRenaming}
           onRenameEnd={actions.stopRenaming}
           onSessionFocus={focusTerminalOf}
+          onSessionOpenAgain={openSessionAgain}
           onSessionWake={({ sessionId }) => {
             askWake(sessionId);
           }}

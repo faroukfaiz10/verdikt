@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796032187162,
+  "lastUpdate": 1796033206299,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -1043,6 +1043,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/e25789a2a5572bfcb1b3e80b8fe1551693f115b9"
         },
         "date": 1796032186716,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225593,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "943605717fbf512c75439755694554819a890117",
+          "message": "fix(session): the agent instruction says what Verdikt lists and renders (#23)\n\n## What\n\nThe text Verdikt gives every agent session now says what Verdikt lists\nand renders:\n\n- documents go at the top level of the task folder that holds `task.md`,\nwhich search tools skip since Git ignores `.verdikt/`;\n- how comments pasted to the agent read (passages after `>`, the\nauthors' first names, a flag on a changed passage);\n- how to keep an HTML document self-contained (no network, under 5 MiB);\n- what Markdown Verdikt renders: plain-key frontmatter then a `# Title`,\nBefore/After as the last two table columns, the five alerts, and no raw\nHTML, images or math.\n\nSplit out of #21 (lot 2 of the app polish), which #25 replaces without\nit.\n\n## Known failure: waits for the decision on #20\n\n`settings.spec.ts:272` (\"every section of Settings meets WCAG 2.2 AA\")\nfails here: the longer text makes the `<main>` of Settings › Agents\nscroll, and nothing in it is focusable (a read-only `<pre>`), so axe\nreports `scrollable-region-focusable`. #20 meets the same violation on\nSettings › Shortcuts, and its fix waits for the user's decision there;\nthis PR should follow that decision.\n\nAn alternative for this page alone: a Copy button on the instruction\ntext, which makes the area reachable by keyboard. It is a new feature,\nnot validated, so it is not in this PR.\n\nDo not merge before that decision.\n\n## Checks\n\n- `agent-instruction.catalog.spec.ts` and\n`e2e/agent-instruction.spec.ts` updated to the new text.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T10:47:30+01:00",
+          "tree_id": "4676322335134eb0d0f3ff2a59aee08fea31a843",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/943605717fbf512c75439755694554819a890117"
+        },
+        "date": 1796033205532,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

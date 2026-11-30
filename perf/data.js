@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796031005747,
+  "lastUpdate": 1796032187162,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -1009,6 +1009,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/9a94492bbc6488e4d6318b663d36e921d810cba0"
         },
         "date": 1796031005340,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225593,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e25789a2a5572bfcb1b3e80b8fe1551693f115b9",
+          "message": "build(lint): the pre-commit hook runs knip when a source file is staged (#29)\n\nAn export or a file left unused passed the commit hook and `pnpm\nlint:touched`; only `pnpm check` refused it, after the e2e and the\nreview. Knip reads the whole repo in about 4 s, so lint-staged now runs\n`pnpm lint:knip` whenever a source file or a `package.json` is staged,\nand `lint:touched`, which shares its checks, does too. AGENTS.md,\nCONTRIBUTING.md, ADR-0115, `docs/agents/lint.md` and\n`docs/agents/testing.md` say so.\n\nChecked: `pnpm lint:touched` with an unused probe file fails on knip\n(\"Unused files (1)\"), and passes once it is removed.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T10:12:20+01:00",
+          "tree_id": "af56f94ab4f37ec914b1a7f65d233224b82d200f",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/e25789a2a5572bfcb1b3e80b8fe1551693f115b9"
+        },
+        "date": 1796032186716,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795985989655,
+  "lastUpdate": 1795998638810,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -533,6 +533,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/20ac1da1bbcf1025b7d0d014727bb8da7f8f61bf"
         },
         "date": 1795985988786,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225572,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1d69f4e2e8f3427a797b7cf4c1f4a640c0aad147",
+          "message": "fix(sync): the server refuses a document on a task another member owns (#6)\n\n[ADR-0128](docs/adr/0128-only-the-owner-of-a-task-writes-its-documents.md)\n\n## Why the change\n\nThe server applied a `document.save` on any task the pusher could see,\nso a member could write documents into another member's shared task and\nonly the app stopped it; now the server refuses it.\n\n## Special things to note\n\n- Threads and comments stay open to every member who reads a task: only\ndocuments are owner-only. `task.save` on another member's task was\nalready refused `SYNC.NOT_OWNER` by the owner-guarded upsert.\n- No new refusal code: a shared task gives `SYNC.NOT_OWNER`, a task the\npusher cannot see still gives `SYNC.PARENT_NOT_FOUND`, so the check\nnever reveals a private task.\n- Domain docs: new ADR-0128 (replaces, for `document.save`, the parent\nsection of ADR-0094, which stays accepted); pointer lines added to\nADR-0094 and ADR-0100; the sync glossary names the rule.\n\n## Change outline\n\nEach mutation's parent now says who may attach to it.\n\n```diff\n // document-save.mutation.ts\n-parent: { table: \"task\"; id: string };\n+parent: { table: \"task\"; id: string; attach: \"owner\" };\n // comment-thread-save, comment-save, comment-thread-resolve\n+  ...; attach: \"reader\"\n```\n\nThe repository turns the parent check into a refusal code.\n\n```diff\n-parentFound(trx, toApply): boolean            // visible to the pusher?\n+parentRefusal(trx, toApply): SyncRefusalCode | null\n+  not visible                               -> SYNC.PARENT_NOT_FOUND\n+  attach \"owner\" and owned by someone else  -> SYNC.NOT_OWNER\n+  otherwise                                 -> null (apply)\n```\n\nAn integration test in `apps/server/test/sync-push.e2e.spec.ts` pushes\ndocuments onto another member's shared and private tasks and checks both\nrefusals and that no row was written.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T01:14:37+01:00",
+          "tree_id": "aeb185e38c32602400721a3add663ed4858653f3",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/1d69f4e2e8f3427a797b7cf4c1f4a640c0aad147"
+        },
+        "date": 1795998638239,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

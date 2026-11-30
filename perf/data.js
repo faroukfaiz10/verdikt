@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796038925004,
+  "lastUpdate": 1796042693691,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -1186,6 +1186,72 @@ window.BENCHMARK_DATA = {
           {
             "name": "Web app: first contentful paint, 4x CPU slowdown (one load)",
             "value": 568,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":2000}"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0a7000b83361ceede43b52d8ac5ca68455579ddf",
+          "message": "fix(team): name the pick-up repository up front, lock its session, and let it add one (#33)\n\nFollow-ups of the pick-up flow.\n\n- **Session lock never fails open.** A picked-up task's session refuses\nto start while its locked folder is still unknown\n(`SESSION.LOCK_NOT_READY`, 409), instead of starting the agent without\nthe lock.\n- **No flicker.** A new `team.pickUpRepo` query (core → sdk → host →\nweb), started from the route loader, names the matching repository as\nthe card opens: it shows \"Pick up in <repo>\" or the chooser straight\naway.\n- **Missing repository.** The chooser offers \"Add a repository…\", which\nresumes the pick-up when the added repository matches, and a copyable\n`git clone` command. An integrated clone is left for later.\n- **One task-folder rule.** `taskFolderFileOf` lives in\n`WorktreePathDomainService`, exposed through `WorktreeService`; team and\nexport call it instead of copying it (GLOSSARY-MAP updated).\n- **`isPickedUp(task)`** in `apps/web/src/lib/picked-up-task.ts`, used\nat the 5 call sites.\n- **redact** records its figures with `recordPerfFigure`; the logging\nspecs may import `scripts/test-env/perf-figures.mts` alone.\n\n## Tests\n- Unit: the pick-up-repo query handler, the session refusal,\n`taskFolderFileOf`, `LockedCopiesFilesService`, the contract and router,\n`isPickedUp`, and the card's states (waiting, chooser, add then pick up,\nnon-matching add, clone command).\n- E2E: `server-pick-up.spec.ts` starts with no repository, checks the\nchooser and the clone command, adds a matching repository, checks the\npick-up resumes, and that the next task shows \"Pick up in <repo>\"\ndirectly. The pick-up, sidebar, archive, restore and export suites pass.\n- `pnpm check` passes.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T13:40:31+01:00",
+          "tree_id": "b335b8b9f7a95a7803f622ee922b64196bc243c6",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/0a7000b83361ceede43b52d8ac5ca68455579ddf"
+        },
+        "date": 1796042692560,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\",\"budget\":19900}"
+          },
+          {
+            "name": "initial JS (gzip)",
+            "value": 225400,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\",\"budget\":240000}"
+          },
+          {
+            "name": "Host process boot: cold start (of 7 runs)",
+            "value": 701,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":300}"
+          },
+          {
+            "name": "Host process boot: second fastest warm start (of 7 runs)",
+            "value": 395.9,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":150}"
+          },
+          {
+            "name": "Host process boot: warm median (of 7 runs)",
+            "value": 416.4,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":250}"
+          },
+          {
+            "name": "Web app: first contentful paint (one load)",
+            "value": 472,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":1000}"
+          },
+          {
+            "name": "Web app: first contentful paint, 4x CPU slowdown (one load)",
+            "value": 596,
             "unit": "ms",
             "extra": "{\"group\":\"Desktop times\",\"budget\":2000}"
           }

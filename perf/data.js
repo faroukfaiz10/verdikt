@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796019979702,
+  "lastUpdate": 1796030042019,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -946,6 +946,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 224910,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20424,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d4ee8276eaae3840a2a8a7df9b5e4bc6126dd659",
+          "message": "fix(deps): move mermaid to 12 so the reader's katex gets its security fix (#27)\n\n## Why\n\nDependabot alert #3 (katex, low) is the only open alert that reaches the\nshipped app: the reader renders Mermaid, and mermaid 11 accepts only\n`katex ^0.16`. Mermaid 12 takes `katex ^0.18`, which carries the fix.\nThe lockfile now resolves katex 0.18.10.\n\n## What changes\n\n- `apps/web`: `mermaid` 11.17.2 → 12.3.0, the newest release past\n`minimumReleaseAge` (12.4.0 is three days old). `MERMAID_VERSION`\nfollows, as its spec asks.\n- `scripts/lint/licenses.mts`: mermaid 12 now depends on `elkjs`, under\n`EPL-2.0 OR GPL-3.0-or-later`. It gets a waiver for EPL-2.0, a\nfile-level copyleft like the MPL-2.0 we already allow, which binds only\nchanges to elkjs itself.\n\nThe glob and minimatch alerts (#1, #2) are dismissed as tolerable risk:\nthey come only from dev and test tooling (electron-builder, eslint,\nts-morph, testcontainers), nothing ships them, and their fixed majors\nare outside what those parents accept.\n\n## Checks\n\n- Reader unit tests: 947/947, including the spec that runs the real\n`mermaid.parse` against ADR-0079's line mapping.\n- Reader e2e (`reader-mermaid`, `reader-full-page`, `reader-budget`,\n`reader-html`): 21/21.\n- `pnpm check`: green.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:53:24+01:00",
+          "tree_id": "008abaff8c86c7df1ddccb055a0d64d76b599098",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/d4ee8276eaae3840a2a8a7df9b5e4bc6126dd659"
+        },
+        "date": 1796030041347,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225095,
             "unit": "bytes"
           },
           {

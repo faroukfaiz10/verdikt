@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796003854623,
+  "lastUpdate": 1796006769885,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -645,6 +645,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial CSS (gzip)",
             "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3d8bc52b8b5ba2b8ee0e8f52a7d5586f2165bf9b",
+          "message": "feat(team): pick up a member task, with read-only copies of its documents (#12)\n\n## What\n\nA member of an organisation can **pick up** a colleague's task from its\npage on the Board (\"Pick up\"). The picked-up task:\n\n- keeps the member task's id, and shows in its own sidebar group with a\nlock icon (\"Picked up\");\n- gets a fresh worktree from the repository's default branch, in the\nrepo found on this Mac by its remote, then by its name, else chosen by\nthe user in a picker;\n- holds read-only (0444) **locked copies** of the member task's\ndocuments in `.verdikt/tasks/<folder>/`, git-ignored, rewritten whenever\nthe member changes them on the Board; the worktree is named after the\nmember's task folder so the copies keep their paths and the member's\nthreads find them;\n- starts its sessions with `--settings` carrying a deny list and a\nsandbox that refuse writes to the locked folder.\n\nNothing about a pick-up goes to the server. The repository is found by\nthe remote every task carries since #8.\n\nADR-0133 replaces ADR-0108 (shared folders), whose code, table and stubs\nare removed. Glossaries of `repo`, `team`, `task`, `worktree` and\n`session` are updated.\n\nHousekeeping forced by `max-lines`: the offered terminal ports move to\n`OfferedTerminalPortsService`, and the session start input to\n`session-start.types.ts`.\n\n## Follow-ups (from the review, not in this PR)\n\n- The task view, row menu and command menu still offer Rename, Archive\nand Turn on a picked-up task; the core refuses them with a generic\nerror. They should be hidden.\n- The session lock is opt-in (`NO_LOCKED_FOLDER` default) and absent\nwhile the worktree is not ready; a port that every session start must\nanswer would make it impossible to forget.\n- The task-folder path rule (`.verdikt/tasks/<folder>`) is written in\nboth `team` and `worktree`.\n- `TEAM.PICK_UP_REPO_UNKNOWN` comes back after the optimistic insert, so\nthe row appears then disappears before the picker shows; resolving the\nrepo with a query first would avoid it.\n- The \"one id across `task` and `picked_up_task`\" check lives in one\nservice only.\n- `pickedUp !== null` is repeated across the web code; an `isPickedUp`\nhelper would gather it.\n- The strict sandbox's effect on network access and the `denyWrite` path\nformat were not verified against a real Claude Code.\n\n## Tests\n\n- `pnpm test` green; `pnpm check` green.\n- e2e: `server-pick-up.spec.ts` (two apps on a real server: pick up,\ncopies, follow changes, no trace on the server),\n`pick-up-budget.spec.ts`, `agent-instruction.spec.ts`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T03:26:41+01:00",
+          "tree_id": "cc8b60e7c361c49cdec110dab29d210599659bf3",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/3d8bc52b8b5ba2b8ee0e8f52a7d5586f2165bf9b"
+        },
+        "date": 1796006768522,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225234,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19915,
             "unit": "bytes"
           }
         ]

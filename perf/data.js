@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796018910465,
+  "lastUpdate": 1796019544422,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -883,6 +883,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial CSS (gzip)",
             "value": 19870,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f9032853d9bcef752d20b91f21806479ded58d33",
+          "message": "fix(app): polish toasts, comments, panels, unread marks, board, stages, window controls (#25)\n\n## What\n\nA batch of app polish from the 0.1.1 test feedback:\n\n- **Toasts**: every toast has a Dismiss button; opening a task, a file\nor a link (Open in) no longer shows a success toast.\n- **Comments**: Comment and Reply show ⌘↵; resolving a thread opens the\nnext thread of its passage (or the previous one when it was the last).\n- **Panels**: an edge handle stays in place while pressed; Hide right\npanel keeps its place in Full page, and it or ⌥⌘B leaves Full page\n(ADR-0136).\n- **Unread**: opening the session on screen again clears its Unread\nmark; Mark as unread marks a session, never a task row (ADR-0135). This\nincludes a picked-up task (#12): its row offers no action, so a\nright-click on it opens no empty menu; ⌘K still marks its session on\nscreen.\n- **Board**: an organization where nobody has a task shows \"No tasks\nyet\" instead of an empty page.\n- **Static screens** centre their message vertically (Archived, New\nsession, the empty Board…). On a blocking screen such as Join, the main\narea itself is the stage, so the card stays its direct child at 460 px\nand no second scroll area appears.\n- **Window controls**: the header clears the macOS traffic lights by the\nlive sidebar width, even mid-drag, and macOS full screen frees that\nspace (ADR-0137).\n\nReplaces #22, #21, #17 and #14. Rebased on #16, #18 and #19 (from #18,\nonly `use-thread-card.tsx` conflicted: the paste request it removed\ngoes, the next-thread lookup stays): the ADRs become 0135 (mark as\nunread), 0136 (right panel) and 0137 (window controls), since 0134 now\nnames comment authors. The member New session screen, which #12 removed,\nloses its centring change.\n\nThe longer agent instruction that #21 carried moves to its own PR, #23:\nits length makes the Settings › Agents page scroll with nothing\nfocusable in it (axe `scrollable-region-focusable`), the same violation\n#20 meets on Settings › Shortcuts, which waits for a decision.\n\n## Checks\n\n- `pnpm check` green.\n- e2e `join.spec.ts`, `settings.spec.ts` (the two that failed on #21),\n`comments-document.spec.ts` and `comments-source.spec.ts` green after\nthe rebase on #18; the other touched specs ran green on #17.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T06:50:41+01:00",
+          "tree_id": "142448af7564f17a000679bc8148cd3914b16f07",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/f9032853d9bcef752d20b91f21806479ded58d33"
+        },
+        "date": 1796019543401,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 224905,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19965,
             "unit": "bytes"
           }
         ]

@@ -26,14 +26,15 @@ import { HtmlReader } from "~/features/reader/components/html-reader";
 import { MarkdownReader } from "~/features/reader/components/markdown-reader";
 import { useCommentsSlot } from "~/features/reader/components/panel/comments-slot";
 import { FileNotShown } from "~/features/reader/components/panel/file-not-shown";
+import { HeaderComments } from "~/features/reader/components/panel/header-comments";
 
 import "~/features/reader/components/find/find.css";
-import { HeaderComments } from "~/features/reader/components/panel/header-comments";
 import { useFindBar } from "~/features/reader/hooks/use-find-bar";
 import { useOpenFile } from "~/features/reader/hooks/use-open-file";
 import type { PanelActions } from "~/features/reader/hooks/use-panel-actions";
 import type { ShownPlace } from "~/features/reader/hooks/use-panel-state";
 import { useReaderAtLeast } from "~/features/reader/hooks/use-reader-at-least";
+import { useReaderCopy } from "~/features/reader/hooks/use-reader-copy";
 import { useSelectionBubble } from "~/features/reader/hooks/use-selection-bubble";
 import type { ReaderComments } from "~/features/reader/lib/anchor/reader-comments";
 import {
@@ -54,7 +55,6 @@ import {
   useSelectedThread,
   useSentThread,
 } from "~/hooks/use-comment-view";
-import { useDocumentCopy } from "~/hooks/use-document-copy";
 import { useShortcut } from "~/hooks/use-shortcut";
 import { formatAge } from "~/lib/age";
 import type { AnchoredThread } from "~/lib/comment-anchor";
@@ -105,6 +105,12 @@ type CommentedBodyProps = {
 };
 
 const COLUMN_READER_WIDTH = 720;
+
+function contentsOf(file: FileContent | null | undefined) {
+  return file === null || file === undefined || !isReadable(file)
+    ? null
+    : { text: file.content, markdown: file.kind === "markdown" };
+}
 
 function isReadable(file: FileContent): file is Readable {
   return (
@@ -310,11 +316,13 @@ export function TabReader({
       ?.focus({ preventScroll: true });
   }, [focusOnShow]);
   const openFile = useOpenFile(taskId);
-  const copyChoices = useDocumentCopy({
+  const copy = useReaderCopy({
     taskId,
     path,
     ofMember: source.kind === "member",
     shown,
+    contents: contentsOf(file.data),
+    lines: place.lines,
   });
   const bar = useFindBar(shown);
   useShortcut("find", () => {
@@ -405,7 +413,13 @@ export function TabReader({
               />
             )
           }
-          copy={<CopyButton choices={copyChoices} />}
+          copy={
+            <CopyButton
+              choices={copy.choices}
+              copied={copy.copied}
+              onCopy={copy.copy}
+            />
+          }
           age={formatAge(
             new Date(read.modifiedAt),
             new Date(file.dataUpdatedAt),

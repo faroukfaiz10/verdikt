@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796042693691,
+  "lastUpdate": 1796046969029,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -1252,6 +1252,72 @@ window.BENCHMARK_DATA = {
           {
             "name": "Web app: first contentful paint, 4x CPU slowdown (one load)",
             "value": 596,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":2000}"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5c1bcd85b3781171a35390f083f6cc2690e8e03",
+          "message": "build(server): keep the image's dependency layers cached across source edits (#35)\n\nKeeps the server image's dependency layers cached, so a small source\nchange no longer rebuilds them.\n\n- `pnpm deploy --prod` runs in its own stage from the pruned manifests\nalone, instead of after the build: a source edit no longer re-runs it\nnor re-copies its ~100 MB of `node_modules` into the runner. The runner\ncopies the built `dist` folders (and server-contract's `src`) on top.\n- The runner's fixed settings come before the copies,\n`VERDIKT_APP_VERSION` after them.\n- The `python3 make g++` toolchain goes: the allowed postinstalls\ncompile nothing.\n- `.dockerignore` leaves out the docs, scripts, specs, server tests and\nevery file of desktop, web and e2e but their `package.json`.\n- No `RUN --mount`: Docker without buildx (the classic builder, used by\n`docker compose build`) still builds it. The release job already caches\nlayers in GitHub Actions.\n\n## Measured (classic builder)\n| Change | Before | After |\n|---|---|---|\n| Cold build | 138 s | 118 s |\n| One line in `apps/server/src` | 65–83 s | 30–37 s |\n| One line in `packages/logging` | 66 s | 35 s |\n| A desktop file or a doc | ~7.5 s | ~1.3 s, all cached |\n| `VERDIKT_APP_VERSION` | 23 s | 4.7 s |\n\nWith BuildKit, a one-line server edit goes from 23 s to 7 s. Image: 354\nMB → 342 MB (only unused sources removed; file lists compared).\n\nA new workspace dependency of the server needs a `COPY` line in the\nrunner; `pnpm test:compose` catches a missing one.\n\n## Checks\n`pnpm test:compose` passes (`/health`, `/ready`, first-admin link,\nrestart, blob volume); `pnpm check` passes.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T14:48:11+01:00",
+          "tree_id": "c55e6359a2250a6ff6bba22e879263d34fa9b07f",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/a5c1bcd85b3781171a35390f083f6cc2690e8e03"
+        },
+        "date": 1796046968497,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\",\"budget\":19900}"
+          },
+          {
+            "name": "initial JS (gzip)",
+            "value": 225400,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\",\"budget\":240000}"
+          },
+          {
+            "name": "Host process boot: cold start (of 7 runs)",
+            "value": 421.4,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":300}"
+          },
+          {
+            "name": "Host process boot: second fastest warm start (of 7 runs)",
+            "value": 243.3,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":150}"
+          },
+          {
+            "name": "Host process boot: warm median (of 7 runs)",
+            "value": 305.9,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":250}"
+          },
+          {
+            "name": "Web app: first contentful paint (one load)",
+            "value": 344,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":1000}"
+          },
+          {
+            "name": "Web app: first contentful paint, 4x CPU slowdown (one load)",
+            "value": 476,
             "unit": "ms",
             "extra": "{\"group\":\"Desktop times\",\"budget\":2000}"
           }

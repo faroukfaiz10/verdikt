@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796011648776,
+  "lastUpdate": 1796012780029,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -771,6 +771,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/3f0960bf4dc8c51bfad29d7dcf527eb7dbb1c35a"
         },
         "date": 1796011647922,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225309,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19915,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e9a15ef7851b2bbc549244b7631ea8fc6dd3a2cc",
+          "message": "docs(adr): give the comment author ADR its own number, 0134 (#19)\n\n## What and why\n\n#12 and #13 each added an ADR numbered 0133, so `pnpm lint:adr` fails on\n`main`. The comment author ADR landed last, so it takes the next free\nnumber, 0134. The references that meant it follow: ADR-0084,\n`GLOSSARY-MAP.md`, and the accounts, sync, comment and server\nglossaries. The references to the picked-up task ADR keep 0133.\n\n## How it is tested\n\n`pnpm lint:adr`, `pnpm lint:glossary` and `pnpm check` pass.\n\n## Checklist\n\n- [x] `pnpm check` passes.\n- [x] The docs this change makes wrong are updated: glossary, ADR,\n`docs/`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T05:04:57+01:00",
+          "tree_id": "6ce30c221fe9243ffcb133fc03c7bc64f5288f5f",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/e9a15ef7851b2bbc549244b7631ea8fc6dd3a2cc"
+        },
+        "date": 1796012778873,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

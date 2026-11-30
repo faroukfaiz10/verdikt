@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796009164090,
+  "lastUpdate": 1796009807765,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -703,6 +703,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/verdikt-sh/verdikt/commit/2a93370636fca45e20629bea5906f6a40eabaa35"
         },
         "date": 1796009163479,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225304,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19915,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f749c8fc5b372265a71ab460dda490e6a0ce890d",
+          "message": "test(e2e): the file search lists the worktree again on focus before it counts (#15)\n\n## What\n\n`file-search.spec.ts` › \"a .md of the worktree found by the search opens\nrendered…\" (@packaged) failed every time: it waited for the footer \"Type\nto search the N files\" before touching the search.\n\nThe e2e repository starts from an empty commit, so the worktree lists no\nfile and the footer stays hidden. A file written outside the task folder\nis listed only when the search gets the focus and lists the worktree\nagain (9cf9d7e, which moved `reader-budget.spec.ts` to click the search\nfirst but missed this packaged test). The test now clicks the search\nbefore it waits for the count, and accepts the singular \"1 file\".\n\n## Checks\n\n- The spec, once under the shared lock: green (it failed twice before,\nalso on `main`).\n- `pnpm check` green.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T04:01:53+01:00",
+          "tree_id": "560e92095bd01091d94df66abef683b1dd500331",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/f749c8fc5b372265a71ab460dda490e6a0ce890d"
+        },
+        "date": 1796009807128,
         "tool": "customSmallerIsBetter",
         "benches": [
           {

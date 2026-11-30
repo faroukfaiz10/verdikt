@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796019544422,
+  "lastUpdate": 1796019979702,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -917,6 +917,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial CSS (gzip)",
             "value": 19965,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b8548a0aff5d684c12a9b1f79e93edb8736a208a",
+          "message": "fix(reader): tighter file search, a quieter header and tab bar, and no comment column (#26)\n\n## What and why\n\nA round of polish on the reader, from the 0.1.1 test notes.\n\n- **File search.** A file now matches only when at least half of the\nquery's letters follow each other or start a word, so a query no longer\nlists every file that merely contains its letters somewhere. The walk\nretries from each later place of the first letter before it calls a file\nscattered, so a tight run after the same letters spread out (`md` in\n`readme.md`, `te` in `src/state.ts`) still matches.\n- **File popovers.** The **+** popover and the team member popover take\ntheir height from their content, up to the same cap as before. A long\nfile name truncates before its age, and the row carries the path as its\n`title`.\n- **Header.** The header no longer repeats the open file's name next to\nits folder.\n- **Tab bar.** The whole bar is `app-no-drag`, so a click on it never\ndrags the window. The strip fades at an edge that hides tabs, and the\nvertical wheel scrolls it sideways.\n- **Comment column removed.** The view that put comments beside the\ndocument at 720 px and wider is gone, with its button, layout and\n`?cc=1` search param. Comments stay under their passage, and an old\n`?cc=1` link is ignored. The e2e test that bounds an open card to 448 px\nmoves to `comments-document.spec.ts`.\n\nThe \"copy button always visible\" half of that note is in #20, not here.\nThe only file both pull requests touch is `tab-reader.tsx`, a small\nconflict for whichever merges second.\n\n## How it is tested\n\n- Unit tests for the search (scattered letters dropped, tight runs kept\nafter a scattered prefix), the popover rows, the header, the tab strip's\nedges and wheel, and the panel search ignoring `cc`.\n- e2e, 41/41: `file-search`, `reader-panel`, `command-menu`,\n`comments-menu`, `comments-budget`, `comments-copy`, `comments-source`,\n`doc-copy`, `solo-export`, `sync-pull`, `sync-announcement`,\n`sync-upload`; `comments-document` 10/10, with the moved 448 px test.\n- `pnpm check` passes.\n\n## Screenshots\n\nTaken locally in light and dark: the **+** popover idle, with a result\nand with none; the header and an overflowing tab bar; a wide reader with\na comment card open under its passage and no column.\n\n## Checklist\n\n- [ ] The issue is labelled `accepted`.\n- [x] `pnpm check` passes.\n- [x] The docs this change makes wrong are updated: glossary, ADR,\n`docs/`. No glossary, ADR or doc named the column.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T07:00:57+01:00",
+          "tree_id": "5ccb4e56f9207ce51e5186cae8f5a40e0efd4912",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/b8548a0aff5d684c12a9b1f79e93edb8736a208a"
+        },
+        "date": 1796019978764,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 224910,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20424,
             "unit": "bytes"
           }
         ]

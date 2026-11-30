@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796015693813,
+  "lastUpdate": 1796018910465,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -844,6 +844,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 224476,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19870,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d040c0cfb3b346007f224fe5444e2cdaeeec9808",
+          "message": "refactor: remove the host's session paste, now that comments go through the clipboard (#24)\n\nCopy for agent writes the comments to the clipboard, so nothing calls\nsession.paste any more. The contract route, the core command and session\nchecks, the PTY process's paste message and its watch of bracketed paste,\nand the fake agent's prompt mode are removed. neutralisePasteControls moves\nfrom the sdk to the page, its only caller now. ADR-0138 replaces ADR-0086.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T06:42:21+01:00",
+          "tree_id": "c3d33d405b43e83f68c534349ed3c7a2ea7e1d8a",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/d040c0cfb3b346007f224fe5444e2cdaeeec9808"
+        },
+        "date": 1796018909572,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 224334,
             "unit": "bytes"
           },
           {

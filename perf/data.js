@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795998638810,
+  "lastUpdate": 1796003252502,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -572,6 +572,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 225572,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19908,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e39a58e040798cbcc5c40a2b29ef469567a756c0",
+          "message": "fix(terminal): ⌘ shortcuts work in the terminal, the wheel keeps scrolling, ⌘-click shows a path (#9)\n\n## Summary\n\nFixes four problems found while testing 0.1.1, all around the terminal\nand the shortcuts.\n\n- **⌘ shortcuts in the terminal** (ADR-0132): every shortcut the main\nprocess decides now works while the terminal has focus. ⌘W does nothing\nthere, so typing in Claude never closes a tab, and ⌘F opens a find bar\nfor the terminal (xterm's search addon). Esc, ⌘↵ and the plain keys such\nas U still reach Claude.\n- **Wheel in a full-screen program** (ADR-0129): a session snapshot did\nnot restore the SGR mouse format, the pixel mode or a hidden cursor, so\nafter leaving a session and coming back, the wheel no longer scrolled\nClaude Code and a ghost cursor appeared. The PTY screen now tracks those\nmodes. The page also adds up wheel pixels and sends one SGR report per\nline, so trackpad scrolling is as smooth as scrolling the history.\n- **⌘-click on a path** (ADR-0130): it shows the file in the reader at\nits line and keeps the terminal focused. A file the reader cannot show\ngoes to the default editor, and a path outside the worktree is reported\nas not in the task.\n- **Shortcut spelling** (ADR-0131): chords are spelled as macOS spells\nthem (⇧⌘O, ⇧⌘↵). On macOS, Control-click no longer opens a terminal link\n(it stays the context click) and ⌃↵ no longer sends a comment. The\ncommand menu no longer shows keys that only work where the focus is (U).\n\n## Testing\n\n- `pnpm check` green.\n- Desktop e2e run for the specs this touches: open-in, reader-full-page,\nsession-focus, settings, shortcuts, terminal-paths. `settings.spec` now\nexpects ⌘, to open Settings from the terminal, as ADR-0132 says.\n- New unit tests cover the SGR wheel accumulator, the mode tracking of\nthe snapshot, the terminal find, path resolution inside the worktree,\nand `actsWhereFocused`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T02:29:17+01:00",
+          "tree_id": "bd8551cb877d24a9515628b7fe162b9e0a6face0",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/e39a58e040798cbcc5c40a2b29ef469567a756c0"
+        },
+        "date": 1796003251667,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225596,
             "unit": "bytes"
           },
           {

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796033206299,
+  "lastUpdate": 1796036354655,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -1082,6 +1082,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 225593,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c4d0aedde0859f494d6438a1f1be209c73f2b668",
+          "message": "build(ci): renumber colliding ADRs, open a picked-up session's network, type host mocks (#30)\n\n- **ADR renumbering bot**: the ADR script's `--fix` is unit-tested; a\ncheap `adr` CI job runs `adr-fix.yml` when it fails, and\n`adr-recheck.yml` re-runs it on open PRs when an ADR lands on main.\nPushes with the `verdikt-adr-bot` App token so CI re-runs (ADR-0140).\n- **Picked-up session lock**: one `Edit` deny rule (Claude Code matches\npath rules under Edit only) and `sandbox.network.allowedDomains: [\"*\"]`,\nso shell commands reach the network while writes to the locked folder\nstay refused (ADR-0133).\n- **`fakeHost`**: web specs mock the host with one client typed on the\ncontract; procedures not overridden stay pending. Four specs migrated;\n`docs/agents/testing.md` sets the rule.\n- **Copy for agent** writes through the shared `writeClipboard`.\n\n`pnpm check` green locally.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T11:41:05+01:00",
+          "tree_id": "bb23fc1ddc01690a062778ea6f3e7c17591f76fa",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/c4d0aedde0859f494d6438a1f1be209c73f2b668"
+        },
+        "date": 1796036354175,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225258,
             "unit": "bytes"
           },
           {

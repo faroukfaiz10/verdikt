@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796006769885,
+  "lastUpdate": 1796009164090,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -674,6 +674,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 225234,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19915,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2a93370636fca45e20629bea5906f6a40eabaa35",
+          "message": "feat: each member is named by the name of their account on the server (#13)\n\n[ADR-0133](docs/adr/0133-a-comment-author-is-named-by-their-account-on-the-server.md)\n\n## Why the change\n\nA comment author was named after the Mac's own account, so every member\nshowed the same local name; now a connected Mac names each member by the\nname their server account carries, which they choose on Join and alone\nmay change.\n\n## Special things to note\n\n- Replaces #10, which conflicted with #8 (both added migration 0016);\nsame change, squashed on main, migration renumbered 0017 and ADR 0133.\n- New Postgres migration `0017-add-sync-directory-seq`:\n`sync_counter.directory_seq`. A rename takes a sync number, stores it as\nthe directory number and pokes; every pull carries `directory` (nullable\non the wire, so older servers keep working), and the Mac reads the\nmember directory again when it moves. The rename and the counter bump\nare two steps, not one transaction: a failed bump only logs a warning,\nand the next rename or reconnect catches up.\n- Only self-rename: `account.rename` takes no member id. A Mac with no\nserver keeps \"You\". Settings hides the \"Your name\" row until the\ndirectory knows the member.\n- Domain docs: new ADR-0133 (supersedes the naming sentence of ADR-0084,\nwhich gets a pointer line); new term **Directory number** in the core\nserver and server sync glossaries; `RenameAccountCommand`,\n`MemberRenamedEvent` and the Account/Member definitions updated;\n`GLOSSARY-MAP.md` lines Server → Comment and Accounts → Server sync\nrewritten.\n\n## Change outline\n\nThe contract gains a rename route, a name on accept, and the directory\nnumber on each pull.\n\n```diff\n // packages/server-contract\n+account.rename   { name: string (1..64) } -> void\n access.accept    { email, password, ...,\n+                   name: string }\n sync.pull        -> { changes, cursor, more,\n+                      directory: number | null }\n```\n\nA rename travels to the other Macs through the sync poke, not a new\nchannel.\n\n```text\nSettings \"Your name\"  -> account.rename (host -> core -> server)\nserver: MembersService.rename -> MemberRenamedEvent\n        -> DirectoryChangedEventHandler -> sync_counter.directory_seq = next seq, pg_notify\nother Mac: poke -> pull { directory } -> MemberDirectory.follow(n)\n        -> reads the directory again -> MemberDirectoryChangedEvent\n        -> web invalidates comment.author, server.get, server.listMembers\n```\n\n`CommentAuthorService` now reads the member directory when connected,\n\"You\" otherwise. Join shows a \"Your name\" field, prefilled from `id -F`\n(read once per run), and the e2e helpers type a fixed name so the suites\ndo not depend on the Mac's account.\n\n## How it is tested\n\n- `pnpm check` and `pnpm test:integration` green; unit and integration\ntests for the rename route, the directory number on pull, the directory\nfollow and the Settings and Join screens.\n- e2e: `join`, `members`, `sync-announcement`, `server-compatibility`\ngreen.\n- Not covered by e2e: a rename seen live on a second Mac.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T03:40:49+01:00",
+          "tree_id": "7d0c414ca47fe9bf646d7b47e2dfbe681c373a5d",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/2a93370636fca45e20629bea5906f6a40eabaa35"
+        },
+        "date": 1796009163479,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225304,
             "unit": "bytes"
           },
           {

@@ -105,6 +105,7 @@ describe("the changes an app pulls after a number", () => {
       cursor: 0,
       reached: 0,
       more: false,
+      directory: 0,
     });
   });
 
@@ -151,12 +152,14 @@ describe("the changes an app pulls after a number", () => {
       cursor: before + 4,
       reached: before + 4,
       more: false,
+      directory: 0,
     });
     await expect(owner.sync.pull({ after: pulled.cursor })).resolves.toEqual({
       changes: [],
       cursor: before + 4,
       reached: before + 4,
       more: false,
+      directory: 0,
     });
   });
 
@@ -229,6 +232,7 @@ describe("the changes an app pulls after a number", () => {
       cursor: before + 3,
       reached: before + 3,
       more: false,
+      directory: 0,
     });
   });
 
@@ -279,6 +283,7 @@ describe("the changes an app pulls after a number", () => {
       cursor: before + 2,
       reached: before + 2,
       more: false,
+      directory: 0,
     });
     await expect(
       alex.client.sync.pull({ after: before }),
@@ -327,7 +332,13 @@ describe("the changes an app pulls after a number", () => {
     ]);
 
     await expect(owner.sync.pull({ after: before, limit: 2 })).resolves.toEqual(
-      { changes: [], cursor: before + 3, reached: before + 3, more: false },
+      {
+        changes: [],
+        cursor: before + 3,
+        reached: before + 3,
+        more: false,
+        directory: 0,
+      },
     );
   });
 
@@ -339,6 +350,7 @@ describe("the changes an app pulls after a number", () => {
       cursor: reached,
       reached,
       more: false,
+      directory: 0,
     });
   });
 
@@ -385,6 +397,7 @@ describe("the changes an app pulls after a number", () => {
         cursor: before,
         reached: before,
         more: false,
+        directory: 0,
       });
       await expect(owner.sync.pull({ after: pulled.cursor })).resolves.toEqual({
         changes: [
@@ -397,6 +410,7 @@ describe("the changes an app pulls after a number", () => {
         cursor: before + 1,
         reached: before + 1,
         more: false,
+        directory: 0,
       });
     } finally {
       await tasks.release();

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796036354655,
+  "lastUpdate": 1796038925004,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -1122,6 +1122,72 @@ window.BENCHMARK_DATA = {
             "name": "initial CSS (gzip)",
             "value": 20439,
             "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8b3b297163820c3e097c06c6faf0737c20d4e95f",
+          "message": "build(ci): record every time budget's figure and chart the history of main (#32)\n\n- Every time budget (desktop e2e, web, host, core, server boot) records\nthe figure it compares and its budget through one helper\n(`scripts/test-env/perf-figures.mts`, active only when\n`VERDIKT_PERF_FIGURES` is set). No measurement or budget changes.\n- `perf-report` merges these figures with the bundle sizes\n(`scripts/perf/report.mts`): the PR comment shows each figure against\n`main`, its change and its budget, and flags figures worse beyond noise\n(sizes 1 %, times 20 %). Never blocking.\n- `perf-record` adds them to the `gh-pages` history and publishes a\nhand-written page (`.github/perf/index.html`): the last merge's deltas\nfirst, then one zoomed chart per figure with its budget line, a period\nselector, light and dark, phone-friendly.\n- ADR-0141, `docs/agents/testing.md`.\n\n`pnpm check` green locally; one budget run locally wrote the figures.\nThe artifact paths, the gh-pages push and the PR comment can only be\nproven on GitHub.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T12:37:00+01:00",
+          "tree_id": "c45341bed2939662516502c23686bf7d8693e0ff",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/8b3b297163820c3e097c06c6faf0737c20d4e95f"
+        },
+        "date": 1796038924071,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\",\"budget\":19900}"
+          },
+          {
+            "name": "initial JS (gzip)",
+            "value": 225258,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\",\"budget\":240000}"
+          },
+          {
+            "name": "Host process boot: cold start (of 7 runs)",
+            "value": 382.8,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":300}"
+          },
+          {
+            "name": "Host process boot: second fastest warm start (of 7 runs)",
+            "value": 316.1,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":150}"
+          },
+          {
+            "name": "Host process boot: warm median (of 7 runs)",
+            "value": 324.5,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":250}"
+          },
+          {
+            "name": "Web app: first contentful paint (one load)",
+            "value": 348,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":1000}"
+          },
+          {
+            "name": "Web app: first contentful paint, 4x CPU slowdown (one load)",
+            "value": 568,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\",\"budget\":2000}"
           }
         ]
       }

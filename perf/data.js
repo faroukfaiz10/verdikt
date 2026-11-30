@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796009807765,
+  "lastUpdate": 1796011648776,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -742,6 +742,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial JS (gzip)",
             "value": 225304,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19915,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3f0960bf4dc8c51bfad29d7dcf527eb7dbb1c35a",
+          "message": "fix(task-view): offer no rename, archive or turn on a picked-up task (#16)\n\n## What\n\nFollow-up to #12. A picked-up task keeps its member's title and belongs\nto the member, and the core refuses to rename, archive or turn it. The\ntask view no longer offers those actions:\n\n- the title is a plain heading, not an editable title, and\n`?rename=true` does not open it for renaming;\n- the task menu has no Rename or Archive item (only \"Copy branch name\"\nis left);\n- the worktree state (Turn on/off) is not shown.\n\nThe row menu and command menu already offered only mark-unread, open-in\nand copy-branch on a picked-up task (`pickedUpTaskActions`).\n\n## Session lock while the worktree is not ready\n\nThe review also flagged that the session lock is absent while the\nworktree is not ready. No change here: a session's spawn asks\n`ScriptViewService.placeOf` for its shell place, which throws\n`SCRIPT.WORKTREE_NOT_READY` before any process starts, so a picked-up\ntask's session never starts unlocked. Making the lock a required port\nremains a possible hardening.\n\n## Tests\n\n- Two new task-view tests (red first): no rename, archive or turn on a\npicked-up task; `?rename=true` does not open its title.\n- `pnpm check` green.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T04:15:54+01:00",
+          "tree_id": "c28735c2f68b7e4660272b6e76f2510b2db297c2",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/3f0960bf4dc8c51bfad29d7dcf527eb7dbb1c35a"
+        },
+        "date": 1796011647922,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225309,
             "unit": "bytes"
           },
           {

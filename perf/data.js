@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796030042019,
+  "lastUpdate": 1796031005747,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -985,6 +985,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial CSS (gzip)",
             "value": 20424,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9a94492bbc6488e4d6318b663d36e921d810cba0",
+          "message": "fix(reader): one Copy menu copies the contents, path and link, with a check instead of a toast (#28)\n\n> Replaces #20: the same three commits rebased on `main` (one conflict\nwith #26 in `tab-reader.tsx`, where the column width and\n`useReaderAtLeast` went with the column) and squashed into one. The lint\noption (`roles: [\"tabpanel\", \"region\"]`) is approved.\n\n## What and why\n\nThe reader's header showed a different copy control depending on what it\ncould copy. With one choice it was a button that copied at once; with\ntwo it was a link icon that opened a `w-72` menu. Both were hidden below\n430 px, and every copy showed a toast. The open file's text could only\nbe copied by selecting it, and a pasted Markdown file lost its\nformatting.\n\nNow:\n\n- **One Copy icon that always opens a menu** (`w-max max-w-72`): Copy\ncontents ⇧⌘C, Copy path ⌥⌘C, a separator, then Copy link. Each entry\nshows only when it applies. While sharing is paused, the link entry\nstays visible, turned off, with its reason. The old `SHOWN_FROM` class\nthat hid the icons is gone.\n- **A check instead of a toast.** After a copy, from the menu or a\nshortcut, the icon turns into a check for 1.4 s. A toast shows only when\nthe copy fails. ⌘K, which has no icon to change, keeps its success\ntoast.\n- **Copy contents copies the file's data, not the DOM.** A Markdown file\ngoes to the clipboard as `text/plain` (the source) and `text/html`. The\nHTML comes from the reader's own markdown-it setup, with callouts and\ntask lists, raw HTML off and the front matter left out. Mermaid stays a\ncode block. Every other readable file is copied as plain text.\n- **Copy path adds a line range.** When the reader holds one, from the\ngutter or a link, the path ends in `:12-30` (or `:12` for a single\nline).\n- **Two new shortcuts in `SHORTCUTS`**: `copy-contents` ⇧⌘C and\n`copy-path` ⌥⌘C (the latter matched by code, since ⌥ changes the\ncharacter). Like ⌘W, they do nothing while a terminal has focus or the\nreader is hidden.\n- **Shared pieces:**\n- `lib/clipboard.ts` (`writeClipboard`) answers `true` or `false` and\nnever throws. The reader, the code block and the branch copy all use it.\n- `hooks/use-copied.ts` holds the 1.4 s check, now shared with the code\nblock.\n\nADR-0139 records the decision and replaces the sentence of ADR-0111 that\nsaid the path is copied raw.\n\nLeft out on purpose:\n- ⌘A select-all;\n- Copy path and Copy link in the tab's context menu;\n- Copy contents in ⌘K.\n\n## Needs a decision: lint rule option\n\nWith the two new shortcuts, Settings › Shortcuts lists eighteen rows and\nscrolls at the default window size (1280×820). That pane holds nothing\nfocusable, so axe (the WCAG 2.2 AA check in `e2e/settings.spec.ts`)\nreports `scrollable-region-focusable` on it. The standard fix is\n`tabIndex={0}` on the scrolling element, but\n`jsx-a11y/no-noninteractive-tabindex` refuses it on any DOM element,\neven with `role=\"region\"`. Today's precedents (`code-reader`,\n`script-log`, `task-tree`) only pass because `tabIndex` sits on a\ncomponent the rule does not inspect.\n\nThe separate commit `fix(settings): …` therefore:\n- gives the rule the option `{ \"roles\": [\"tabpanel\", \"region\"] }` in\n`apps/web/.oxlintrc.json`, so a labelled region may take `tabIndex={0}`;\n- makes the Settings `<main>` a region named \"Settings\" with\n`tabIndex={0}`, keeping the browser's focus ring for keyboard users.\n\nOptions:\n1. **Keep it** (this PR): one rule option, scoped to the region role,\nmatching the WAI-ARIA pattern for a scrollable region. Cost: the\nSettings pane is exposed as a region rather than the main landmark.\n2. **Drop the commit**: keep the rule as is and make the Shortcuts list\nfit the window instead (denser rows or two columns). Cost: it breaks\nagain with the next shortcut or on a smaller window.\n\nThis PR is not merged until that is decided.\n\n## How it is tested\n\n- New or rewritten unit tests: `copy-button.spec`,\n`use-document-copy.spec`, `use-copied.spec`, `copied-html.spec`,\n`clipboard.spec`. Updated: `commands.spec`,\n`command-menu.container.spec`, `shortcut-conflicts.spec` (US and Russian\nlayouts), `shortcuts-table.spec`.\n- e2e `doc-copy.spec.ts`, rewritten:\n- connected: the menu entries, then the link, the path, and the contents\nwith their HTML, with no toast and the focus back on the button;\n  - solo: ⇧⌘C and ⌥⌘C sent as real key events, then a menu with no link.\n- e2e `settings.spec.ts` green locally (8/8, including the axe checks in\nlight and dark), with eighteen shortcuts.\n- e2e also green: `doc-link`, `command-menu`, `shortcuts`,\n`server-live-doc-link`, `server-member-copies`.\n- `pnpm test` and `pnpm check` pass.\n\n## Checklist\n\n- [x] `pnpm check` passes.\n- [x] The docs this change makes wrong are updated: glossary, ADR,\n`docs/`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:53:32+01:00",
+          "tree_id": "bc86bac230a8f3068f36be262aebd6d4ba65143c",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/9a94492bbc6488e4d6318b663d36e921d810cba0"
+        },
+        "date": 1796031005340,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 225593,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 20439,
             "unit": "bytes"
           }
         ]

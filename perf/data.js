@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796012780029,
+  "lastUpdate": 1796015693813,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -815,6 +815,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "initial CSS (gzip)",
             "value": 19915,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "930bd1bada4e3a28c514b658c80d671ec4cd679d",
+          "message": "feat(web): Copy for agent puts the comments on the clipboard, with no dialog (#18)\n\nReplaces #11, which conflicted with #12; same change, squashed onto\nmain.\n\n\n[ADR-0086](docs/adr/0086-the-host-pastes-into-a-session-inside-its-queue-as-one-bracketed-frame.md)\n\n## Why the change\n\n\"Paste to agent\" could only send a thread's comments into a live session\nof this Mac's task, through a dialog that picks the session; copying\nthem to the clipboard lets them reach any agent, on any task, in one\nclick.\n\n## Special things to note\n\n- The text is the same one the paste sent (the agent prompt format, with\npaste controls neutralised); only where it goes changes. \"Copy for\nagent\" on a thread and \"Copy all for agent\" in the comments menu both\nwrite it to the clipboard and show a toast, \"Copied for your agent\".\n- This PR only removes the web side (dialog, session list,\n`usePasteToSession`). The host's `session.paste` chain and the ADR that\nreplaces ADR-0086 come in the follow-up PR,\n`refactor/remove-host-paste`, which should merge right after this one.\n- Domain docs: none in this PR; the new ADR and glossary removals are in\nthe follow-up.\n\n## Change outline\n\n```diff\n apps/web/src/features/comments/\n-  containers/paste-to-agent.container.tsx      dialog: pick a live session, then session.paste\n-  components/paste/*\n-  lib/pastable.ts, hooks/use-paste-request.ts\n-  lib/paste-text.ts                             buildPasteText\n+  lib/comments-for-agent.ts                     commentsForAgent (same format)\n+  lib/copy-for-agent.ts                         clipboard.writeText + COMMENTS.COPIED / NOT_COPIED toast\n   components/thread/paste-action.tsx  ->  copy-for-agent-action.tsx\n   hooks/use-copy-all.ts                         onPasteAll -> onCopyAll\n apps/web/src/features/session/session.mutations.ts\n-  usePasteToSession\n```\n\n## How it is tested\n\n- `pnpm check` green; unit specs for `commentsForAgent`, `copyForAgent`,\nthe thread action and the comments menu.\n- e2e: `comments-copy` (was `comments-paste`) reads the clipboard after\nCopy for agent and after Copy all with an outdated thread;\n`comment-column` green.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T05:57:01+01:00",
+          "tree_id": "f0f7e3b2c26408fc4295d0e9ee8e4b0d14147202",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/930bd1bada4e3a28c514b658c80d671ec4cd679d"
+        },
+        "date": 1796015692985,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial JS (gzip)",
+            "value": 224476,
+            "unit": "bytes"
+          },
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19870,
             "unit": "bytes"
           }
         ]

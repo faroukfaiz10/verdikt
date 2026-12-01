@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const DEFAULT_OPEN_BIN =
+  process.platform === "linux" ? "/usr/bin/xdg-open" : "/usr/bin/open";
+
 const LOG_LEVEL_VALUES = [
   "trace",
   "debug",
@@ -76,7 +79,7 @@ const coreEnvironmentSchema = z.object({
   VERDIKT_FAKE_TEAM: variable(z.coerce.number().int().min(0).optional()),
   VERDIKT_FIRST_LAUNCH: variable(z.enum(["ask", "skip"]).default("ask")),
   VERDIKT_OPEN_BIN: variable(
-    z.string().startsWith("/").default("/usr/bin/open"),
+    z.string().startsWith("/").default(DEFAULT_OPEN_BIN),
   ),
   VERDIKT_PUBLIC_URL: variable(publicUrlSchema.optional()),
   VERDIKT_ORGANIZATION_NAME: variable(z.string().optional()),

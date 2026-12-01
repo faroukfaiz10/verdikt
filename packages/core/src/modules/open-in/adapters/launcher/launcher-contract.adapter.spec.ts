@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { FakeLauncherAdapter } from "@repo/core/modules/open-in/adapters/launcher/fake-launcher.adapter";
 import type { LauncherPort } from "@repo/core/modules/open-in/adapters/launcher/launcher.port";
 import { ProcessLauncherAdapter } from "@repo/core/modules/open-in/adapters/launcher/process-launcher.adapter";
+import { MACOS_CATALOG } from "@repo/core/modules/open-in/domain/open-in/open-in.catalog";
 import type {
   LaunchOutcome,
   LaunchPlan,
@@ -179,7 +180,7 @@ describe("ProcessLauncherAdapter in a real shell", () => {
       'printf "%s\\n" "$#" "$@" > received.txt\n',
     );
     const path = join(cwd, "a b", "$(touch PWNED)", "'x\";y");
-    const plan = new OpenInLaunchDomainService().plan({
+    const plan = new OpenInLaunchDomainService(MACOS_CATALOG).plan({
       target: {
         id: "c1",
         kind: "command",
@@ -201,6 +202,41 @@ describe("ProcessLauncherAdapter in a real shell", () => {
     expect((await readdir(cwd)).toSorted()).toEqual([
       "args.sh",
       "done",
+      "received.txt",
+    ]);
+  });
+
+  it("starts an app's program itself, the path one argument that runs nothing, and says missing for a program that is not there", async () => {
+    await writeFile(
+      join(cwd, "args.sh"),
+      'printf "%s\\n" "$#" "$@" > received.txt\n',
+    );
+    const path = join(cwd, "a b", "$(touch PWNED)", "'x\";y");
+
+    await expect(
+      created.launcher.launch({
+        itemId: "app",
+        program: "app",
+        args: ["/bin/sh", "./args.sh", path],
+        cwd,
+        env: {},
+      }),
+    ).resolves.toEqual({ state: "exited", code: 0 });
+    await expect(
+      created.launcher.launch({
+        itemId: "app",
+        program: "app",
+        args: ["verdikt-no-such-program", path],
+        cwd,
+        env: {},
+      }),
+    ).resolves.toEqual({ state: "missing" });
+
+    expect(await readFile(join(cwd, "received.txt"), "utf8")).toBe(
+      `1\n${path}\n`,
+    );
+    expect((await readdir(cwd)).toSorted()).toEqual([
+      "args.sh",
       "received.txt",
     ]);
   });

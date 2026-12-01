@@ -186,7 +186,7 @@ export const PAGE_MESSAGES = {
   "EXPORT.DONE": {
     text: "Exported a copy of your work",
     detail: "{file}",
-    action: "Show in Finder",
+    action: "Show in folder",
   },
   "MEMBERS.LOADING": { text: "Loading members…" },
   "MEMBERS.NOT_LOADED": {

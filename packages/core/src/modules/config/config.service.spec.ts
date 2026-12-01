@@ -52,8 +52,10 @@ describe("CoreConfigService", () => {
     ).toBe("skip");
   });
 
-  it("reads the program that opens an app, /usr/bin/open by default", () => {
-    expect(new CoreConfigService({}).getOpenBin()).toBe("/usr/bin/open");
+  it("reads the program that opens an app, open on macOS and xdg-open on Linux by default", () => {
+    expect(new CoreConfigService({}).getOpenBin()).toBe(
+      process.platform === "linux" ? "/usr/bin/xdg-open" : "/usr/bin/open",
+    );
     expect(
       new CoreConfigService({
         VERDIKT_OPEN_BIN: "/tmp/fake-open",

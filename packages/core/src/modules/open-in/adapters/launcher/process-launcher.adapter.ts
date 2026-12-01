@@ -28,7 +28,7 @@ export class ProcessLauncherAdapter implements LauncherPort {
       .start({
         owner: { kind: "open-in", id: plan.itemId },
         command: this.commandOf(plan),
-        args: plan.program === "open" ? plan.args : ["-c", ...plan.args],
+        args: this.argsOf(plan),
         cwd: plan.cwd,
         env: plan.env,
         afterExit: "keep",
@@ -58,8 +58,22 @@ export class ProcessLauncherAdapter implements LauncherPort {
   }
 
   private commandOf(plan: LaunchPlan): string {
-    return plan.program === "open"
-      ? this.options.openBin
-      : (this.shell.agentEnvironment({}).SHELL ?? LAST_RESORT_SHELL);
+    if (plan.program === "open") {
+      return this.options.openBin;
+    }
+    if (plan.program === "app") {
+      return plan.args[0] ?? "";
+    }
+    return this.shell.agentEnvironment({}).SHELL ?? LAST_RESORT_SHELL;
+  }
+
+  private argsOf(plan: LaunchPlan): string[] {
+    if (plan.program === "open") {
+      return plan.args;
+    }
+    if (plan.program === "app") {
+      return plan.args.slice(1);
+    }
+    return ["-c", ...plan.args];
   }
 }

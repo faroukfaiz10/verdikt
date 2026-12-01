@@ -595,7 +595,7 @@ describe.each([
   );
 });
 
-describe("CliGitAdapter on this Mac's git", () => {
+describe("CliGitAdapter on this device's git", () => {
   let world: World;
 
   afterEach(async () => {

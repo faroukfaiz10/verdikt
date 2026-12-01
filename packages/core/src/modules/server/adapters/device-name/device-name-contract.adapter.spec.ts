@@ -54,7 +54,7 @@ describe.each([
     await Promise.all(opened.splice(0).map((created) => created.close()));
   });
 
-  it("answers the name the user gave this Mac", async () => {
+  it("answers the name the user gave this device", async () => {
     const created = await create();
     opened.push(created);
 

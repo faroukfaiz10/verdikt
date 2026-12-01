@@ -398,7 +398,7 @@ describe.each([
   });
 });
 
-describe("CliGitAdapter's worktrees on this Mac's git", () => {
+describe("CliGitAdapter's worktrees on this device's git", () => {
   let world: World;
 
   afterEach(async () => {
@@ -452,7 +452,7 @@ describe("CliGitAdapter's worktrees on this Mac's git", () => {
   });
 });
 
-describe("CliGitAdapter's uncommitted files on this Mac's git", () => {
+describe("CliGitAdapter's uncommitted files on this device's git", () => {
   let world: World;
   let repository: GitRepositoryInput;
   let path: string;
@@ -603,7 +603,7 @@ describe("CliGitAdapter's uncommitted files on this Mac's git", () => {
   });
 });
 
-describe("CliGitAdapter's branches on this Mac's git", () => {
+describe("CliGitAdapter's branches on this device's git", () => {
   let world: World;
   let repository: GitRepositoryInput;
 

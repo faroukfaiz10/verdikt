@@ -1,6 +1,7 @@
 # Fills a published GitHub Release with what users download (ADR-0117): the
-# macOS app for each arch, signed ad hoc, as a dmg and a zip, their SHA-256
-# sums, the install steps in the notes, and the server's image on GHCR.
+# macOS app for each arch, signed ad hoc, as a dmg and a zip, the Linux app for
+# each arch as a deb (ADR-0150), their SHA-256 sums, the install steps in the
+# notes, and the server's image on GHCR.
 # release-please publishes the release; a release can also be filled again by
 # hand from its tag. It runs only once the repository is public (ADR-0116).
 name: Release
@@ -67,9 +68,48 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  linux:
+    name: Linux app (${{ matrix.arch }})
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each arch builds on its own runner, as on macOS: scripts/stage.ts
+          # copies the native modules pnpm installed for the machine it runs on.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: x64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      VERDIKT_TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: release-linux-${{ matrix.arch }}
+      - run: pnpm --filter desktop package:release
+      - name: Upload the deb to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" apps/desktop/release/Verdikt-*.deb --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-maps-linux-${{ matrix.arch }}
+          path: apps/desktop/release/verdikt-maps-*.zip
+          if-no-files-found: error
+          retention-days: 90
+
   checksums:
     name: checksums and notes
-    needs: macos
+    needs: [macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

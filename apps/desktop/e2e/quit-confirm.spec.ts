@@ -64,6 +64,19 @@ function windowCount(app: ElectronApplication): Promise<number> {
   );
 }
 
+const AFTER_THE_LAST_WINDOW =
+  process.platform === "darwin" ? "running" : "quit";
+
+async function afterClosing(
+  app: ElectronApplication,
+  main: ChildProcess,
+): Promise<"open" | "running" | "quit"> {
+  if (hasExited(main)) {
+    return "quit";
+  }
+  return (await windowCount(app).catch(() => 0)) === 0 ? "running" : "open";
+}
+
 async function recordQuestions(page: Page): Promise<string[]> {
   const asked: string[] = [];
   const marker = `${QUIT_REQUEST_MESSAGE}:`;
@@ -158,9 +171,10 @@ test("quitting from Settings while a session works asks first, and Keep working 
   });
 });
 
-test("closing the window while a session works asks first: Keep working keeps the window and its agent, a reload asks nothing, Close window stops the agent and keeps the app", async () => {
+test("closing the window while a session works asks first: Keep working keeps the window and its agent, a reload asks nothing, Close window stops the agent and keeps the app on macOS", async () => {
   await withApp(test.info().outputPath("user-data"), async (app) => {
     const page = await app.firstWindow();
+    const main = app.process();
     scratch.push(await startHookedSession(app, page, TITLE));
     await typeHook(page, "UserPromptSubmit", { prompt: TITLE });
     await expect(glyphOf(sessionRow(page, TITLE))).toHaveAccessibleName(
@@ -208,15 +222,17 @@ test("closing the window while a session works asks first: Keep working keeps th
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: /^Close window/u }).click();
 
-    await expect.poll(() => windowCount(app)).toBe(0);
+    await expect
+      .poll(() => afterClosing(app, main))
+      .toBe(AFTER_THE_LAST_WINDOW);
     await expect.poll(() => alive(claude)).toEqual([]);
-    expect(hasExited(app.process())).toBe(false);
   });
 });
 
-test("closing the window with no session working asks nothing and stops the agents", async () => {
+test("closing the window with no session working asks nothing and stops the agents, and quits the app off macOS", async () => {
   await withApp(test.info().outputPath("user-data"), async (app) => {
     const page = await app.firstWindow();
+    const main = app.process();
     scratch.push(await startHookedSession(app, page, TITLE));
     const claude = claudePids();
     let asked = false;
@@ -231,11 +247,10 @@ test("closing the window with no session working asks nothing and stops the agen
     await askToCloseTheWindow(app);
 
     await expect
-      .poll(() => windowCount(app), { timeout: QUIT_PROMPTLY_MS })
-      .toBe(0);
+      .poll(() => afterClosing(app, main), { timeout: QUIT_PROMPTLY_MS })
+      .toBe(AFTER_THE_LAST_WINDOW);
     expect(asked).toBe(false);
     await expect.poll(() => alive(claude)).toEqual([]);
-    expect(hasExited(app.process())).toBe(false);
   });
 });
 

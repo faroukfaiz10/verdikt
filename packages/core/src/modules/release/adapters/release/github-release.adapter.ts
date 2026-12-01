@@ -5,7 +5,12 @@ import type {
 import { z } from "zod";
 
 const NOT_FOUND = 404;
-const DOWNLOAD_SUFFIXES = ["-arm64.dmg", "-x64.dmg"];
+const DOWNLOAD_SUFFIXES: Readonly<
+  Record<"darwin" | "linux", readonly string[]>
+> = {
+  darwin: ["-arm64.dmg", "-x64.dmg"],
+  linux: ["-arm64.deb", "-x64.deb"],
+};
 const TAG_PREFIX = /^v/;
 
 const latestReleaseSchema = z.object({
@@ -18,6 +23,7 @@ export interface GithubReleaseAdapterOptions {
   url: string;
   timeoutMs: number;
   fetch?: typeof fetch;
+  platform?: NodeJS.Platform;
 }
 
 export class GithubReleaseAdapter implements ReleasePort {
@@ -39,7 +45,11 @@ export class GithubReleaseAdapter implements ReleasePort {
       throw new Error(`the releases API answered ${String(response.status)}`);
     }
     const release = latestReleaseSchema.parse(await response.json());
-    const uploaded = DOWNLOAD_SUFFIXES.every((suffix) =>
+    const downloads =
+      (this.options.platform ?? process.platform) === "linux"
+        ? DOWNLOAD_SUFFIXES.linux
+        : DOWNLOAD_SUFFIXES.darwin;
+    const uploaded = downloads.every((suffix) =>
       release.assets.some(({ name }) => name.endsWith(suffix)),
     );
     if (!uploaded) {

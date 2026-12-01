@@ -32,6 +32,8 @@ import {
   hoverLink,
   linkCard,
   openedExternally,
+  OPENING_MODIFIER,
+  OTHER_MODIFIER,
   stubOpenExternal,
 } from "./terminal-links.js";
 import {
@@ -591,13 +593,13 @@ test.describe("the terminal on the page", () => {
       await page.waitForTimeout(NOTHING_OPENED_MS);
       expect(await openedExternally(app)).toEqual([]);
 
-      await clickHoveredLink(page, "Meta");
+      await clickHoveredLink(page, OPENING_MODIFIER);
 
       await expect.poll(() => openedExternally(app)).toEqual([LINK_URL]);
       await page.waitForTimeout(NOTHING_OPENED_MS);
       expect(await openedExternally(app)).toEqual([LINK_URL]);
 
-      await clickHoveredLink(page, "Control");
+      await clickHoveredLink(page, OTHER_MODIFIER);
 
       await page.waitForTimeout(NOTHING_OPENED_MS);
       expect(await openedExternally(app)).toEqual([LINK_URL]);
@@ -617,7 +619,7 @@ test.describe("the terminal on the page", () => {
         `https://${LOOKALIKE_HOST}/verdikt-idn`,
       );
       await expect(linkCard(page)).toContainText(LOOKALIKE_WARNING);
-      await clickHoveredLink(page, "Meta");
+      await clickHoveredLink(page, OPENING_MODIFIER);
 
       await expect
         .poll(() => openedExternally(app))

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { MessageChannel } from "node:worker_threads";
 
 import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
+import { LAST_RESORT_SHELL } from "@repo/core/libs/process/shell-environment";
 import { ProcessService } from "@repo/core/modules/process/process.service";
 import { SessionTurnedOnEvent } from "@repo/core/modules/session/domain/session/session-turned-on.event";
 import { SessionService } from "@repo/core/modules/session/session.service";
@@ -122,7 +123,7 @@ describe("OpenTerminalCommandHandler", () => {
 
     expect(bed.ptys.spawned.map((pty) => pty.input)).toEqual([
       expect.objectContaining({
-        command: "/bin/zsh",
+        command: LAST_RESORT_SHELL,
         args: ["-l"],
         cwd: WORKTREE,
         env: expect.objectContaining({ VERDIKT_PORT: "4300" }),

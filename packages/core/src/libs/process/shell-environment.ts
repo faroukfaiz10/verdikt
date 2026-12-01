@@ -1,5 +1,8 @@
 import { join } from "node:path";
 
+export const LAST_RESORT_SHELL =
+  process.platform === "darwin" ? "/bin/zsh" : "/bin/sh";
+
 export const SHELL_READ_GUARDS = {
   VERDIKT_RESOLVING_ENVIRONMENT: "1",
   DISABLE_AUTO_UPDATE: "true",

@@ -35,6 +35,7 @@ async function overId(
       processes: bed.service,
       logger,
       userName: () => "alex",
+      platform: "darwin",
       ...options,
     }),
     logger,
@@ -86,6 +87,15 @@ describe("FakeAccountNameAdapter", () => {
 });
 
 describe("CliAccountNameAdapter", () => {
+  it("answers the user name off macOS without asking id, and warns of nothing", async () => {
+    const created = await create(
+      overId((fake) => fake.answer(ID, "Alex Doe\n"), { platform: "linux" }),
+    );
+
+    await expect(created.names.read()).resolves.toBe("alex");
+    expect(created.logger.messages("warn")).toEqual([]);
+  });
+
   it("falls back on the user name when the account has no full name", async () => {
     const created = await create(overId((fake) => fake.answer(ID, "  \n")));
 

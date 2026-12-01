@@ -12,6 +12,7 @@ export interface CliAccountNameOptions {
   logger: Pick<LoggerPort, "warn">;
   userName?: () => string;
   timeoutMs?: number;
+  platform?: NodeJS.Platform;
 }
 
 export class CliAccountNameAdapter implements AccountNamePort {
@@ -22,6 +23,9 @@ export class CliAccountNameAdapter implements AccountNamePort {
   }
 
   private async readFullName(): Promise<string | null> {
+    if ((this.options.platform ?? process.platform) !== "darwin") {
+      return null;
+    }
     try {
       const { exit, output } = await this.options.processes.readOutput({
         owner: { kind: "account-name", id: "full-name" },

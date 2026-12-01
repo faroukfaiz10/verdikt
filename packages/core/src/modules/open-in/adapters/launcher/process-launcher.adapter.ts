@@ -1,3 +1,4 @@
+import { LAST_RESORT_SHELL } from "@repo/core/libs/process/shell-environment";
 import type { LauncherPort } from "@repo/core/modules/open-in/adapters/launcher/launcher.port";
 import type {
   LaunchOutcome,
@@ -5,8 +6,6 @@ import type {
 } from "@repo/core/modules/open-in/domain/open-in/open-in.types";
 import type { ProcessService } from "@repo/core/modules/process/process.service";
 import type { ShellEnvironmentService } from "@repo/core/modules/shell-environment/shell-environment.service";
-
-const FALLBACK_SHELL = "/bin/zsh";
 
 export interface ProcessLauncherOptions {
   openBin: string;
@@ -61,6 +60,6 @@ export class ProcessLauncherAdapter implements LauncherPort {
   private commandOf(plan: LaunchPlan): string {
     return plan.program === "open"
       ? this.options.openBin
-      : (this.shell.agentEnvironment({}).SHELL ?? FALLBACK_SHELL);
+      : (this.shell.agentEnvironment({}).SHELL ?? LAST_RESORT_SHELL);
   }
 }

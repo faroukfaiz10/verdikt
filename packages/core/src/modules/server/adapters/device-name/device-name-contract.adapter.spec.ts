@@ -9,7 +9,10 @@ const SCUTIL = { command: "/usr/sbin/scutil", args: ["--get", "ComputerName"] };
 
 type Created = { names: DeviceNamePort; close: () => Promise<void> };
 
-async function overScutil(answer: string | null): Promise<Created> {
+async function overScutil(
+  answer: string | null,
+  platform: NodeJS.Platform = "darwin",
+): Promise<Created> {
   const bed = await bootProcessService({
     saved: null,
     prepare: (fake) => {
@@ -22,6 +25,7 @@ async function overScutil(answer: string | null): Promise<Created> {
       processes: bed.service,
       logger: new FakeLoggerAdapter(),
       hostname: () => "alexs-mbp.local",
+      platform,
     }),
     close: async () => {
       await bed.service.stopAll();
@@ -61,6 +65,13 @@ describe.each([
 describe("ScutilDeviceNameAdapter", () => {
   it("falls back on the host name without .local when scutil answers nothing", async () => {
     const created = await overScutil("");
+
+    await expect(created.names.read()).resolves.toBe("alexs-mbp");
+    await created.close();
+  });
+
+  it("answers the system's name for the device off macOS", async () => {
+    const created = await overScutil("MacBook Pro\n", "linux");
 
     await expect(created.names.read()).resolves.toBe("alexs-mbp");
     await created.close();

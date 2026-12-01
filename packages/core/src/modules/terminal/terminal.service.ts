@@ -4,6 +4,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { ArgumentInvalidException } from "@repo/core/libs/exceptions/exception";
 import { ExceptionBase } from "@repo/core/libs/exceptions/exception.base";
 import { EXCEPTION_CODES } from "@repo/core/libs/exceptions/exception.codes";
+import { LAST_RESORT_SHELL } from "@repo/core/libs/process/shell-environment";
 import { ClockService } from "@repo/core/modules/clock/clock.service";
 import type { LoggerPort } from "@repo/core/modules/logging/adapters/logger/logger.port";
 import { LoggingService } from "@repo/core/modules/logging/logging.service";
@@ -76,8 +77,6 @@ export const DEFAULT_TERMINAL_TIMINGS = {
 export type TerminalTimings = typeof DEFAULT_TERMINAL_TIMINGS;
 
 export const TERMINAL_TIMINGS = Symbol("TERMINAL_TIMINGS");
-
-const FALLBACK_SHELL = "/bin/zsh";
 
 const PLACE_REFUSALS: ReadonlySet<string> = new Set([
   EXCEPTION_CODES.TASK_OFF,
@@ -257,7 +256,9 @@ export class TerminalService {
   }
 
   private shellCommand(): string {
-    return this.shellEnvironment.agentEnvironment({}).SHELL ?? FALLBACK_SHELL;
+    return (
+      this.shellEnvironment.agentEnvironment({}).SHELL ?? LAST_RESORT_SHELL
+    );
   }
 
   public attach({ terminalId }: AttachTerminalProps): void {

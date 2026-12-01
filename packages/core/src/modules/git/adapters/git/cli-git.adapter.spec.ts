@@ -48,7 +48,10 @@ class RecordingProcesses {
   }
 }
 
-function adapterOn(processes: RecordingProcesses): CliGitAdapter {
+function adapterOn(
+  processes: RecordingProcesses,
+  platform: NodeJS.Platform = "darwin",
+): CliGitAdapter {
   return new CliGitAdapter({
     processes,
     shell: {
@@ -56,6 +59,7 @@ function adapterOn(processes: RecordingProcesses): CliGitAdapter {
       agentEnvironment: (extra) => ({ ...INHERITED, ...extra }),
     },
     logger: new FakeLoggerAdapter(),
+    platform,
   });
 }
 
@@ -772,6 +776,14 @@ describe("CliGitAdapter's developer tools", () => {
     ]);
   });
 
+  it("says yes off macOS without asking anything, since no shim stands at /usr/bin/git there", async () => {
+    const processes = new RecordingProcesses();
+    const adapter = adapterOn(processes, "linux");
+
+    await expect(adapter.developerToolsInstalled()).resolves.toBe(true);
+    expect(processes.runs).toEqual([]);
+  });
+
   it("says no when the command cannot run at all", async () => {
     const adapter = new CliGitAdapter({
       processes: { run: () => Promise.reject(new Error("ENOENT")) },
@@ -780,6 +792,7 @@ describe("CliGitAdapter's developer tools", () => {
         agentEnvironment: (extra) => extra,
       },
       logger: new FakeLoggerAdapter(),
+      platform: "darwin",
     });
 
     await expect(adapter.developerToolsInstalled()).resolves.toBe(false);

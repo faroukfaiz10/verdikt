@@ -11,6 +11,7 @@ export interface ScutilDeviceNameOptions {
   processes: Pick<ProcessService, "readOutput">;
   logger: Pick<LoggerPort, "warn">;
   hostname?: () => string;
+  platform?: NodeJS.Platform;
 }
 
 export class ScutilDeviceNameAdapter implements DeviceNamePort {
@@ -21,6 +22,9 @@ export class ScutilDeviceNameAdapter implements DeviceNamePort {
   }
 
   private async readDeviceName(): Promise<string | null> {
+    if ((this.options.platform ?? process.platform) !== "darwin") {
+      return null;
+    }
     try {
       const { exit, output } = await this.options.processes.readOutput({
         owner: { kind: "server", id: "device-name" },

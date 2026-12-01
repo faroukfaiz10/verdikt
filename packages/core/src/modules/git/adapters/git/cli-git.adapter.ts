@@ -38,6 +38,7 @@ export interface CliGitAdapterOptions {
   processes: Pick<ProcessService, "run">;
   shell: Pick<ShellEnvironmentService, "agentEnvironment" | "whenUsable">;
   logger: Pick<LoggerPort, "warn">;
+  platform?: NodeJS.Platform;
 }
 
 interface Invocation {
@@ -138,6 +139,9 @@ export class CliGitAdapter implements GitPort {
   }
 
   public async developerToolsInstalled(): Promise<boolean> {
+    if ((this.options.platform ?? process.platform) !== "darwin") {
+      return true;
+    }
     const ran = await this.launched(
       this.internal({ git: XCODE_SELECT, args: ["-p"], cwd: "/" }),
     );

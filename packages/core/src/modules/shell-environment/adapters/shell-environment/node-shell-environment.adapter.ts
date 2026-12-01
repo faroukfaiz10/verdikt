@@ -10,6 +10,7 @@ import {
   cleanLaunchEnvironment,
   cleanShellEnvironment,
   SHELL_READ_GUARDS,
+  LAST_RESORT_SHELL,
 } from "@repo/core/libs/process/shell-environment";
 import type {
   ShellContext,
@@ -36,7 +37,6 @@ const DEFAULT_LINGER_MS = 5000;
 const DEFAULT_DRAIN_MS = 300;
 const DEFAULT_MAX_OUTPUT_CHARS = 8 * 1024 * 1024;
 const STDERR_TAIL_CHARS = 2048;
-const LAST_RESORT_SHELL = "/bin/zsh";
 
 export class NodeShellEnvironmentAdapter implements ShellEnvironmentPort {
   private readonly launchEnv: Record<string, string>;

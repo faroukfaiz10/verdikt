@@ -56,6 +56,8 @@ const US: Layout = {
     "close-tab": [command("w", "KeyW")],
     close: [{ key: "Escape", code: "Escape", with: [] }],
     confirm: [command("Enter", "Enter")],
+    "copy-in-terminal": [],
+    "paste-in-terminal": [],
     "mark-unread": [{ key: "u", code: "KeyU", with: [] }],
   },
 };
@@ -101,6 +103,8 @@ const RUSSIAN: Layout = {
     "close-tab": [command("ц", "KeyW")],
     close: US.presses.close,
     confirm: US.presses.confirm,
+    "copy-in-terminal": [],
+    "paste-in-terminal": [],
     "mark-unread": [{ key: "г", code: "KeyU", with: [] }],
   },
 };
@@ -329,6 +333,220 @@ describe("the registry", () => {
     )) {
       for (const binding of shortcut.darwin) {
         expect(binding.meta).toBe(true);
+      }
+    }
+  });
+});
+
+function control(key: string, code: string): Press {
+  return { key, code, with: ["control"] };
+}
+
+function controlShift(key: string, code: string): Press {
+  return { key, code, with: ["control", "shift"] };
+}
+
+function linuxDigits(keys: readonly string[]): Press[] {
+  return DIGIT_CODES.map((code, index) => control(keys[index] ?? "", code));
+}
+
+const LINUX_US: Layout = {
+  name: "US",
+  yields: {},
+  presses: {
+    "command-menu": [controlShift("K", "KeyK")],
+    "new-task": [controlShift("N", "KeyN")],
+    "toggle-sidebar": [controlShift("B", "KeyB")],
+    "toggle-right-panel": [
+      { key: "b", code: "KeyB", with: ["control", "alt"] },
+    ],
+    "open-in-editor": [controlShift("O", "KeyO")],
+    "open-in-finder": [{ key: "o", code: "KeyO", with: ["control", "alt"] }],
+    "show-file-full-page": [controlShift("Enter", "Enter")],
+    settings: [control(",", "Comma")],
+    "go-to-task": linuxDigits(["1", "2", "3", "4", "5", "6", "7", "8", "9"]),
+    back: [controlShift("{", "BracketLeft")],
+    forward: [controlShift("}", "BracketRight")],
+    find: [controlShift("F", "KeyF")],
+    "copy-contents": [
+      { key: "C", code: "KeyC", with: ["control", "alt", "shift"] },
+    ],
+    "copy-path": [{ key: "c", code: "KeyC", with: ["control", "alt"] }],
+    "close-tab": [controlShift("W", "KeyW")],
+    close: [{ key: "Escape", code: "Escape", with: [] }],
+    confirm: [control("Enter", "Enter")],
+    "copy-in-terminal": [controlShift("C", "KeyC")],
+    "paste-in-terminal": [controlShift("V", "KeyV")],
+    "mark-unread": [{ key: "u", code: "KeyU", with: [] }],
+  },
+};
+
+const LINUX_AZERTY: Layout = {
+  name: "French AZERTY",
+  yields: {},
+  presses: {
+    ...LINUX_US.presses,
+    settings: [control(",", "KeyM")],
+    "go-to-task": linuxDigits(["&", "é", '"', "'", "(", "-", "è", "_", "ç"]),
+    back: [controlShift("¨", "BracketLeft")],
+    forward: [controlShift("£", "BracketRight")],
+    "close-tab": [controlShift("W", "KeyZ")],
+  },
+};
+
+const LINUX_RUSSIAN: Layout = {
+  name: "Russian, Cyrillic",
+  yields: {},
+  presses: {
+    ...LINUX_US.presses,
+    "command-menu": [controlShift("Л", "KeyK")],
+    "new-task": [controlShift("Т", "KeyN")],
+    "toggle-sidebar": [controlShift("И", "KeyB")],
+    "toggle-right-panel": [
+      { key: "и", code: "KeyB", with: ["control", "alt"] },
+    ],
+    "open-in-editor": [controlShift("Щ", "KeyO")],
+    "open-in-finder": [{ key: "щ", code: "KeyO", with: ["control", "alt"] }],
+    settings: [control("б", "Comma")],
+    back: [controlShift("Х", "BracketLeft")],
+    forward: [controlShift("Ъ", "BracketRight")],
+    find: [controlShift("А", "KeyF")],
+    "copy-contents": [
+      { key: "С", code: "KeyC", with: ["control", "alt", "shift"] },
+    ],
+    "copy-path": [{ key: "с", code: "KeyC", with: ["control", "alt"] }],
+    "close-tab": [controlShift("Ц", "KeyW")],
+    "copy-in-terminal": [controlShift("С", "KeyC")],
+    "paste-in-terminal": [controlShift("М", "KeyV")],
+    "mark-unread": [{ key: "г", code: "KeyU", with: [] }],
+  },
+};
+
+const LINUX_LAYOUTS: readonly Layout[] = [
+  LINUX_US,
+  LINUX_AZERTY,
+  LINUX_RUSSIAN,
+];
+
+const LINUX_MENU_ROLE_ACCELERATORS: readonly { role: string; press: Press }[] =
+  [
+    { role: "undo", press: control("z", "KeyZ") },
+    { role: "redo", press: controlShift("Z", "KeyZ") },
+    { role: "redo", press: control("y", "KeyY") },
+    { role: "cut", press: control("x", "KeyX") },
+    { role: "copy", press: control("c", "KeyC") },
+    { role: "paste", press: control("v", "KeyV") },
+    { role: "selectAll", press: control("a", "KeyA") },
+    { role: "reload", press: control("r", "KeyR") },
+    { role: "forceReload", press: controlShift("R", "KeyR") },
+    { role: "toggleDevTools", press: controlShift("I", "KeyI") },
+    { role: "resetZoom", press: control("0", "Digit0") },
+    { role: "zoomIn", press: control("=", "Equal") },
+    { role: "zoomIn", press: controlShift("+", "Equal") },
+    { role: "zoomOut", press: control("-", "Minus") },
+    { role: "togglefullscreen", press: { key: "F11", code: "F11", with: [] } },
+    { role: "close", press: controlShift("Q", "KeyQ") },
+    { role: "minimize", press: control("m", "KeyM") },
+    { role: "quit", press: control("q", "KeyQ") },
+  ];
+
+const GNOME_SYSTEM_CHORDS: readonly Press[] = [
+  { key: "t", code: "KeyT", with: ["control", "alt"] },
+  { key: "Delete", code: "Delete", with: ["control", "alt"] },
+  { key: "l", code: "KeyL", with: ["control", "alt"] },
+  { key: "ArrowLeft", code: "ArrowLeft", with: ["control", "alt"] },
+  { key: "ArrowRight", code: "ArrowRight", with: ["control", "alt"] },
+  { key: "ArrowUp", code: "ArrowUp", with: ["control", "alt"] },
+  { key: "ArrowDown", code: "ArrowDown", with: ["control", "alt"] },
+  { key: "Tab", code: "Tab", with: ["alt"] },
+  { key: "Tab", code: "Tab", with: ["alt", "shift"] },
+  { key: "F4", code: "F4", with: ["alt"] },
+  { key: "F2", code: "F2", with: ["alt"] },
+  { key: "a", code: "KeyA", with: ["meta"] },
+  { key: "l", code: "KeyL", with: ["meta"] },
+  { key: "v", code: "KeyV", with: ["meta"] },
+  { key: " ", code: "Space", with: ["meta"] },
+];
+
+const LINUX_TERMINAL_CHORDS: readonly Press[] = [
+  ...TERMINAL_CHORDS,
+  control("[", "BracketLeft"),
+  control("]", "BracketRight"),
+  control("\\", "Backslash"),
+  control(" ", "Space"),
+  control("ArrowLeft", "ArrowLeft"),
+  control("ArrowRight", "ArrowRight"),
+  control("Backspace", "Backspace"),
+  control("Delete", "Delete"),
+];
+
+function shortcutsMatchingOnLinux(press: Press): ShortcutId[] {
+  return shortcutsMatching(press, "linux");
+}
+
+describe("the fixed shortcuts on linux", () => {
+  describe.each(LINUX_LAYOUTS)("with the $name layout", ({ presses }) => {
+    it("reach every shortcut, each of its chords by its own binding", () => {
+      for (const shortcut of SHORTCUTS) {
+        const chords = presses[shortcut.id];
+        expect(chords.length).toBe(bindingsOn(shortcut, "linux").length);
+        chords.forEach((press, index) => {
+          expect(matchShortcut(toInput(press), "linux")).toEqual({
+            shortcut,
+            index,
+          });
+        });
+      }
+    });
+  });
+
+  it("never give two shortcuts for one key press", () => {
+    for (const press of [
+      ...LINUX_LAYOUTS.flatMap((layout) =>
+        Object.values(layout.presses).flat(),
+      ),
+      ...LINUX_MENU_ROLE_ACCELERATORS.map(
+        ({ press: accelerator }) => accelerator,
+      ),
+      ...GNOME_SYSTEM_CHORDS,
+      ...LINUX_TERMINAL_CHORDS,
+    ]) {
+      expect(shortcutsMatchingOnLinux(press).length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("never take a menu role's accelerator", () => {
+    for (const { press } of LINUX_MENU_ROLE_ACCELERATORS) {
+      expect(shortcutsMatchingOnLinux(press)).toEqual([]);
+    }
+  });
+
+  it("never take a chord GNOME keeps for itself", () => {
+    for (const press of GNOME_SYSTEM_CHORDS) {
+      expect(shortcutsMatchingOnLinux(press)).toEqual([]);
+    }
+  });
+
+  it("never take a chord the terminal needs for a shortcut of the main process", () => {
+    const decidedInMain = new Set<string>(
+      SHORTCUTS.filter((shortcut) => shortcut.route === "main").map(
+        (shortcut) => shortcut.id,
+      ),
+    );
+    for (const press of LINUX_TERMINAL_CHORDS) {
+      expect(
+        shortcutsMatchingOnLinux(press).filter((id) => decidedInMain.has(id)),
+      ).toEqual([]);
+    }
+  });
+
+  it("give every shortcut the main process decides a Ctrl and never the Super key, which GNOME keeps", () => {
+    for (const shortcut of SHORTCUTS.filter(
+      (entry) => entry.route === "main",
+    )) {
+      for (const binding of bindingsOn(shortcut, "linux")) {
+        expect(binding.ctrl).toBe(true);
+        expect(binding.meta).toBe(false);
       }
     }
   });

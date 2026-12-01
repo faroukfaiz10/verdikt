@@ -217,7 +217,15 @@ export function createXterm(
   });
   term.open(container);
   const output = guardOutput(term, callbacks);
-  term.attachCustomKeyEventHandler(keyHandler(platform));
+  term.attachCustomKeyEventHandler(
+    keyHandler(platform, {
+      copy: () => {
+        if (term.hasSelection()) {
+          void navigator.clipboard.writeText(term.getSelection());
+        }
+      },
+    }),
+  );
   const links = attachLinks(term, { callbacks, platform });
   const wheel = attachSgrWheel(term);
   const search = new SearchAddon({ highlightLimit: FIND_HIGHLIGHT_LIMIT });

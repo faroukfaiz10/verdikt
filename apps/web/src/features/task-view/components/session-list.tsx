@@ -15,6 +15,7 @@ import { useSessionStatus } from "~/hooks/use-session-statuses";
 import { formatAge } from "~/lib/age";
 import { formatCount } from "~/lib/format";
 import { MESSAGES } from "~/lib/messages";
+import { endedNoteOf, type PickedUpEnding } from "~/lib/picked-up-task";
 import { askWake } from "~/lib/session-wake";
 
 type SessionListProps = {
@@ -22,6 +23,7 @@ type SessionListProps = {
   sessions: readonly Session[];
   taskOff: boolean;
   newSessionDisabledReason: string | null;
+  ended: PickedUpEnding | null;
   now: Date;
 };
 
@@ -38,6 +40,7 @@ export function SessionList({
   sessions,
   taskOff,
   newSessionDisabledReason,
+  ended,
   now,
 }: SessionListProps) {
   return (
@@ -62,14 +65,20 @@ export function SessionList({
           ))}
         </ul>
       )}
-      <NewSessionButton
-        taskId={taskId}
-        disabledReason={newSessionDisabledReason}
-      />
-      {taskOff && (
-        <p className="mt-2 text-note-muted">
-          {MESSAGES["SESSIONS.TASK_OFF"].text}
-        </p>
+      {ended === null ? (
+        <>
+          <NewSessionButton
+            taskId={taskId}
+            disabledReason={newSessionDisabledReason}
+          />
+          {taskOff && (
+            <p className="mt-2 text-note-muted">
+              {MESSAGES["SESSIONS.TASK_OFF"].text}
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="mt-2 text-note-muted">{endedNoteOf(ended)}</p>
       )}
     </PageSection>
   );

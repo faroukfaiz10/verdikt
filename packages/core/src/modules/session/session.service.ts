@@ -20,6 +20,7 @@ import {
   type LockedFolders,
   NO_LOCKED_FOLDER,
   type SessionStartInput,
+  type TaskLock,
 } from "@repo/core/modules/session/domain/services/session-start/session-start.types";
 import {
   PROCESS_EXIT_EVENT,
@@ -32,7 +33,6 @@ import {
 import {
   SessionAlreadyRunningException,
   SessionConversationNotFoundException,
-  SessionLockNotReadyException,
   SessionOffException,
 } from "@repo/core/modules/session/domain/session/session.exceptions";
 import type {
@@ -76,6 +76,7 @@ export type {
   SessionStatusChange,
   SessionStatusChanges,
   SessionTitleChange,
+  TaskLock,
   WatchStatusesOptions,
   WatchTitlesOptions,
 };
@@ -119,6 +120,7 @@ export class SessionService implements OnApplicationBootstrap {
   private readonly logger: LoggerPort;
   private readonly endedByTurn = new Set<string>();
   private isQuitting = false;
+  private locks: LockedFolders = NO_LOCKED_FOLDER;
 
   public constructor(
     @Inject(SESSION_REPOSITORY)
@@ -151,10 +153,15 @@ export class SessionService implements OnApplicationBootstrap {
     }
   }
 
+  public lockWith(locks: LockedFolders): void {
+    this.locks = locks;
+  }
+
   public async create(session: NewSession): Promise<SessionView> {
     if ((await this.sessions.getById(session.id)) !== null) {
       throw new ArgumentInvalidException("a session already has this id");
     }
+    await this.refuseIfLocked(session.taskId);
     const created = SessionAggregate.create({
       id: session.id,
       taskId: session.taskId,
@@ -224,6 +231,7 @@ export class SessionService implements OnApplicationBootstrap {
       return (await this.turnOff(sessionId)).taskId;
     }
     const session = await this.writer.run(sessionId, async (queued) => {
+      await this.refuseIfLocked((await this.writer.found(sessionId)).taskId);
       await this.conversationKept(sessionId);
       return this.writer.write(queued, (found, at) => found.turn("on", at));
     });
@@ -291,6 +299,8 @@ export class SessionService implements OnApplicationBootstrap {
     folders: LockedFolders = NO_LOCKED_FOLDER,
   ): Promise<SessionStart> {
     const session = await this.writer.found(sessionId);
+    const lock = await folders.lockOf(session.taskId);
+    this.sessionStart.refuseIfRefused(session.taskId, lock);
     if (!session.isOn()) {
       throw new SessionOffException("the session is off", {
         metadata: { sessionId },
@@ -308,7 +318,7 @@ export class SessionService implements OnApplicationBootstrap {
       effort: session.effort,
       fastMode: session.fastMode,
     });
-    const lockedFolder = await this.lockedFolderOf(session.taskId, folders);
+    const lockedFolder = this.sessionStart.lockedFolderOf(session.taskId, lock);
     const hooks = await this.hooks.open(sessionId, session.taskId);
     return {
       taskId: session.taskId,
@@ -381,23 +391,6 @@ export class SessionService implements OnApplicationBootstrap {
     return this.titles.watch(options);
   }
 
-  private async lockedFolderOf(
-    taskId: string,
-    folders: LockedFolders,
-  ): Promise<string | null> {
-    const [pickedUp, folder] = await Promise.all([
-      folders.isPickedUp(taskId),
-      folders.lockedFolderOf(taskId),
-    ]);
-    if (pickedUp && folder === null) {
-      throw new SessionLockNotReadyException(
-        "the task folder of a picked-up task is not known yet",
-        { metadata: { taskId } },
-      );
-    }
-    return folder;
-  }
-
   private async startedOrOff(
     queued: QueuedSession,
     folders: LockedFolders,
@@ -412,6 +405,10 @@ export class SessionService implements OnApplicationBootstrap {
       }
       throw error;
     }
+  }
+
+  private async refuseIfLocked(taskId: string): Promise<void> {
+    this.sessionStart.refuseIfRefused(taskId, await this.locks.lockOf(taskId));
   }
 
   private async conversationKept(sessionId: string): Promise<void> {

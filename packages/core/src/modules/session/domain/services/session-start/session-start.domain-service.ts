@@ -1,6 +1,12 @@
 import { Injectable } from "@nestjs/common";
+import type { TaskLock } from "@repo/core/modules/session/domain/services/session-start/session-start.types";
 import { AGENT_INSTRUCTION } from "@repo/core/modules/session/domain/session/agent-instruction.catalog";
 import type { SessionAggregate } from "@repo/core/modules/session/domain/session/session.aggregate";
+import {
+  SessionLockNotReadyException,
+  SessionMemberTaskGoneException,
+  SessionTaskPutDownException,
+} from "@repo/core/modules/session/domain/session/session.exceptions";
 import {
   HOOK_EVENTS,
   HOOK_TOKEN_VARIABLE,
@@ -30,6 +36,35 @@ const HOOK_TIMEOUT_SECONDS = 2;
 
 @Injectable()
 export class SessionStartDomainService {
+  public lockedFolderOf(taskId: string, lock: TaskLock): string | null {
+    this.refuseIfRefused(taskId, lock);
+    if (lock.kind !== "folder") {
+      return null;
+    }
+    if (lock.folder === null) {
+      throw new SessionLockNotReadyException(
+        "the task folder of a picked-up task is not known yet",
+        { metadata: { taskId } },
+      );
+    }
+    return lock.folder;
+  }
+
+  public refuseIfRefused(taskId: string, lock: TaskLock): void {
+    if (lock.kind !== "refused") {
+      return;
+    }
+    if (lock.reason === "put-down") {
+      throw new SessionTaskPutDownException("the task is put down", {
+        metadata: { taskId },
+      });
+    }
+    throw new SessionMemberTaskGoneException(
+      `its member's task is ${lock.reason}`,
+      { metadata: { taskId } },
+    );
+  }
+
   public argumentsOf(
     session: SessionAggregate,
     options: StartOptions,

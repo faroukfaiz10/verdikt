@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { NodeProcessAdapter } from "@repo/core/modules/process/adapters/process/node-process.adapter";
+import { ProcfsProcessTableClient } from "@repo/core/modules/process/adapters/process/procfs-process-table.client";
 import { SysctlProcessTableClient } from "@repo/core/modules/process/adapters/process/sysctl-process-table.client";
 import { FakeLoggerAdapter } from "@repo/core/test-utils/fake-adapters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,8 +70,11 @@ describe("NodeProcessAdapter", () => {
     expect(kill).toHaveBeenCalledWith(2, "SIGTERM");
   });
 
-  it("falls back to ps and says so when sysctl cannot load", async () => {
+  it("falls back to ps and says so when the native table cannot load", async () => {
     vi.spyOn(SysctlProcessTableClient.prototype, "load").mockRejectedValue(
+      new Error("koffi missing"),
+    );
+    vi.spyOn(ProcfsProcessTableClient.prototype, "load").mockRejectedValue(
       new Error("koffi missing"),
     );
     const logger = new FakeLoggerAdapter();

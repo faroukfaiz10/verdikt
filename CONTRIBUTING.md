@@ -29,12 +29,10 @@ A new issue gets its proposed type and the `needs-bot` label, whoever opened it 
 
 ## Pull requests
 
-1. **Pick an `accepted` issue** and comment `/assign` on it. A bot assigns it to you, or tells you who already has it.
+1. **Pick an issue**, preferably an `accepted` one, and comment `/assign` on it. A bot assigns it to you, or tells you who already has it.
 2. **Branch** from `main`, named `<type>/<slug>`, such as `fix/terminal-resize`.
 3. **Make the change**, with its tests and the docs it changes (see [Docs to keep true](#docs-to-keep-true)).
 4. **Open the pull request** with `Closes #<issue>` in its description. The template asks what changed and why, how you tested it, and for screenshots when the interface changes.
-
-A pull request from outside the maintainers that does not close an `accepted` issue is **closed automatically**, with a comment that says how to reopen it once the issue is accepted.
 
 The title of a pull request follows [Conventional Commits](https://www.conventionalcommits.org/), as each commit does: `<type>(<scope>)?: <summary>`, for instance `fix(terminal): keep the cursor after a resize`. The CI checks it, since the pull request is squashed into one commit of that title. A pull request merges once the CI is green; your branch does not need to be up to date with `main`.
 

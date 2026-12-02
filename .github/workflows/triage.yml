@@ -1,7 +1,7 @@
 # Issue triage by label: a new issue gets its proposed type and `needs-bot`,
 # for the triage bot to confirm. `needs-repro` asks for steps and closes the
 # issue after 14 days without an answer; `wontfix` and `duplicate` explain and
-# close it as not planned. `/assign` on an `accepted` issue assigns whoever
+# close it as not planned. `/assign` on an issue assigns whoever
 # wrote it, unless someone already has it.
 name: Triage
 
@@ -137,16 +137,10 @@ jobs:
                 issue_number: issue.number,
                 body,
               });
-            if (!issue.labels.some((label) => label.name === "accepted")) {
-              await reply(
-                `@${login}, this issue is not \`accepted\` yet, so it cannot be assigned. A maintainer labels it once the change is agreed.`,
-              );
-              return;
-            }
             const taken = issue.assignees.filter((user) => user.login !== login);
             if (taken.length > 0) {
               await reply(
-                `@${login}, this issue is already assigned to ${taken.map((user) => `@${user.login}`).join(", ")}. Pick another \`accepted\` issue, or ask here whether help is welcome.`,
+                `@${login}, this issue is already assigned to ${taken.map((user) => `@${user.login}`).join(", ")}. Pick another issue, or ask here whether help is welcome.`,
               );
               return;
             }

@@ -1,6 +1,6 @@
 <!-- The title follows Conventional Commits, such as `fix(terminal): keep the cursor after a resize`. -->
 
-Closes #<!-- the accepted issue this pull request closes -->
+Closes #<!-- the issue this pull request closes -->
 
 ## What and why
 
@@ -16,6 +16,5 @@ Closes #<!-- the accepted issue this pull request closes -->
 
 ## Checklist
 
-- [ ] The issue is labelled `accepted`.
 - [ ] `pnpm check` passes.
 - [ ] The docs this change makes wrong are updated: glossary, ADR, `docs/`.

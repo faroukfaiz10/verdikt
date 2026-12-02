@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.2](https://github.com/verdikt-sh/verdikt/compare/v0.2.1...v0.2.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **command-menu:** run the best match on an early Enter and keep the keys typed right after ⌘K ([#74](https://github.com/verdikt-sh/verdikt/issues/74)) ([789b2ed](https://github.com/verdikt-sh/verdikt/commit/789b2ed77b170f14b0c429b745e69d4f078886da))
+* **reader:** list a picked-up task's documents in its panel while no tab is open ([#72](https://github.com/verdikt-sh/verdikt/issues/72)) ([6f1a2cb](https://github.com/verdikt-sh/verdikt/commit/6f1a2cb792d325ca44d69489c58671dfa2f528e2))
+* **sync:** forget the left organisation's pokes when another one is attached ([#71](https://github.com/verdikt-sh/verdikt/issues/71)) ([4f29350](https://github.com/verdikt-sh/verdikt/commit/4f293506dcfc4288430136c593955c9511825a2a))
+* **terminal:** keep the same grid and cell size on every screen ([#73](https://github.com/verdikt-sh/verdikt/issues/73)) ([0e7098f](https://github.com/verdikt-sh/verdikt/commit/0e7098fe275690f4b5c29ef102d4c5c4db171a46))
+
 ## [0.2.1](https://github.com/verdikt-sh/verdikt/compare/v0.2.0...v0.2.1) (2026-12-01)
 
 

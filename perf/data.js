@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796169954430,
+  "lastUpdate": 1796171781315,
   "repoUrl": "https://github.com/verdikt-sh/verdikt",
   "entries": {
     "Verdikt": [
@@ -5584,6 +5584,486 @@ window.BENCHMARK_DATA = {
           {
             "name": "Server: cold start to its first /health answer (median of 5)",
             "value": 616.2382149999994,
+            "unit": "ms",
+            "extra": "{\"group\":\"Server\"}"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "44836297+gaspardmoindrot@users.noreply.github.com",
+            "name": "gaspardmoindrot",
+            "username": "gaspardmoindrot"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e5a5607100e10576870319da257d7536e3435bfd",
+          "message": "test(e2e): repair the behaviour specs and reopen relaunched apps with reopenApp (#75)\n\n- Find the Settings pane by its region and name a removed member by the\nname typed on Join, as the app now does.\n- Read the sync lists again when the stream opens on a pull count the\npage has not seen move, so a pull landing between the two reads is never\nmissed (ADR-0125).\n- Watch the sidebar foot from the first document in the\nsynced-means-pulled spec.\n- Add reopenApp for an app relaunched on the same user data and use it\nin every relaunch spec.\n- Say in docs/agents/testing.md that the behaviour project is the\nagent's own check, not CI's.\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T00:59:50+01:00",
+          "tree_id": "123a12439fbfeb6294027219ef0d27e2d45ebac2",
+          "url": "https://github.com/verdikt-sh/verdikt/commit/e5a5607100e10576870319da257d7536e3435bfd"
+        },
+        "date": 1796171780390,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "initial CSS (gzip)",
+            "value": 19701,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\"}"
+          },
+          {
+            "name": "initial JS (gzip)",
+            "value": 227582,
+            "unit": "bytes",
+            "extra": "{\"group\":\"Sizes\"}"
+          },
+          {
+            "name": "⌘K over 5,000 tasks: main thread per keystroke (max of the per-key medians of 3 rounds)",
+            "value": 36.20000000001164,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "⌘K over 5,000 tasks: typing a query: long tasks (count)",
+            "value": 2,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "⌘K over 5,000 tasks: typing a query: longest long task (max, 0 when none)",
+            "value": 58,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "App launch: the host's boot (one launch)",
+            "value": 677.7,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "App relaunch connected to a server: the host's boot (one launch)",
+            "value": 586.9,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Archived page of 5,000 tasks: scroll and filter: long tasks (count)",
+            "value": 19,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Archived page of 5,000 tasks: scroll and filter: longest long task (max, 0 when none)",
+            "value": 160,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Board of 5,000 cards: scroll both ways: long tasks (count)",
+            "value": 2,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Board of 5,000 cards: scroll both ways: longest long task (max, 0 when none)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Board scroll while 2,000 documents of a colleague are copied: long tasks (count)",
+            "value": 0,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Board scroll while 2,000 documents of a colleague are copied: longest long task (max, 0 when none)",
+            "value": 0,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Board: open a colleague's document while 2,000 copy (one run)",
+            "value": 351.20000000001164,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Comments: re-anchor 200 threads after a rewrite: long tasks (count)",
+            "value": 1,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Comments: re-anchor 200 threads after a rewrite: longest long task (max, 0 when none)",
+            "value": 53,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Desktop: pass a hostile host output line to the log (max of its forms)",
+            "value": 17.811125000000004,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Export: write 10000 small entries to a zip (one run)",
+            "value": 3070.659125,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "First upload of 1,000 tasks to a real server: long tasks (count)",
+            "value": 0,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "First upload of 1,000 tasks to a real server: longest long task (max, 0 when none)",
+            "value": 0,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Host process boot: cold start (of 7 runs)",
+            "value": 506.9,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Host process boot: second fastest warm start (of 7 runs)",
+            "value": 315.8,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Host process boot: warm median (of 7 runs)",
+            "value": 456.7,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Host: serve a board of 5000 fake cards (one call)",
+            "value": 84.39120900000034,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of a key full of dashes (one run)",
+            "value": 0.22320799999999963,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of a key that never ends (one run)",
+            "value": 0.6352500000000418,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of a run of letters (one run)",
+            "value": 1.2639169999999922,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of base64url (one run)",
+            "value": 0.47237499999999955,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of dashes (one run)",
+            "value": 11.997959000000037,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of dotted words (one run)",
+            "value": 0.4800419999999974,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated Bearer (one run)",
+            "value": 0.7312919999999963,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated cookies (one run)",
+            "value": 0.2512500000000273,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated flags (one run)",
+            "value": 0.8645830000000387,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated JSON keys (one run)",
+            "value": 4.801084000000003,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated JWT starts (one run)",
+            "value": 1.3606249999999989,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated key headers (one run)",
+            "value": 1.939625000000035,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated passwords (one run)",
+            "value": 2.41833299999999,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated secret keys (one run)",
+            "value": 3.057374999999979,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated URLs with a user (one run)",
+            "value": 6.166249999999991,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of repeated URLs without a user (one run)",
+            "value": 0.6675829999999792,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact 64 KiB of spaces (one run)",
+            "value": 0.29004199999997127,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Logging: redact a toJSON that multiplies itself (one run)",
+            "value": 60.69179200000002,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Pull of 5,000 rows of another member: long tasks (count)",
+            "value": 0,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Pull of 5,000 rows of another member: longest long task (max, 0 when none)",
+            "value": 0,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader find: count after a keystroke (max of 6)",
+            "value": 164.5,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader: fast scroll through a .md of 3,000 lines: long tasks (count)",
+            "value": 8,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader: fast scroll through a .md of 3,000 lines: longest long task (max, 0 when none)",
+            "value": 98,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader: fast scroll through a .ts of 20,000 lines: long tasks (count)",
+            "value": 9,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader: fast scroll through a .ts of 20,000 lines: longest long task (max, 0 when none)",
+            "value": 132,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader: open a .md of 3,000 lines, cold (one run)",
+            "value": 551.7000000000116,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Reader: open a .ts of 20,000 lines, cold (one run)",
+            "value": 183,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Rewrite of a picked-up member document reaching my copy: long tasks (count)",
+            "value": 0,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Rewrite of a picked-up member document reaching my copy: longest long task (max, 0 when none)",
+            "value": 0,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Session switch, back after a rest (p99)",
+            "value": 136.29999999981374,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Session switch, back to back (p99)",
+            "value": 61,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Session switch, settled (p99)",
+            "value": 112.69999999995343,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Sidebar of 5,000 tasks: scroll to the end: long tasks (count)",
+            "value": 10,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Sidebar of 5,000 tasks: scroll to the end: longest long task (max, 0 when none)",
+            "value": 104,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Task switch (p99)",
+            "value": 282,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Ten idle sessions: CPU at rest (lowest of 3 windows of 10 s)",
+            "value": 1.2063299999999961,
+            "unit": "% of a core",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Ten idle sessions: memory footprint (one sample)",
+            "value": 274.689453125,
+            "unit": "MB",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Terminal echo under a hook flood and heavy SQL (p99)",
+            "value": 10.900000000023283,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Terminal echo while another shown terminal floods (p99)",
+            "value": 6.899999999906868,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Terminal echo while the host runs heavy SQL (p99)",
+            "value": 11.300000000046566,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Terminal view: a keystroke's echo on the screen (p99)",
+            "value": 58.199999999953434,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Theme switch to Dark: layouts above Chromium's (one click)",
+            "value": 0,
+            "unit": "layouts",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Theme switch to Dark: style recalculations above Chromium's (one click)",
+            "value": 1,
+            "unit": "recalculations",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Theme switch to Light: layouts above Chromium's (one click)",
+            "value": 1,
+            "unit": "layouts",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Theme switch to Light: style recalculations above Chromium's (one click)",
+            "value": 2,
+            "unit": "recalculations",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Theme switch to System: layouts above Chromium's (one click)",
+            "value": 0,
+            "unit": "layouts",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Theme switch to System: style recalculations above Chromium's (one click)",
+            "value": 1,
+            "unit": "recalculations",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Upload of 1,000 tasks in 40 steps: long tasks (count)",
+            "value": 0,
+            "unit": "long tasks",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Upload of 1,000 tasks in 40 steps: longest long task (max, 0 when none)",
+            "value": 0,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Web app: first contentful paint (one load)",
+            "value": 424,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Web app: first contentful paint, 4x CPU slowdown (one load)",
+            "value": 856,
+            "unit": "ms",
+            "extra": "{\"group\":\"Desktop times\"}"
+          },
+          {
+            "name": "Server: cold start to its first /health answer (median of 5)",
+            "value": 803.839438,
             "unit": "ms",
             "extra": "{\"group\":\"Server\"}"
           }

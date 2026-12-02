@@ -56,8 +56,9 @@ import { useShortcut } from "~/hooks/use-shortcut";
 import { formatAge } from "~/lib/age";
 import type { AnchoredThread } from "~/lib/comment-anchor";
 import { outdatedThreads } from "~/lib/comment-threads";
-import { documentFrameUrl } from "~/lib/host";
+import { documentFrameUrl, hostPlatform } from "~/lib/host";
 import { MESSAGES } from "~/lib/messages";
+import { pressesShortcut } from "~/lib/shortcut-keys";
 import { terminalHasFocus } from "~/lib/terminal-focus";
 
 type TabReaderProps = {
@@ -264,6 +265,15 @@ function NotLoaded({
   );
 }
 
+function closesFind(event: KeyboardEvent): boolean {
+  return (
+    hostPlatform !== null &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    pressesShortcut(event, { id: "close", platform: hostPlatform })
+  );
+}
+
 export function TabReader({
   taskId,
   path,
@@ -365,7 +375,16 @@ export function TabReader({
   };
   return (
     <FindProvider value={bar.state}>
-      <div ref={root} className="flex min-h-0 flex-1 flex-col">
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles here from the tab's own controls, all keyboard-reachable, to close the find bar */}
+      <div
+        ref={root}
+        className="flex min-h-0 flex-1 flex-col"
+        onKeyDown={(event) => {
+          if (!bar.open || !closesFind(event.nativeEvent)) return;
+          event.preventDefault();
+          closeFind();
+        }}
+      >
         <ReaderHeader
           path={path}
           kind={read.kind}
